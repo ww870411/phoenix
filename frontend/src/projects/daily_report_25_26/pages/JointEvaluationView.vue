@@ -329,13 +329,104 @@
           </article>
         </section>
 
+        <!-- 走势图拖选分组聚合对比条（存在分组时显示） -->
+        <section v-if="aggregatedGroups.length > 0" class="card group-compare-bar">
+          <div class="group-bar-head">
+            <div class="group-bar-title">
+              <span>📊 拖选分组聚合对比</span>
+              <span class="group-count-badge">{{ aggregatedGroups.length }} 组</span>
+              <span class="group-bar-subhint">支持区间重叠 · 点击胶囊可锁定定位，双击或点 ✎ 可重命名</span>
+            </div>
+            <div class="group-bar-actions">
+              <label class="toggle-chip">
+                <input v-model="chartOptions.onlyShowGroups" type="checkbox" @change="renderActiveCharts" />
+                <span>仅看分组点</span>
+              </label>
+              <button
+                type="button"
+                class="group-clear-btn"
+                @click="clearAllCustomGroups"
+              >
+                清空分组
+              </button>
+            </div>
+          </div>
+
+          <div class="group-pills-list">
+            <div
+              v-for="g in aggregatedGroups"
+              :key="g.id"
+              :class="[
+                'group-pill',
+                {
+                  'is-focused': focusedGroupId === g.id,
+                  'is-hovered': hoveredGroupId === g.id && focusedGroupId !== g.id,
+                },
+              ]"
+              :style="{ '--group-color': g.color }"
+              @click="toggleFocusGroup(g.id)"
+              @mouseenter="previewGroupInCharts(g.id)"
+              @mouseleave="clearGroupPreview"
+            >
+              <span class="group-color-dot" :style="{ backgroundColor: g.color }"></span>
+
+              <template v-if="editingGroupId === g.id">
+                <input
+                  v-model="editingGroupName"
+                  type="text"
+                  class="group-rename-input"
+                  maxlength="24"
+                  @click.stop
+                  @keydown.enter.prevent="commitRenameGroup"
+                  @keydown.esc.prevent="cancelRenameGroup"
+                  @blur="commitRenameGroup"
+                />
+              </template>
+              <template v-else>
+                <strong class="group-pill-name" @dblclick.stop="startRenameGroup(g)">{{ g.name }}</strong>
+              </template>
+
+              <span class="group-pill-dates font-mono">{{ formatGroupDateLabel(g) }} · {{ g.validDays }}天</span>
+              <span class="group-pill-metrics font-mono">
+                <em :class="deviationTextClass(g.heatDeviationPct)">{{ formatSignedPercent(g.heatDeviationPct) }}</em>
+                <span class="metric-sep">/</span>
+                <em :class="complaintTextClass(g.complaintIndex)">指数 {{ formatNum(g.complaintIndex, 1) }}</em>
+              </span>
+
+              <button
+                type="button"
+                class="group-pill-icon-btn"
+                title="重命名分组"
+                @click.stop="startRenameGroup(g)"
+              >
+                ✎
+              </button>
+              <button
+                type="button"
+                class="group-pill-icon-btn remove"
+                title="移除该分组"
+                @click.stop="removeCustomGroup(g.id)"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        </section>
+
         <!-- 图表区：左侧四象限主图 + 右侧双区趋势对照图 -->
         <section class="charts-layout">
           <!-- 四象限演进轨迹图 -->
           <article class="card chart-card quadrant-chart-card">
             <header class="chart-header">
               <div>
-                <h2 class="chart-title">四象限联合评价演进轨迹</h2>
+                <h2
+                  class="chart-title chart-title-clickable"
+                  title="点击弹出并全屏展示"
+                  @click="openFullscreenChart('quadrant')"
+                >
+                  <span>四象限联合评价演进轨迹</span>
+                  <span class="title-expand-hint" aria-hidden="true">⤢</span>
+                </h2>
                 <p class="chart-desc">
                   横轴：气象修正供热偏差率（0% 为中性线）；纵轴：用户投诉强度指数（100 为中性线）。按时间序号串联演进路径。
                 </p>
@@ -351,26 +442,80 @@
                   <span>📌 已锁定：{{ focusedPointLabel }}</span>
                   <span class="lock-close">✕</span>
                 </button>
+                <button
+                  v-if="focusedGroupMeta"
+                  type="button"
+                  class="lock-focus-chip group-lock-chip"
+                  :style="{ color: focusedGroupMeta.color, borderColor: hexToRgba(focusedGroupMeta.color, 0.55), backgroundColor: hexToRgba(focusedGroupMeta.color, 0.08) }"
+                  title="点击解除分组锁定"
+                  @click="toggleFocusGroup(focusedGroupMeta.id)"
+                >
+                  <span>◆ 分组：{{ focusedGroupMeta.name }}</span>
+                  <span class="lock-close">✕</span>
+                </button>
                 <label class="toggle-chip">
-                  <input v-model="chartOptions.showEmpiricalBand" type="checkbox" @change="renderQuadrantChart" />
+                  <input v-model="chartOptions.showEmpiricalBand" type="checkbox" @change="renderActiveCharts" />
                   <span>5%–95% 经验带</span>
                 </label>
-                <label class="toggle-chip">
-                  <input v-model="chartOptions.colorByTime" type="checkbox" @change="renderQuadrantChart" />
-                  <span>时间渐变轨迹</span>
-                </label>
+                <div class="table-view-switch" role="group" aria-label="点位着色模式">
+                  <button
+                    v-for="cm in quadrantColorModeOptions"
+                    :key="`inline-cm-${cm.value}`"
+                    type="button"
+                    :class="['sub-tab', { active: chartOptions.colorMode === cm.value }]"
+                    :title="cm.hint"
+                    @click="setQuadrantColorMode(cm.value)"
+                  >
+                    {{ cm.label }}
+                  </button>
+                </div>
                 <label v-if="hasAggregatePoint" class="toggle-chip">
-                  <input v-model="chartOptions.showAggregateStar" type="checkbox" @change="renderQuadrantChart" />
+                  <input v-model="chartOptions.showAggregateStar" type="checkbox" @change="renderActiveCharts" />
                   <span>★ 区间汇总点</span>
                 </label>
+                <label class="toggle-chip">
+                  <input v-model="chartOptions.showArrowLines" type="checkbox" @change="renderActiveCharts" />
+                  <span>演进箭头线</span>
+                </label>
+                <label v-if="aggregatedGroups.length > 0" class="toggle-chip">
+                  <input v-model="chartOptions.onlyShowGroups" type="checkbox" @change="renderActiveCharts" />
+                  <span>仅看分组点</span>
+                </label>
+                <button
+                  type="button"
+                  class="fullscreen-trigger-btn"
+                  title="点击弹出并全屏展示"
+                  @click="openFullscreenChart('quadrant')"
+                >
+                  <span aria-hidden="true">⛶</span>
+                  <span>全屏</span>
+                </button>
               </div>
             </header>
 
-            <div v-if="chartOptions.colorByTime && trajectoryTimeMeta" class="time-order-strip">
+            <div v-if="chartOptions.colorMode === 'time' && trajectoryTimeMeta" class="time-order-strip">
               <span class="time-order-badge start">起点 {{ trajectoryTimeMeta.firstLabel }}</span>
               <span class="time-order-bar" aria-hidden="true"></span>
               <span class="time-order-badge end">最新 {{ trajectoryTimeMeta.lastLabel }}</span>
-              <span class="time-order-hint">点位由小到大、颜色由晴空蓝渐变至珊瑚红，箭头指示推进方向</span>
+              <span class="time-order-hint">
+                {{ chartOptions.showArrowLines ? '点位由小到大、颜色由晴空蓝渐变至珊瑚红，箭头指示推进方向' : '点位由小到大、颜色由晴空蓝渐变至珊瑚红' }}
+              </span>
+            </div>
+            <div v-else-if="chartOptions.colorMode === 'temp' && trajectoryTempMeta" class="time-order-strip">
+              <span class="time-order-badge temp-cold">最低 {{ formatNum(trajectoryTempMeta.minTemp, 1) }}℃</span>
+              <span class="time-order-bar temp-bar" aria-hidden="true"></span>
+              <span class="time-order-badge temp-hot">最高 {{ formatNum(trajectoryTempMeta.maxTemp, 1) }}℃</span>
+              <span class="time-order-hint">
+                {{
+                  trajectoryTempMeta.hasRange
+                    ? (chartOptions.showArrowLines
+                        ? '点位按所选期间气温相对高低着色（紫色最低温 → 过渡色 → 红色最高温），箭头按起止均值过渡着色'
+                        : '点位按所选期间气温相对高低着色（紫色最低温 → 过渡色 → 红色最高温）')
+                    : (chartOptions.showArrowLines
+                        ? '所选期间有效气温相同，点位与箭头均以中性过渡色着色'
+                        : '所选期间有效气温相同，点位以中性过渡色着色')
+                }}
+              </span>
             </div>
 
             <div ref="quadrantChartEl" class="chart-canvas quadrant-canvas"></div>
@@ -380,8 +525,13 @@
           <article class="card chart-card trend-chart-card">
             <header class="chart-header">
               <div>
-                <h2 class="chart-title">
-                  {{ trendMetricMode === 'heat' ? '耗热量对照与投诉强度联动走势' : '单耗对照与投诉强度联动走势' }}
+                <h2
+                  class="chart-title chart-title-clickable"
+                  title="点击弹出并全屏展示"
+                  @click="openFullscreenChart('trend')"
+                >
+                  <span>{{ trendMetricMode === 'heat' ? '耗热量对照与投诉强度联动走势' : '单耗对照与投诉强度联动走势' }}</span>
+                  <span class="title-expand-hint" aria-hidden="true">⤢</span>
                 </h2>
                 <p class="chart-desc">
                   {{
@@ -408,9 +558,38 @@
                     单耗(GJ/万㎡)
                   </button>
                 </div>
+                <button
+                  type="button"
+                  :class="['trend-drag-btn', { active: trendDragSelectMode }]"
+                  title="桌面端可直接横向拖拽框选多个区间；移动端开启后可单指横向拖选分组"
+                  @click="trendDragSelectMode = !trendDragSelectMode"
+                >
+                  <span aria-hidden="true">◫</span>
+                  <span>{{ trendDragSelectMode ? '拖选分组中' : '拖选分组' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="fullscreen-trigger-btn"
+                  title="点击弹出并全屏展示"
+                  @click="openFullscreenChart('trend')"
+                >
+                  <span aria-hidden="true">⛶</span>
+                  <span>全屏</span>
+                </button>
               </div>
             </header>
-            <div ref="trendChartEl" class="chart-canvas trend-canvas"></div>
+            <div class="trend-hint-strip">
+              <span>
+                💡 <b>快捷分组</b>：直接在图内横向拖选区间（可重叠多选），即可在左图聚合显示各组点位；轻点单柱仍可锁定单日联动。
+              </span>
+              <span v-if="dragPreviewMeta" class="drag-live-badge">
+                正在框选：{{ dragPreviewMeta.startLabel }} ~ {{ dragPreviewMeta.endLabel }}（{{ dragPreviewMeta.count }} 项）
+              </span>
+            </div>
+            <div
+              ref="trendChartEl"
+              :class="['chart-canvas', 'trend-canvas', { 'is-drag-select': trendDragSelectMode }]"
+            ></div>
           </article>
         </section>
 
@@ -630,17 +809,242 @@
         </section>
       </template>
     </main>
+
+    <!-- 图表全屏弹出展示层 -->
+    <Teleport to="body">
+      <div
+        v-if="fullscreenChartType"
+        ref="fullscreenModalEl"
+        class="chart-fullscreen-overlay"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="fullscreenChartTitle"
+        @click.self="closeFullscreenChart"
+      >
+        <div class="chart-fullscreen-panel">
+          <header class="fullscreen-panel-header">
+            <div class="fullscreen-title-block">
+              <div class="fullscreen-badge-row">
+                <span class="fullscreen-badge">
+                  {{ fullscreenChartType === 'quadrant' ? '四象限诊断轨迹' : '双维联动走势' }}
+                </span>
+                <span v-if="summaryLabel" class="fullscreen-scope-tag">{{ summaryLabel }}</span>
+              </div>
+              <h2 class="fullscreen-title">{{ fullscreenChartTitle }}</h2>
+              <p class="fullscreen-desc">{{ fullscreenChartDesc }}</p>
+            </div>
+
+            <div class="fullscreen-toolbar">
+              <button
+                v-if="highlightedRowKey"
+                type="button"
+                class="lock-focus-chip"
+                title="点击解除锁定"
+                @click="toggleFocusedRow(highlightedRowKey)"
+              >
+                <span>📌 已锁定：{{ focusedPointLabel }}</span>
+                <span class="lock-close">✕</span>
+              </button>
+              <button
+                v-if="focusedGroupMeta"
+                type="button"
+                class="lock-focus-chip group-lock-chip"
+                :style="{ color: focusedGroupMeta.color, borderColor: hexToRgba(focusedGroupMeta.color, 0.55), backgroundColor: hexToRgba(focusedGroupMeta.color, 0.08) }"
+                title="点击解除分组锁定"
+                @click="toggleFocusGroup(focusedGroupMeta.id)"
+              >
+                <span>◆ 分组：{{ focusedGroupMeta.name }}</span>
+                <span class="lock-close">✕</span>
+              </button>
+
+              <template v-if="fullscreenChartType === 'quadrant'">
+                <label class="toggle-chip">
+                  <input v-model="chartOptions.showEmpiricalBand" type="checkbox" @change="renderActiveCharts" />
+                  <span>5%–95% 经验带</span>
+                </label>
+                <div class="table-view-switch" role="group" aria-label="点位着色模式">
+                  <button
+                    v-for="cm in quadrantColorModeOptions"
+                    :key="`fs-cm-${cm.value}`"
+                    type="button"
+                    :class="['sub-tab', { active: chartOptions.colorMode === cm.value }]"
+                    :title="cm.hint"
+                    @click="setQuadrantColorMode(cm.value)"
+                  >
+                    {{ cm.label }}
+                  </button>
+                </div>
+                <label v-if="hasAggregatePoint" class="toggle-chip">
+                  <input v-model="chartOptions.showAggregateStar" type="checkbox" @change="renderActiveCharts" />
+                  <span>★ 区间汇总点</span>
+                </label>
+                <label class="toggle-chip">
+                  <input v-model="chartOptions.showArrowLines" type="checkbox" @change="renderActiveCharts" />
+                  <span>演进箭头线</span>
+                </label>
+                <label v-if="aggregatedGroups.length > 0" class="toggle-chip">
+                  <input v-model="chartOptions.onlyShowGroups" type="checkbox" @change="renderActiveCharts" />
+                  <span>仅看分组点</span>
+                </label>
+              </template>
+
+              <template v-else-if="fullscreenChartType === 'trend'">
+                <div class="table-view-switch" role="group" aria-label="走势口径切换">
+                  <button
+                    type="button"
+                    :class="['sub-tab', { active: trendMetricMode === 'heat' }]"
+                    @click="setTrendMetricMode('heat')"
+                  >
+                    耗热量(GJ)
+                  </button>
+                  <button
+                    type="button"
+                    :class="['sub-tab', { active: trendMetricMode === 'unit' }]"
+                    @click="setTrendMetricMode('unit')"
+                  >
+                    单耗(GJ/万㎡)
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  :class="['trend-drag-btn', { active: trendDragSelectMode }]"
+                  title="桌面端可直接横向拖拽框选多个区间；移动端开启后可单指横向拖选分组"
+                  @click="trendDragSelectMode = !trendDragSelectMode"
+                >
+                  <span aria-hidden="true">◫</span>
+                  <span>{{ trendDragSelectMode ? '拖选分组中' : '拖选分组' }}</span>
+                </button>
+              </template>
+
+              <button
+                v-if="supportsNativeFullscreen"
+                type="button"
+                class="fullscreen-action-btn"
+                :title="isNativeFullscreen ? '退出浏览器全屏' : '切换浏览器全屏'"
+                @click="toggleNativeFullscreen"
+              >
+                <span aria-hidden="true">{{ isNativeFullscreen ? '🗗' : '🖥' }}</span>
+                <span>{{ isNativeFullscreen ? '窗口化' : '浏览器全屏' }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="fullscreen-close-btn"
+                title="退出全屏展示 (Esc)"
+                @click="closeFullscreenChart"
+              >
+                <span aria-hidden="true">✕</span>
+                <span>退出全屏</span>
+              </button>
+            </div>
+          </header>
+
+          <div
+            v-if="aggregatedGroups.length > 0"
+            class="fullscreen-group-strip"
+          >
+            <div class="group-pills-list">
+              <div
+                v-for="g in aggregatedGroups"
+                :key="`fs-g-${g.id}`"
+                :class="[
+                  'group-pill',
+                  {
+                    'is-focused': focusedGroupId === g.id,
+                    'is-hovered': hoveredGroupId === g.id && focusedGroupId !== g.id,
+                  },
+                ]"
+                :style="{ '--group-color': g.color }"
+                @click="toggleFocusGroup(g.id)"
+                @mouseenter="previewGroupInCharts(g.id)"
+                @mouseleave="clearGroupPreview"
+              >
+                <span class="group-color-dot" :style="{ backgroundColor: g.color }"></span>
+                <strong class="group-pill-name">{{ g.name }}</strong>
+                <span class="group-pill-dates font-mono">{{ formatGroupDateLabel(g) }} · {{ g.validDays }}天</span>
+                <span class="group-pill-metrics font-mono">
+                  <em :class="deviationTextClass(g.heatDeviationPct)">{{ formatSignedPercent(g.heatDeviationPct) }}</em>
+                  <span class="metric-sep">/</span>
+                  <em :class="complaintTextClass(g.complaintIndex)">指数 {{ formatNum(g.complaintIndex, 1) }}</em>
+                </span>
+                <button
+                  type="button"
+                  class="group-pill-icon-btn remove"
+                  title="移除该分组"
+                  @click.stop="removeCustomGroup(g.id)"
+                >
+                  ✕
+                </button>
+              </div>
+              <button
+                type="button"
+                class="group-clear-btn"
+                @click="clearAllCustomGroups"
+              >
+                清空分组
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="fullscreenChartType === 'quadrant' && chartOptions.colorMode === 'time' && trajectoryTimeMeta"
+            class="time-order-strip fullscreen-time-strip"
+          >
+            <span class="time-order-badge start">起点 {{ trajectoryTimeMeta.firstLabel }}</span>
+            <span class="time-order-bar" aria-hidden="true"></span>
+            <span class="time-order-badge end">最新 {{ trajectoryTimeMeta.lastLabel }}</span>
+            <span class="time-order-hint">
+              {{ chartOptions.showArrowLines ? '点位由小到大、颜色由晴空蓝渐变至珊瑚红，箭头指示推进方向；点击点位可锁定联动' : '点位由小到大、颜色由晴空蓝渐变至珊瑚红；点击点位可锁定联动' }}
+            </span>
+          </div>
+          <div
+            v-else-if="fullscreenChartType === 'quadrant' && chartOptions.colorMode === 'temp' && trajectoryTempMeta"
+            class="time-order-strip fullscreen-time-strip"
+          >
+            <span class="time-order-badge temp-cold">最低 {{ formatNum(trajectoryTempMeta.minTemp, 1) }}℃</span>
+            <span class="time-order-bar temp-bar" aria-hidden="true"></span>
+            <span class="time-order-badge temp-hot">最高 {{ formatNum(trajectoryTempMeta.maxTemp, 1) }}℃</span>
+            <span class="time-order-hint">
+              {{
+                trajectoryTempMeta.hasRange
+                  ? (chartOptions.showArrowLines
+                      ? '点位按所选期间气温相对高低着色（紫色最低温 → 过渡色 → 红色最高温），箭头按起止均值过渡着色；点击点位可锁定联动'
+                      : '点位按所选期间气温相对高低着色（紫色最低温 → 过渡色 → 红色最高温）；点击点位可锁定联动')
+                  : (chartOptions.showArrowLines
+                      ? '所选期间有效气温相同，点位与箭头均以中性过渡色着色；点击点位可锁定联动'
+                      : '所选期间有效气温相同，点位以中性过渡色着色；点击点位可锁定联动')
+              }}
+            </span>
+          </div>
+
+          <div class="fullscreen-canvas-wrap">
+            <div
+              ref="fullscreenChartEl"
+              :class="['fullscreen-chart-canvas', { 'is-drag-select': fullscreenChartType === 'trend' && trendDragSelectMode }]"
+            ></div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import * as echarts from 'echarts'
 import AppHeader from '../components/AppHeader.vue'
 import Breadcrumbs from '../components/Breadcrumbs.vue'
 import { ensureProjectsLoaded, getProjectNameById } from '../composables/useProjects'
 import { getJointEvaluation } from '../services/api'
 import { exportJointEvaluationExcelFile } from '../utils/jointEvaluationExcelExport'
+import {
+  GROUP_COLOR_PALETTE,
+  aggregateGroupMetrics,
+  buildShrunkArrowEdge,
+  hexToRgba,
+  resolveGroupDailyRows,
+  resolveTrendGroupIndexBounds,
+} from '../utils/jointEvaluationGrouping'
 
 const PROJECT_KEY = 'daily_report_25_26'
 
@@ -654,18 +1058,60 @@ const selectedQuadrantFilter = ref('ALL')
 const highlightedRowKey = ref('')
 const hoveredRowKey = ref('')
 
+// 走势图拖选分组状态
+const customGroups = ref([])
+const focusedGroupId = ref('')
+const hoveredGroupId = ref('')
+const editingGroupId = ref('')
+const editingGroupName = ref('')
+const trendDragSelectMode = ref(false)
+const dragPreviewRange = shallowRef(null)
+let groupSequenceCounter = 1
+let suppressNextTrendClick = false
+const trendLayoutByChart = new WeakMap()
+const dragCleanupByChart = new WeakMap()
+
 const quadrantChartEl = ref(null)
 const trendChartEl = ref(null)
+const fullscreenModalEl = ref(null)
+const fullscreenChartEl = ref(null)
+const fullscreenChartType = ref(null)
+const isNativeFullscreen = ref(false)
 let quadrantChart = null
 let trendChart = null
+let fullscreenChart = null
 let chartResizeObserver = null
 let resizeRafId = 0
 let quadrantIndexByRowKey = new Map()
 let trendIndexByRowKey = new Map()
 let trendRowKeys = []
 let activeSyncSource = null
+let previousBodyOverflow = ''
+const supportsNativeFullscreen = typeof document !== 'undefined' && Boolean(document.fullscreenEnabled)
 const isMobileViewport = () => typeof window !== 'undefined' && window.innerWidth <= 640
 let lastMobileChartMode = isMobileViewport()
+
+const fullscreenChartTitle = computed(() => {
+  if (fullscreenChartType.value === 'quadrant') return '四象限联合评价演进轨迹'
+  if (fullscreenChartType.value === 'trend') {
+    return trendMetricMode.value === 'heat'
+      ? '耗热量对照与投诉强度联动走势'
+      : '单耗对照与投诉强度联动走势'
+  }
+  return ''
+})
+
+const fullscreenChartDesc = computed(() => {
+  if (fullscreenChartType.value === 'quadrant') {
+    return '横轴：气象修正供热偏差率（0% 为中性线）；纵轴：用户投诉强度指数（100 为中性线）。按时间序号串联演进路径，点击点位可锁定联动。'
+  }
+  if (fullscreenChartType.value === 'trend') {
+    return trendMetricMode.value === 'heat'
+      ? '上图：实际耗热量 vs 参考耗热量基准；下图：实际投诉量（按象限着色）vs 参考投诉基准。点击柱/点位可锁定联动。'
+      : '上图：实际单耗 vs 参考单耗基准；下图：实际投诉量（按象限着色）vs 参考投诉基准。点击柱/点位可锁定联动。'
+  }
+  return ''
+})
 
 const queryState = reactive({
   mode: 'single',
@@ -679,9 +1125,17 @@ const queryState = reactive({
 
 const chartOptions = reactive({
   showEmpiricalBand: true,
-  colorByTime: true,
+  colorMode: 'time',
   showAggregateStar: true,
+  showArrowLines: true,
+  onlyShowGroups: false,
 })
+
+const quadrantColorModeOptions = [
+  { value: 'time', label: '时间渐变', hint: '按时间先后由蓝到红渐变着色' },
+  { value: 'temp', label: '气温高低', hint: '按所选期间气温高低由紫(最低)到红(最高)渐变着色' },
+  { value: 'quadrant', label: '象限归属', hint: '按所在象限固定色着色' },
+]
 
 const modeOptions = [
   { value: 'single', label: '单日诊断', icon: '🎯' },
@@ -804,7 +1258,32 @@ const hasAggregatePoint = computed(() => {
   return (queryState.mode === 'rolling' ? periods.value.length : dailyRows.value.length) > 1
 })
 
+const aggregatedGroups = computed(() =>
+  customGroups.value.map(g => aggregateGroupMetrics(g, dailyRows.value, quadrantLegendList.value)),
+)
+
+const validAggregatedGroups = computed(() =>
+  aggregatedGroups.value.filter(g => g.hasValidCoord),
+)
+
+const orderedValidGroups = computed(() =>
+  [...validAggregatedGroups.value].sort((a, b) => {
+    if (a.startDate !== b.startDate) return a.startDate < b.startDate ? -1 : 1
+    if (a.endDate !== b.endDate) return a.endDate < b.endDate ? -1 : 1
+    return (a.seq || 0) - (b.seq || 0)
+  }),
+)
+
 const trajectoryTimeMeta = computed(() => {
+  if (chartOptions.onlyShowGroups && orderedValidGroups.value.length > 0) {
+    const groups = orderedValidGroups.value
+    if (groups.length <= 1) return null
+    return {
+      count: groups.length,
+      firstLabel: groups[0].name,
+      lastLabel: groups[groups.length - 1].name,
+    }
+  }
   const pts = getTrajectoryPoints()
   if (pts.length <= 1) return null
   const usePeriods = queryState.mode === 'rolling' && queryState.periodDays > 1
@@ -812,6 +1291,43 @@ const trajectoryTimeMeta = computed(() => {
     count: pts.length,
     firstLabel: usePeriods ? pts[0].name : pts[0].shortLabel,
     lastLabel: usePeriods ? pts[pts.length - 1].name : pts[pts.length - 1].shortLabel,
+  }
+})
+
+const trajectoryTempMeta = computed(() => {
+  const sourceList =
+    chartOptions.onlyShowGroups && validAggregatedGroups.value.length > 0
+      ? validAggregatedGroups.value
+      : getTrajectoryPoints()
+  const temps = sourceList
+    .map(p => (p.avgTemp == null ? Number.NaN : Number(p.avgTemp)))
+    .filter(Number.isFinite)
+  if (!temps.length) return null
+  const minTemp = Math.min(...temps)
+  const maxTemp = Math.max(...temps)
+  return {
+    minTemp,
+    maxTemp,
+    hasRange: maxTemp - minTemp >= 1e-6,
+  }
+})
+
+const focusedGroupMeta = computed(() =>
+  aggregatedGroups.value.find(g => g.id === focusedGroupId.value) || null,
+)
+
+const dragPreviewMeta = computed(() => {
+  const dr = dragPreviewRange.value
+  if (!dr || dr.startIdx == null || dr.endIdx == null) return null
+  const usePeriods = queryState.mode === 'rolling' && queryState.periodDays > 1
+  const items = usePeriods ? periods.value : dailyRows.value
+  const startItem = items[dr.startIdx]
+  const endItem = items[dr.endIdx]
+  if (!startItem || !endItem) return null
+  return {
+    startLabel: usePeriods ? startItem.label : startItem.date.slice(5),
+    endLabel: usePeriods ? endItem.label : endItem.date.slice(5),
+    count: dr.endIdx - dr.startIdx + 1,
   }
 })
 
@@ -1042,6 +1558,22 @@ async function fetchEvaluation() {
     hoveredRowKey.value = ''
     activeSyncSource = null
 
+    // 切换时段后仅保留在当前有效日集合中仍有交集的分组
+    const nextDailyRows = Array.isArray(res?.daily_rows) ? res.daily_rows : []
+    customGroups.value = customGroups.value.filter(
+      g => resolveGroupDailyRows(nextDailyRows, g.startDate, g.endDate).length > 0,
+    )
+    if (!customGroups.value.some(g => g.id === focusedGroupId.value)) {
+      focusedGroupId.value = ''
+    }
+    if (!customGroups.value.some(g => g.id === hoveredGroupId.value)) {
+      hoveredGroupId.value = ''
+    }
+    if (customGroups.value.length === 0) {
+      groupSequenceCounter = 1
+      chartOptions.onlyShowGroups = false
+    }
+
     await nextTick()
     renderAllCharts()
   } catch (err) {
@@ -1052,14 +1584,23 @@ async function fetchEvaluation() {
   }
 }
 
-// 计算明亮单调时间色盘（晴空蓝(最早) -> 亮靛蓝 -> 亮洋红 -> 珊瑚红(最新)）
-function interpolateColor(ratio) {
-  const stops = [
-    [14, 165, 233],
-    [99, 102, 241],
-    [217, 70, 239],
-    [239, 68, 68],
-  ]
+const TIME_COLOR_STOPS = [
+  [14, 165, 233],
+  [99, 102, 241],
+  [217, 70, 239],
+  [239, 68, 68],
+]
+
+// 气温高低色盘（深紫(最低温) -> 靛蓝 -> 青绿 -> 琥珀橙 -> 正红(最高温)）
+const TEMP_COLOR_STOPS = [
+  [126, 34, 206],
+  [37, 99, 235],
+  [20, 184, 166],
+  [245, 158, 11],
+  [220, 38, 38],
+]
+
+function interpolateGradient(stops, ratio) {
   const clamped = Math.max(0, Math.min(1, ratio))
   const scaled = clamped * (stops.length - 1)
   const idx = Math.min(stops.length - 2, Math.floor(scaled))
@@ -1070,6 +1611,15 @@ function interpolateColor(ratio) {
   const g = Math.round(c1[1] + (c2[1] - c1[1]) * local)
   const b = Math.round(c1[2] + (c2[2] - c1[2]) * local)
   return `rgb(${r}, ${g}, ${b})`
+}
+
+// 计算明亮单调时间色盘（晴空蓝(最早) -> 亮靛蓝 -> 亮洋红 -> 珊瑚红(最新)）
+function interpolateColor(ratio) {
+  return interpolateGradient(TIME_COLOR_STOPS, ratio)
+}
+
+function interpolateTempColor(ratio) {
+  return interpolateGradient(TEMP_COLOR_STOPS, ratio)
 }
 
 function getTrajectoryPoints() {
@@ -1158,33 +1708,259 @@ function toggleFocusedRow(rowKey) {
   renderAllCharts()
 }
 
-function renderQuadrantChart() {
-  if (!quadrantChartEl.value || !hasValidEvaluation.value) return
-  if (!quadrantChart) {
-    quadrantChart = echarts.init(quadrantChartEl.value)
-    quadrantChart.on('click', (params) => {
-      if (params?.data?.rowKey) {
-        toggleFocusedRow(params.data.rowKey)
-      }
+function formatGroupDateLabel(group) {
+  if (!group?.startDate || !group?.endDate) return '—'
+  const s = group.startDate.slice(5)
+  const e = group.endDate.slice(5)
+  return s === e ? s : `${s}~${e}`
+}
+
+function createCustomGroupFromIndices(meta, startIdx, endIdx) {
+  if (!meta?.items?.length) return
+  const lo = Math.max(0, Math.min(startIdx, endIdx))
+  const hi = Math.min(meta.histCount - 1, Math.max(startIdx, endIdx))
+  const startItem = meta.items[lo]
+  const endItem = meta.items[hi]
+  if (!startItem || !endItem) return
+  const startDate = meta.usePeriods ? startItem.start_date : startItem.date
+  const endDate = meta.usePeriods ? endItem.end_date : endItem.date
+  if (!startDate || !endDate) return
+
+  const color = GROUP_COLOR_PALETTE[(groupSequenceCounter - 1) % GROUP_COLOR_PALETTE.length]
+  const newGroup = {
+    id: `group-${Date.now()}-${groupSequenceCounter}`,
+    name: `组${groupSequenceCounter}`,
+    startDate,
+    endDate,
+    color,
+    seq: groupSequenceCounter,
+  }
+  groupSequenceCounter += 1
+  customGroups.value = [...customGroups.value, newGroup]
+  focusedGroupId.value = newGroup.id
+  renderAllCharts()
+}
+
+function removeCustomGroup(groupId) {
+  customGroups.value = customGroups.value.filter(g => g.id !== groupId)
+  if (focusedGroupId.value === groupId) focusedGroupId.value = ''
+  if (hoveredGroupId.value === groupId) hoveredGroupId.value = ''
+  if (editingGroupId.value === groupId) editingGroupId.value = ''
+  if (customGroups.value.length === 0) {
+    groupSequenceCounter = 1
+    chartOptions.onlyShowGroups = false
+  }
+  renderAllCharts()
+}
+
+function clearAllCustomGroups() {
+  customGroups.value = []
+  focusedGroupId.value = ''
+  hoveredGroupId.value = ''
+  editingGroupId.value = ''
+  groupSequenceCounter = 1
+  chartOptions.onlyShowGroups = false
+  renderAllCharts()
+}
+
+function toggleFocusGroup(groupId) {
+  if (!groupId) return
+  focusedGroupId.value = focusedGroupId.value === groupId ? '' : groupId
+  renderAllCharts()
+}
+
+function startRenameGroup(group) {
+  editingGroupId.value = group.id
+  editingGroupName.value = group.name
+}
+
+function commitRenameGroup() {
+  if (!editingGroupId.value) return
+  const trimmed = editingGroupName.value.trim()
+  if (trimmed) {
+    customGroups.value = customGroups.value.map(g =>
+      g.id === editingGroupId.value ? { ...g, name: trimmed } : g,
+    )
+    renderAllCharts()
+  }
+  editingGroupId.value = ''
+  editingGroupName.value = ''
+}
+
+function cancelRenameGroup() {
+  editingGroupId.value = ''
+  editingGroupName.value = ''
+}
+
+function refreshAllTrendGraphicOverlays() {
+  if (trendChart) updateTrendGraphicOverlays(trendChart)
+  if (fullscreenChart && fullscreenChartType.value === 'trend') {
+    updateTrendGraphicOverlays(fullscreenChart)
+  }
+}
+
+function previewGroupInCharts(groupId) {
+  if (!groupId) return
+  hoveredGroupId.value = groupId
+  refreshAllTrendGraphicOverlays()
+  if (quadrantChart) {
+    const gIdx = validAggregatedGroups.value.findIndex(g => g.id === groupId)
+    if (gIdx >= 0) {
+      quadrantChart.dispatchAction({ type: 'highlight', seriesName: '分组聚合', dataIndex: gIdx })
+      quadrantChart.dispatchAction({ type: 'showTip', seriesName: '分组聚合', dataIndex: gIdx })
+    }
+  }
+}
+
+function clearGroupPreview() {
+  if (!hoveredGroupId.value) return
+  hoveredGroupId.value = ''
+  refreshAllTrendGraphicOverlays()
+  quadrantChart?.dispatchAction({ type: 'downplay', seriesName: '分组聚合' })
+  quadrantChart?.dispatchAction({ type: 'hideTip' })
+}
+
+function updateTrendGraphicOverlays(chartInstance) {
+  if (!chartInstance) return
+  const meta = trendLayoutByChart.get(chartInstance)
+  if (!meta || !meta.histCount) {
+    chartInstance.setOption({ graphic: [] }, { replaceMerge: ['graphic'] })
+    return
+  }
+
+  const chartW = chartInstance.getWidth() || 600
+  const gridLeft = meta.trendGrid[0].left
+  const gridRight = chartW - meta.trendGrid[0].right
+  const px0 = chartInstance.convertToPixel({ xAxisIndex: 0 }, 0)
+  const px1 = meta.xLabelsCount > 1 ? chartInstance.convertToPixel({ xAxisIndex: 0 }, 1) : px0
+  const step = meta.xLabelsCount > 1 ? Math.abs(px1 - px0) : Math.max(24, gridRight - gridLeft)
+  const halfStep = step * 0.46
+
+  const elements = []
+  const appendBand = (startIdx, endIdx, color, labelText, opts = {}) => {
+    const { isPreview = false, isFocused = false, isHovered = false, bandIndex = 0 } = opts
+    const xStart = chartInstance.convertToPixel({ xAxisIndex: 0 }, startIdx)
+    const xEnd = chartInstance.convertToPixel({ xAxisIndex: 0 }, endIdx)
+    if (!Number.isFinite(xStart) || !Number.isFinite(xEnd)) return
+    const left = Math.max(gridLeft, Math.min(xStart, xEnd) - halfStep)
+    const right = Math.min(gridRight, Math.max(xStart, xEnd) + halfStep)
+    const width = Math.max(6, right - left)
+
+    const fillAlpha = isPreview ? 0.16 : isFocused ? 0.18 : isHovered ? 0.15 : 0.09
+    const lineWidth = isFocused ? 2 : isPreview || isHovered ? 1.5 : 1
+
+    meta.trendGrid.forEach((grid) => {
+      elements.push({
+        type: 'rect',
+        silent: true,
+        z: isPreview ? 12 : 2,
+        shape: { x: left, y: grid.top, width, height: grid.height, r: 3 },
+        style: {
+          fill: hexToRgba(color, fillAlpha),
+          stroke: hexToRgba(color, isFocused || isPreview ? 0.92 : 0.55),
+          lineWidth,
+          lineDash: isPreview ? [5, 4] : undefined,
+        },
+      })
     })
-    quadrantChart.on('mouseover', (params) => {
-      if (params?.seriesName === '运行点位' && params?.data?.rowKey) {
-        activeSyncSource = 'quadrant'
-        syncHoverToTrend(params.data.rowKey)
-      }
+
+    const tagY = meta.trendGrid[0].top + 4 + (bandIndex % 3) * 18
+    const tagText = String(labelText || '')
+    const tagWidth = Math.max(32, Math.min(116, tagText.length * 10 + 12))
+    elements.push({
+      type: 'rect',
+      silent: true,
+      z: isPreview ? 13 : 9,
+      shape: { x: Math.min(left + 3, Math.max(gridLeft, gridRight - tagWidth - 2)), y: tagY, width: tagWidth, height: 16, r: 4 },
+      style: {
+        fill: color,
+        opacity: isPreview ? 0.88 : 0.94,
+      },
     })
-    quadrantChart.on('globalout', () => {
-      if (activeSyncSource === 'quadrant') {
-        clearChartSyncPreview()
-      }
+    elements.push({
+      type: 'text',
+      silent: true,
+      z: isPreview ? 14 : 10,
+      style: {
+        x: Math.min(left + 3, Math.max(gridLeft, gridRight - tagWidth - 2)) + 6,
+        y: tagY + 8,
+        text: tagText.length > 9 ? `${tagText.slice(0, 8)}…` : tagText,
+        fill: '#ffffff',
+        font: '700 10px sans-serif',
+        textVerticalAlign: 'middle',
+      },
     })
   }
+
+  customGroups.value.forEach((g, index) => {
+    const bounds = resolveTrendGroupIndexBounds(g, meta.items, meta.usePeriods)
+    if (!bounds) return
+    appendBand(bounds.startIdx, bounds.endIdx, g.color, g.name, {
+      isFocused: focusedGroupId.value === g.id,
+      isHovered: hoveredGroupId.value === g.id,
+      bandIndex: index,
+    })
+  })
+
+  const preview = dragPreviewRange.value
+  if (preview && preview.chart === chartInstance && preview.startIdx != null && preview.endIdx != null) {
+    const lo = Math.max(0, Math.min(preview.startIdx, preview.endIdx))
+    const hi = Math.min(meta.histCount - 1, Math.max(preview.startIdx, preview.endIdx))
+    const nextColor = GROUP_COLOR_PALETTE[(groupSequenceCounter - 1) % GROUP_COLOR_PALETTE.length]
+    appendBand(lo, hi, nextColor, `新组 ${hi - lo + 1}`, {
+      isPreview: true,
+      bandIndex: customGroups.value.length,
+    })
+  }
+
+  chartInstance.setOption({ graphic: elements }, { replaceMerge: ['graphic'] })
+}
+
+function bindQuadrantChartEvents(chart, { syncHover = true } = {}) {
+  chart.on('click', (params) => {
+    if (params?.data?.groupId) {
+      toggleFocusGroup(params.data.groupId)
+      return
+    }
+    if (params?.data?.rowKey) {
+      toggleFocusedRow(params.data.rowKey)
+    }
+  })
+  chart.on('mouseover', (params) => {
+    if (params?.seriesName === '分组聚合' && params?.data?.groupId) {
+      hoveredGroupId.value = params.data.groupId
+      refreshAllTrendGraphicOverlays()
+      return
+    }
+    if (syncHover && params?.seriesName === '运行点位' && params?.data?.rowKey) {
+      activeSyncSource = 'quadrant'
+      syncHoverToTrend(params.data.rowKey)
+    }
+  })
+  chart.on('globalout', () => {
+    if (hoveredGroupId.value) {
+      hoveredGroupId.value = ''
+      refreshAllTrendGraphicOverlays()
+    }
+    if (syncHover && activeSyncSource === 'quadrant') {
+      clearChartSyncPreview()
+    }
+  })
+}
+
+function renderQuadrantChartInto(chartInstance, containerEl, { isFullscreen = false } = {}) {
+  if (!chartInstance || !containerEl || !hasValidEvaluation.value) return
 
   const pts = getTrajectoryPoints()
   quadrantIndexByRowKey = new Map()
   pts.forEach((p, idx) => {
     quadrantIndexByRowKey.set(p.key, idx)
   })
+  const groupPts = validAggregatedGroups.value
+  const hasGroups = groupPts.length > 0
+  const hideDailyTrace = hasGroups && chartOptions.onlyShowGroups
+  const dimDailyTrace = hasGroups && !chartOptions.onlyShowGroups
+
   const aggSource = queryState.mode === 'single' ? trajectorySummary.value : summary.value
   const aggPoint =
     chartOptions.showAggregateStar &&
@@ -1203,8 +1979,12 @@ function renderQuadrantChart() {
         }
       : null
 
-  const allX = pts.map(p => p.x).concat(aggPoint ? [aggPoint.x] : [])
-  const allY = pts.map(p => p.y).concat(aggPoint ? [aggPoint.y] : [])
+  const allX = (hideDailyTrace ? [] : pts.map(p => p.x))
+    .concat(groupPts.map(g => g.heatDeviationPct))
+    .concat(aggPoint ? [aggPoint.x] : [])
+  const allY = (hideDailyTrace ? [] : pts.map(p => p.y))
+    .concat(groupPts.map(g => g.complaintIndex))
+    .concat(aggPoint ? [aggPoint.y] : [])
   const band = summary.value?.empirical_band
   if (chartOptions.showEmpiricalBand && band) {
     allX.push(Number(band.p5), Number(band.p95))
@@ -1221,91 +2001,112 @@ function renderQuadrantChart() {
   const yMax = Math.max(200, Math.ceil((maxYRaw + 25) / 20) * 20)
 
   const totalPts = pts.length
-  const scatterData = pts.map((p, idx) => {
-    const ratio = totalPts <= 1 ? 1 : idx / (totalPts - 1)
-    const color = chartOptions.colorByTime ? interpolateColor(ratio) : (p.quadrant?.color || '#3b82f6')
-    const isStart = idx === 0
-    const isLatest = idx === totalPts - 1
-    const isFocused = highlightedRowKey.value === p.key
-    const baseSize = chartOptions.colorByTime
-      ? 10 + Math.round(ratio * 7)
-      : (isLatest ? 16 : 11)
-    const labelText = isFocused
-      ? `📌 ${p.shortLabel}`
-      : chartOptions.colorByTime && totalPts > 1 && isLatest
-        ? `最新 ${p.shortLabel}`
-        : chartOptions.colorByTime && totalPts > 1 && isStart
-          ? `起 ${p.shortLabel}`
-          : p.shortLabel
-    const labelColor = isFocused
-      ? '#6d28d9'
-      : chartOptions.colorByTime && totalPts > 1 && isLatest
-        ? '#dc2626'
-        : chartOptions.colorByTime && totalPts > 1 && isStart
-          ? '#0369a1'
-          : '#334155'
-    const labelBg = isFocused
-      ? 'rgba(245, 243, 255, 0.96)'
-      : chartOptions.colorByTime && totalPts > 1 && isLatest
-        ? 'rgba(254, 242, 242, 0.96)'
-        : chartOptions.colorByTime && totalPts > 1 && isStart
-          ? 'rgba(224, 242, 254, 0.94)'
-          : 'rgba(255, 255, 255, 0.88)'
-    const labelBorder = isFocused
-      ? '#c4b5fd'
-      : chartOptions.colorByTime && totalPts > 1 && isLatest
-        ? '#fca5a5'
-        : chartOptions.colorByTime && totalPts > 1 && isStart
-          ? '#7dd3fc'
-          : 'transparent'
-
-    return {
-      value: [p.x, p.y],
-      rowKey: p.key,
-      meta: p,
-      symbolSize: isFocused ? Math.max(baseSize + 3, 20) : baseSize,
-      itemStyle: {
-        color,
-        opacity: chartOptions.colorByTime ? Number((0.84 + ratio * 0.16).toFixed(2)) : 1,
-        borderColor: isFocused ? '#7c3aed' : '#ffffff',
-        borderWidth: isFocused ? 3.5 : 2,
-        shadowBlur: isFocused ? 18 : isLatest ? 14 : 6,
-        shadowColor: isFocused ? 'rgba(124, 58, 237, 0.72)' : `${color}88`,
-      },
-      emphasis: {
-        scale: 1.4,
-        itemStyle: {
-          opacity: 1,
-          borderColor: '#0f172a',
-          borderWidth: 3,
-          shadowBlur: 18,
-          shadowColor: 'rgba(15, 23, 42, 0.45)',
-        },
-      },
-      label: {
-        show: totalPts <= 22 || isLatest || isFocused || isStart,
-        position: 'top',
-        distance: isLatest || isFocused ? 8 : 6,
-        formatter: labelText,
-        fontSize: isFocused || isLatest ? 11.5 : 10,
-        fontWeight: isFocused || isLatest || isStart ? 700 : 500,
-        color: labelColor,
-        backgroundColor: labelBg,
-        borderColor: labelBorder,
-        borderWidth: labelBorder === 'transparent' ? 0 : 1,
-        padding: [2, 5],
-        borderRadius: 4,
-      },
-    }
+  const labelThreshold = isFullscreen ? 45 : 22
+  const colorMode = chartOptions.colorMode
+  const isTimeColor = colorMode === 'time'
+  const isTempColor = colorMode === 'temp'
+  const tempMeta = trajectoryTempMeta.value
+  const tempSpan = tempMeta ? tempMeta.maxTemp - tempMeta.minTemp : 0
+  const tempRatios = pts.map((p) => {
+    const val = p.avgTemp == null ? Number.NaN : Number(p.avgTemp)
+    if (!Number.isFinite(val) || !tempMeta) return null
+    return tempSpan < 1e-6 ? 0.5 : (val - tempMeta.minTemp) / tempSpan
   })
 
+  const scatterData = hideDailyTrace
+    ? []
+    : pts.map((p, idx) => {
+        const ratio = totalPts <= 1 ? 1 : idx / (totalPts - 1)
+        const tempRatio = tempRatios[idx]
+        const tempPointColor = tempRatio == null ? '#94a3b8' : interpolateTempColor(tempRatio)
+        const color = isTimeColor
+          ? interpolateColor(ratio)
+          : isTempColor
+            ? tempPointColor
+            : (p.quadrant?.color || '#3b82f6')
+        const isStart = idx === 0
+        const isLatest = idx === totalPts - 1
+        const isFocused = highlightedRowKey.value === p.key
+        const baseSize = isTimeColor
+          ? (isFullscreen ? 12 : 10) + Math.round(ratio * (isFullscreen ? 9 : 7))
+          : (isLatest ? (isFullscreen ? 19 : 16) : (isFullscreen ? 14 : 12))
+        const labelText = isFocused
+          ? `📌 ${p.shortLabel}`
+          : totalPts > 1 && isLatest
+            ? `最新 ${p.shortLabel}`
+            : totalPts > 1 && isStart
+              ? `起 ${p.shortLabel}`
+              : p.shortLabel
+        const labelColor = isFocused
+          ? '#6d28d9'
+          : isTimeColor && totalPts > 1 && isLatest
+            ? '#dc2626'
+            : isTimeColor && totalPts > 1 && isStart
+              ? '#0369a1'
+              : '#334155'
+        const labelBg = isFocused
+          ? 'rgba(245, 243, 255, 0.96)'
+          : isTimeColor && totalPts > 1 && isLatest
+            ? 'rgba(254, 242, 242, 0.96)'
+            : isTimeColor && totalPts > 1 && isStart
+              ? 'rgba(224, 242, 254, 0.94)'
+              : 'rgba(255, 255, 255, 0.88)'
+        const labelBorder = isFocused
+          ? '#c4b5fd'
+          : isTimeColor && totalPts > 1 && isLatest
+            ? '#fca5a5'
+            : isTimeColor && totalPts > 1 && isStart
+              ? '#7dd3fc'
+              : (totalPts > 1 && (isLatest || isStart) ? '#cbd5e1' : 'transparent')
+
+        const baseOpacity = isTimeColor ? Number((0.84 + ratio * 0.16).toFixed(2)) : 1
+        return {
+          value: [p.x, p.y],
+          rowKey: p.key,
+          meta: { ...p, pointColor: color },
+          symbolSize: isFocused ? Math.max(baseSize + 3, 20) : baseSize,
+          itemStyle: {
+            color,
+            opacity: dimDailyTrace && !isFocused ? Number((baseOpacity * 0.28).toFixed(2)) : baseOpacity,
+            borderColor: isFocused ? '#7c3aed' : '#ffffff',
+            borderWidth: isFocused ? 3.5 : 2,
+            shadowBlur: dimDailyTrace && !isFocused ? 0 : (isFocused ? 18 : isLatest ? 14 : 6),
+            shadowColor: isFocused ? 'rgba(124, 58, 237, 0.72)' : `${color}88`,
+          },
+          emphasis: {
+            scale: 1.4,
+            itemStyle: {
+              opacity: 1,
+              borderColor: '#0f172a',
+              borderWidth: 3,
+              shadowBlur: 18,
+              shadowColor: 'rgba(15, 23, 42, 0.45)',
+            },
+          },
+          label: {
+            show: dimDailyTrace ? isFocused : (totalPts <= labelThreshold || isLatest || isFocused || isStart),
+            position: 'top',
+            distance: isLatest || isFocused ? 8 : 6,
+            formatter: labelText,
+            fontSize: isFocused || isLatest ? (isFullscreen ? 12.5 : 11.5) : (isFullscreen ? 11 : 10),
+            fontWeight: isFocused || isLatest || isStart ? 700 : 500,
+            color: labelColor,
+            backgroundColor: labelBg,
+            borderColor: labelBorder,
+            borderWidth: labelBorder === 'transparent' ? 0 : 1,
+            padding: [2, 5],
+            borderRadius: 4,
+          },
+        }
+      })
+
   const isMobile = isMobileViewport()
-  const chartW = quadrantChart.getWidth() || (quadrantChartEl.value?.clientWidth || 620)
-  const chartH = quadrantChart.getHeight() || (quadrantChartEl.value?.clientHeight || 460)
-  const plotLeft = isMobile ? 40 : 56
-  const plotRight = Math.max(plotLeft + 40, chartW - (isMobile ? 14 : 28))
-  const plotTop = isMobile ? 20 : 24
-  const plotBottom = Math.max(plotTop + 40, chartH - (isMobile ? 38 : 44))
+  const chartW = chartInstance.getWidth() || (containerEl.clientWidth || 620)
+  const chartH = chartInstance.getHeight() || (containerEl.clientHeight || 460)
+  const plotLeft = isMobile ? 40 : (isFullscreen ? 66 : 56)
+  const plotRight = Math.max(plotLeft + 40, chartW - (isMobile ? 14 : (isFullscreen ? 36 : 28)))
+  const plotTop = isMobile ? 20 : (isFullscreen ? 28 : 24)
+  const plotBottom = Math.max(plotTop + 40, chartH - (isMobile ? 38 : (isFullscreen ? 52 : 44)))
   const spanX = Math.max(xMax - xMin, 1e-6)
   const spanY = Math.max(yMax - yMin, 1e-6)
   const toPx = (x, y) => [
@@ -1319,49 +2120,173 @@ function renderQuadrantChart() {
 
   // 构造带方向箭头的平滑分步轨迹线：按像素缩进起终点至圆点外缘，避免箭头被目标圆点遮挡
   const lineEdges = []
-  for (let i = 0; i < pts.length - 1; i += 1) {
-    const ratio = pts.length <= 2 ? 1 : i / (pts.length - 2)
-    const segColor = chartOptions.colorByTime ? interpolateColor(ratio) : '#6366f1'
-    const p0 = toPx(pts[i].x, pts[i].y)
-    const p1 = toPx(pts[i + 1].x, pts[i + 1].y)
-    const dx = p1[0] - p0[0]
-    const dy = p1[1] - p0[1]
-    const dist = Math.hypot(dx, dy)
-    const rStart = (scatterData[i]?.symbolSize || 12) / 2 + 2
-    const rEnd = (scatterData[i + 1]?.symbolSize || 12) / 2 + 3
-
-    let startCoord = [pts[i].x, pts[i].y]
-    let endCoord = [pts[i + 1].x, pts[i + 1].y]
-    if (dist > rStart + rEnd + 6) {
-      const ux = dx / dist
-      const uy = dy / dist
-      startCoord = toData(p0[0] + ux * rStart, p0[1] + uy * rStart)
-      endCoord = toData(p1[0] - ux * rEnd, p1[1] - uy * rEnd)
-    } else if (dist > rEnd + 3) {
-      const ux = dx / dist
-      const uy = dy / dist
-      const shrinkEnd = Math.min(rEnd, dist * 0.45)
-      endCoord = toData(p1[0] - ux * shrinkEnd, p1[1] - uy * shrinkEnd)
+  if (chartOptions.showArrowLines && !hideDailyTrace) {
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const ratio = pts.length <= 2 ? 1 : i / (pts.length - 2)
+      let segColor = '#6366f1'
+      if (isTimeColor) {
+        segColor = interpolateColor(ratio)
+      } else if (isTempColor) {
+        const r0 = tempRatios[i]
+        const r1 = tempRatios[i + 1]
+        if (r0 != null && r1 != null) {
+          segColor = interpolateTempColor((r0 + r1) / 2)
+        } else if (r0 != null || r1 != null) {
+          segColor = interpolateTempColor(r0 ?? r1)
+        } else {
+          segColor = '#94a3b8'
+        }
+      }
+      const baseOpacity = isTimeColor ? Number((0.68 + ratio * 0.30).toFixed(2)) : (isTempColor ? 0.86 : 0.82)
+      lineEdges.push(
+        buildShrunkArrowEdge({
+          fromX: pts[i].x,
+          fromY: pts[i].y,
+          toX: pts[i + 1].x,
+          toY: pts[i + 1].y,
+          fromSize: scatterData[i]?.symbolSize || 12,
+          toSize: scatterData[i + 1]?.symbolSize || 12,
+          toPx,
+          toData,
+          color: segColor,
+          width: isTimeColor ? Number((2.0 + ratio * 1.5).toFixed(2)) : (isTempColor ? 2.4 : 2.2),
+          opacity: dimDailyTrace ? Number((baseOpacity * 0.25).toFixed(2)) : baseOpacity,
+          curveness: 0.09,
+        }),
+      )
     }
-
-    lineEdges.push({
-      coords: [startCoord, endCoord],
-      lineStyle: {
-        color: segColor,
-        width: chartOptions.colorByTime ? Number((2.0 + ratio * 1.5).toFixed(2)) : 2.2,
-        opacity: chartOptions.colorByTime ? Number((0.68 + ratio * 0.30).toFixed(2)) : 0.82,
-        curveness: 0.09,
-      },
-    })
   }
 
-  const latestPoint = totalPts ? scatterData[totalPts - 1] : null
-  const focusedPoint = highlightedRowKey.value
+  // 分组聚合点位与纯分组演进箭头线（同步支持时间渐变 / 气温高低 / 象限归属三种着色）
+  const orderedGroupPts = orderedValidGroups.value
+  const orderIndexByGroupId = new Map()
+  orderedGroupPts.forEach((g, idx) => {
+    orderIndexByGroupId.set(g.id, idx)
+  })
+  const groupTempRatioById = new Map()
+  groupPts.forEach((g) => {
+    const val = g.avgTemp == null ? Number.NaN : Number(g.avgTemp)
+    if (!Number.isFinite(val) || !tempMeta) {
+      groupTempRatioById.set(g.id, null)
+    } else {
+      groupTempRatioById.set(g.id, tempSpan < 1e-6 ? 0.5 : (val - tempMeta.minTemp) / tempSpan)
+    }
+  })
+
+  const resolveGroupFillColor = (g) => {
+    if (isTempColor) {
+      const tr = groupTempRatioById.get(g.id)
+      return tr == null ? '#94a3b8' : interpolateTempColor(tr)
+    }
+    if (colorMode === 'quadrant') {
+      return g.quadrant?.color || '#3b82f6'
+    }
+    if (hideDailyTrace && orderedGroupPts.length > 1) {
+      const orderIdx = orderIndexByGroupId.get(g.id) ?? 0
+      return interpolateColor(orderIdx / (orderedGroupPts.length - 1))
+    }
+    return g.color
+  }
+
+  const groupScatterData = groupPts.map((g) => {
+    const isFocused = focusedGroupId.value === g.id
+    const size = isFocused ? (isFullscreen ? 28 : 24) : (isFullscreen ? 24 : 20)
+    const fillColor = resolveGroupFillColor(g)
+    return {
+      value: [g.heatDeviationPct, g.complaintIndex],
+      groupId: g.id,
+      groupMeta: { ...g, pointColor: fillColor },
+      symbolSize: size,
+      itemStyle: {
+        color: fillColor,
+        borderColor: isFocused ? '#0f172a' : '#ffffff',
+        borderWidth: isFocused ? 3 : 2.5,
+        shadowBlur: isFocused ? 20 : 12,
+        shadowColor: hexToRgba(fillColor, isFocused ? 0.72 : 0.5),
+      },
+      emphasis: {
+        scale: 1.28,
+        itemStyle: {
+          borderColor: '#0f172a',
+          borderWidth: 3,
+          shadowBlur: 20,
+        },
+      },
+      label: {
+        show: true,
+        position: 'top',
+        distance: 8,
+        formatter: `{dot|◆} ${g.name}`,
+        rich: {
+          dot: {
+            color: g.color,
+            fontSize: isFullscreen ? 12 : 11,
+            fontWeight: 900,
+          },
+        },
+        fontSize: isFullscreen ? 12 : 11,
+        fontWeight: 800,
+        color: '#0f172a',
+        backgroundColor: 'rgba(255, 255, 255, 0.94)',
+        borderColor: hexToRgba(g.color, isFocused ? 0.95 : 0.6),
+        borderWidth: isFocused ? 1.8 : 1.2,
+        padding: [2, 6],
+        borderRadius: 5,
+      },
+    }
+  })
+
+  const groupLineEdges = []
+  if (hideDailyTrace && chartOptions.showArrowLines && orderedGroupPts.length > 1) {
+    for (let i = 0; i < orderedGroupPts.length - 1; i += 1) {
+      const gFrom = orderedGroupPts[i]
+      const gTo = orderedGroupPts[i + 1]
+      const ratio = orderedGroupPts.length <= 2 ? 1 : i / (orderedGroupPts.length - 2)
+      let segColor = '#6366f1'
+      if (isTimeColor) {
+        segColor = interpolateColor(ratio)
+      } else if (isTempColor) {
+        const r0 = groupTempRatioById.get(gFrom.id)
+        const r1 = groupTempRatioById.get(gTo.id)
+        if (r0 != null && r1 != null) {
+          segColor = interpolateTempColor((r0 + r1) / 2)
+        } else if (r0 != null || r1 != null) {
+          segColor = interpolateTempColor(r0 ?? r1)
+        } else {
+          segColor = '#94a3b8'
+        }
+      }
+      const fromSize = focusedGroupId.value === gFrom.id ? (isFullscreen ? 28 : 24) : (isFullscreen ? 24 : 20)
+      const toSize = focusedGroupId.value === gTo.id ? (isFullscreen ? 28 : 24) : (isFullscreen ? 24 : 20)
+      groupLineEdges.push(
+        buildShrunkArrowEdge({
+          fromX: gFrom.heatDeviationPct,
+          fromY: gFrom.complaintIndex,
+          toX: gTo.heatDeviationPct,
+          toY: gTo.complaintIndex,
+          fromSize,
+          toSize,
+          toPx,
+          toData,
+          color: segColor,
+          width: isTimeColor ? Number((2.2 + ratio * 1.4).toFixed(2)) : 2.8,
+          opacity: isTimeColor ? Number((0.72 + ratio * 0.26).toFixed(2)) : 0.88,
+          curveness: 0.12,
+        }),
+      )
+    }
+  }
+
+  const latestPoint = !hideDailyTrace && totalPts ? scatterData[totalPts - 1] : null
+  const focusedPoint = !hideDailyTrace && highlightedRowKey.value
     ? scatterData.find(item => item.rowKey === highlightedRowKey.value) || null
     : null
+  const focusedGroupPoint = focusedGroupId.value
+    ? groupScatterData.find(item => item.groupId === focusedGroupId.value) || null
+    : null
 
-  const areaLabelSize = isMobile ? 10 : 12
-  const areaLabelPad = isMobile ? [6, 6] : [10, 12]
+  const areaLabelSize = isMobile ? 10 : (isFullscreen ? 13 : 12)
+  const areaLabelPad = isMobile ? [6, 6] : (isFullscreen ? [12, 16] : [10, 12])
 
   const markAreas = [
     [
@@ -1423,7 +2348,7 @@ function renderQuadrantChart() {
           borderWidth: 1,
           borderType: 'dashed',
         },
-        label: { position: 'insideBottom', color: '#0f766e', fontSize: 10, padding: [0, 0, 6, 0] },
+        label: { position: 'insideBottom', color: '#0f766e', fontSize: isFullscreen ? 11 : 10, padding: [0, 0, 6, 0] },
       },
       { xAxis: band.p95, yAxis: yMax },
     ])
@@ -1438,16 +2363,34 @@ function renderQuadrantChart() {
       markArea: { silent: true, data: markAreas },
       markLine: { silent: true, symbol: ['none', 'none'], data: markLines },
     },
-    {
-      name: '演进路径',
-      type: 'lines',
-      coordinateSystem: 'cartesian2d',
-      symbol: ['none', 'arrow'],
-      symbolSize: isMobile ? 11 : 13,
-      data: lineEdges,
-      silent: true,
-      z: 6,
-    },
+    ...(chartOptions.showArrowLines && !hideDailyTrace
+      ? [
+          {
+            name: '演进路径',
+            type: 'lines',
+            coordinateSystem: 'cartesian2d',
+            symbol: ['none', 'arrow'],
+            symbolSize: isMobile ? 11 : (isFullscreen ? 14 : 13),
+            data: lineEdges,
+            silent: true,
+            z: 6,
+          },
+        ]
+      : []),
+    ...(groupLineEdges.length
+      ? [
+          {
+            name: '分组演进路径',
+            type: 'lines',
+            coordinateSystem: 'cartesian2d',
+            symbol: ['none', 'arrow'],
+            symbolSize: isMobile ? 12 : (isFullscreen ? 15 : 14),
+            data: groupLineEdges,
+            silent: true,
+            z: 7,
+          },
+        ]
+      : []),
     {
       name: '运行点位',
       type: 'scatter',
@@ -1457,13 +2400,13 @@ function renderQuadrantChart() {
     },
   ]
 
-  if (latestPoint) {
+  if (latestPoint && !dimDailyTrace) {
     series.push({
       name: '最新位置',
       type: 'effectScatter',
       coordinateSystem: 'cartesian2d',
       data: [{ value: latestPoint.value, meta: latestPoint.meta }],
-      symbolSize: 19,
+      symbolSize: isFullscreen ? 22 : 19,
       rippleEffect: { brushType: 'stroke', scale: 2.4, period: 3.2 },
       itemStyle: { color: latestPoint.itemStyle.color, borderColor: '#fff', borderWidth: 2 },
       silent: true,
@@ -1477,11 +2420,37 @@ function renderQuadrantChart() {
       type: 'effectScatter',
       coordinateSystem: 'cartesian2d',
       data: [{ value: focusedPoint.value, meta: focusedPoint.meta }],
-      symbolSize: 22,
+      symbolSize: isFullscreen ? 24 : 22,
       rippleEffect: { brushType: 'stroke', scale: 2.8, period: 2.2 },
       itemStyle: { color: '#7c3aed', borderColor: '#ffffff', borderWidth: 2.5 },
       silent: true,
       z: 6,
+    })
+  }
+
+  if (focusedGroupPoint) {
+    series.push({
+      name: '当前锁定分组',
+      type: 'effectScatter',
+      coordinateSystem: 'cartesian2d',
+      data: [{ value: focusedGroupPoint.value, groupMeta: focusedGroupPoint.groupMeta }],
+      symbol: 'diamond',
+      symbolSize: isFullscreen ? 30 : 26,
+      rippleEffect: { brushType: 'stroke', scale: 2.4, period: 2.2 },
+      itemStyle: { color: focusedGroupPoint.itemStyle.color, borderColor: '#ffffff', borderWidth: 2.5 },
+      silent: true,
+      z: 7,
+    })
+  }
+
+  if (groupScatterData.length) {
+    series.push({
+      name: '分组聚合',
+      type: 'scatter',
+      symbol: 'diamond',
+      data: groupScatterData,
+      labelLayout: { hideOverlap: true },
+      z: 8,
     })
   }
 
@@ -1490,7 +2459,7 @@ function renderQuadrantChart() {
       name: '区间汇总',
       type: 'scatter',
       symbol: 'path://M512 64l138.24 280.32 309.12 44.8-223.68 218.24 52.8 307.84L512 769.92 235.52 915.2l52.8-307.84L64.64 389.12l309.12-44.8z',
-      symbolSize: 22,
+      symbolSize: isFullscreen ? 25 : 22,
       data: [{
         value: [aggPoint.x, aggPoint.y],
         agg: aggPoint,
@@ -1507,7 +2476,7 @@ function renderQuadrantChart() {
           formatter: `★ ${aggPoint.name}`,
           color: '#92400e',
           fontWeight: 700,
-          fontSize: 11,
+          fontSize: isFullscreen ? 12 : 11,
           backgroundColor: 'rgba(254, 243, 199, 0.92)',
           padding: [2, 6],
           borderRadius: 4,
@@ -1517,12 +2486,15 @@ function renderQuadrantChart() {
     })
   }
 
-  quadrantChart.setOption(
+  chartInstance.setOption(
     {
       animationDuration: 550,
-      grid: isMobile
-        ? { left: 40, right: 14, top: 20, bottom: 38 }
-        : { left: 56, right: 28, top: 24, bottom: 44 },
+      grid: {
+        left: plotLeft,
+        right: Math.max(14, chartW - plotRight),
+        top: plotTop,
+        bottom: Math.max(38, chartH - plotBottom),
+      },
       tooltip: {
         trigger: 'item',
         confine: true,
@@ -1531,6 +2503,22 @@ function renderQuadrantChart() {
         borderWidth: 1,
         textStyle: { color: '#f8fafc', fontSize: 12 },
         formatter: (params) => {
+          if (params.data?.groupMeta) {
+            const g = params.data.groupMeta
+            const groupTempBadge = isTempColor && g.pointColor
+              ? `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${g.pointColor};margin-right:5px;vertical-align:middle;border:1px solid rgba(255,255,255,0.65);"></span>`
+              : ''
+            return [
+              `<div style="font-weight:700;margin-bottom:6px"><span style="display:inline-block;width:9px;height:9px;transform:rotate(45deg);background:${g.color};margin-right:6px;"></span>${g.name} <span style="color:#94a3b8;font-weight:500">(${g.startDate} ~ ${g.endDate} · ${g.validDays}天)</span></div>`,
+              `<div>象限归属：<b style="color:${g.quadrant?.color || '#fff'}">${g.quadrant?.name || '—'}</b></div>`,
+              `<div>供热偏差率：<b>${formatSignedPercent(g.heatDeviationPct)}</b></div>`,
+              `<div>投诉强度指数：<b>${formatNum(g.complaintIndex, 1)}</b></div>`,
+              `<div>区间平均气温：${groupTempBadge}<b>${formatNum(g.avgTemp, 2)} ℃</b></div>`,
+              `<div>日均单耗（实际/参考）：${formatNum(g.actualUnitHeatAvg, 2)} / ${formatNum(g.refUnitHeatAvg, 2)} GJ/万㎡·日</div>`,
+              `<div>累计耗热：${formatNum(g.actualHeatSum, 0)} / 参考 ${formatNum(g.refHeatSum, 0)} GJ</div>`,
+              `<div>累计投诉：${formatNum(g.actualComplaintsSum, 0)} / 参考 ${formatNum(g.refComplaintsSum, 1)} 件</div>`,
+            ].join('')
+          }
           if (params.data?.agg) {
             const a = params.data.agg
             return [
@@ -1545,12 +2533,15 @@ function renderQuadrantChart() {
           const m = params.data?.meta
           if (!m) return ''
           const seqHint = totalPts > 1 && m.seq ? `（第 ${m.seq} / ${totalPts} 步）` : ''
+          const tempBadge = isTempColor && m.pointColor
+            ? `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${m.pointColor};margin-right:5px;vertical-align:middle;border:1px solid rgba(255,255,255,0.65);"></span>`
+            : ''
           return [
             `<div style="font-weight:700;margin-bottom:6px">${m.name} <span style="color:#94a3b8;font-weight:500">${seqHint}</span></div>`,
             `<div>象限归属：<b style="color:${m.quadrant?.color || '#fff'}">${m.quadrant?.name || '—'}</b></div>`,
             `<div>供热偏差率：<b>${formatSignedPercent(m.x)}</b></div>`,
             `<div>投诉强度指数：<b>${formatNum(m.y, 1)}</b></div>`,
-            `<div>日均气温：${formatNum(m.avgTemp, 2)} ℃</div>`,
+            `<div>日均气温：${tempBadge}<b>${formatNum(m.avgTemp, 2)} ℃</b></div>`,
             `<div>单耗（实际/参考）：${formatNum(m.actualUnitHeat, 2)} / ${formatNum(m.refUnitHeat, 2)} GJ/万㎡·日</div>`,
             `<div>投诉（实际/参考）：${formatNum(m.actualComplaints, 0)} / ${formatNum(m.refComplaints, 1)} 件</div>`,
           ].join('')
@@ -1560,17 +2551,17 @@ function renderQuadrantChart() {
         type: 'value',
         name: '气象修正供热偏差率 (%)',
         nameLocation: 'middle',
-        nameGap: isMobile ? 22 : 26,
-        nameTextStyle: { color: '#475569', fontSize: isMobile ? 11 : 12 },
+        nameGap: isMobile ? 22 : (isFullscreen ? 30 : 26),
+        nameTextStyle: { color: '#475569', fontSize: isMobile ? 11 : (isFullscreen ? 13 : 12) },
         min: xMin,
         max: xMax,
         splitLine: { lineStyle: { color: 'rgba(148, 163, 184, 0.22)' } },
-        axisLabel: { color: '#475569', fontSize: isMobile ? 10 : 12, formatter: '{value}%' },
+        axisLabel: { color: '#475569', fontSize: isMobile ? 10 : (isFullscreen ? 12 : 12), formatter: '{value}%' },
       },
       yAxis: {
         type: 'value',
         name: '投诉强度指数',
-        nameTextStyle: { color: '#475569', fontSize: isMobile ? 11 : 12 },
+        nameTextStyle: { color: '#475569', fontSize: isMobile ? 11 : (isFullscreen ? 13 : 12) },
         min: yMin,
         max: yMax,
         splitLine: { lineStyle: { color: 'rgba(148, 163, 184, 0.22)' } },
@@ -1582,11 +2573,97 @@ function renderQuadrantChart() {
   )
 }
 
-function renderTrendChart() {
-  if (!trendChartEl.value || !hasValidEvaluation.value) return
-  if (!trendChart) {
-    trendChart = echarts.init(trendChartEl.value)
-    trendChart.on('updateAxisPointer', (event) => {
+function renderQuadrantChart() {
+  if (!quadrantChartEl.value || !hasValidEvaluation.value) return
+  if (!quadrantChart) {
+    quadrantChart = echarts.init(quadrantChartEl.value)
+    bindQuadrantChartEvents(quadrantChart, { syncHover: true })
+  }
+  renderQuadrantChartInto(quadrantChart, quadrantChartEl.value, { isFullscreen: false })
+}
+
+function bindTrendChartEvents(chart, { syncHover = true } = {}) {
+  const zr = chart.getZr()
+  let pointerDown = false
+  let startPixel = null
+  let anchorHistIdx = -1
+  let isDragging = false
+  let dragRafId = 0
+
+  const getChartMeta = () => trendLayoutByChart.get(chart)
+  const isInsideGrid = pt =>
+    chart.containPixel({ gridIndex: 0 }, pt) || chart.containPixel({ gridIndex: 1 }, pt)
+  const pixelToHistIdx = (pt) => {
+    const meta = getChartMeta()
+    if (!meta || !meta.histCount) return -1
+    const coord = chart.convertFromPixel({ seriesIndex: 0 }, pt)
+    const rawX = Array.isArray(coord) ? Number(coord[0]) : Number.NaN
+    if (!Number.isFinite(rawX)) return -1
+    return Math.max(0, Math.min(meta.histCount - 1, Math.round(rawX)))
+  }
+
+  const schedulePreviewOverlay = () => {
+    if (dragRafId) return
+    dragRafId = requestAnimationFrame(() => {
+      dragRafId = 0
+      updateTrendGraphicOverlays(chart)
+    })
+  }
+
+  const resetDragListeners = () => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('mouseup', finishDrag)
+      window.removeEventListener('touchend', finishDrag)
+      window.removeEventListener('touchcancel', cancelDrag)
+    }
+  }
+
+  const cancelDrag = () => {
+    if (dragRafId) {
+      cancelAnimationFrame(dragRafId)
+      dragRafId = 0
+    }
+    resetDragListeners()
+    pointerDown = false
+    isDragging = false
+    anchorHistIdx = -1
+    if (dragPreviewRange.value?.chart === chart) {
+      dragPreviewRange.value = null
+      updateTrendGraphicOverlays(chart)
+    }
+  }
+
+  const finishDrag = () => {
+    resetDragListeners()
+    if (!pointerDown) return
+    const meta = getChartMeta()
+    const committedPreview = isDragging && dragPreviewRange.value?.chart === chart
+      ? { ...dragPreviewRange.value }
+      : null
+    pointerDown = false
+    isDragging = false
+    anchorHistIdx = -1
+    dragPreviewRange.value = null
+    if (dragRafId) {
+      cancelAnimationFrame(dragRafId)
+      dragRafId = 0
+    }
+    if (committedPreview && meta) {
+      suppressNextTrendClick = true
+      setTimeout(() => {
+        suppressNextTrendClick = false
+      }, 0)
+      createCustomGroupFromIndices(meta, committedPreview.startIdx, committedPreview.endIdx)
+    } else {
+      updateTrendGraphicOverlays(chart)
+    }
+  }
+
+  dragCleanupByChart.set(chart, cancelDrag)
+
+  if (syncHover) {
+    chart.on('updateAxisPointer', (event) => {
+      if (isDragging || dragPreviewRange.value) return
       if (activeSyncSource === 'quadrant' || activeSyncSource === 'table') return
       const axisInfo = Array.isArray(event?.axesInfo) ? event.axesInfo[0] : null
       const rawIdx = axisInfo?.value
@@ -1595,25 +2672,79 @@ function renderTrendChart() {
       activeSyncSource = 'trend'
       syncHoverToQuadrant(trendRowKeys[idx])
     })
-    trendChart.on('globalout', () => {
+    chart.on('globalout', () => {
       if (activeSyncSource === 'trend') {
         clearChartSyncPreview()
       }
     })
-    trendChart.getZr().on('click', (event) => {
-      if (!trendChart || !trendRowKeys.length) return
-      const pt = [event.offsetX, event.offsetY]
-      if (!trendChart.containPixel({ gridIndex: 0 }, pt) && !trendChart.containPixel({ gridIndex: 1 }, pt)) {
-        return
-      }
-      const gridIdx = trendChart.containPixel({ gridIndex: 0 }, pt) ? 0 : 1
-      const coord = trendChart.convertFromPixel({ seriesIndex: gridIdx === 0 ? 0 : 3 }, pt)
-      const idx = Array.isArray(coord) ? Math.round(coord[0]) : -1
-      if (idx >= 0 && idx < trendRowKeys.length) {
-        toggleFocusedRow(trendRowKeys[idx])
-      }
-    })
   }
+
+  zr.on('mousedown', (event) => {
+    const domEvt = event?.event
+    if (domEvt && typeof domEvt.button === 'number' && domEvt.button !== 0) return
+    const meta = getChartMeta()
+    if (!meta || !meta.histCount) return
+    const pt = [event.offsetX, event.offsetY]
+    if (!isInsideGrid(pt)) return
+    const coord = chart.convertFromPixel({ seriesIndex: 0 }, pt)
+    const rawX = Array.isArray(coord) ? Number(coord[0]) : Number.NaN
+    if (!Number.isFinite(rawX) || rawX > meta.histCount - 0.35) return
+    const idx = Math.max(0, Math.min(meta.histCount - 1, Math.round(rawX)))
+    pointerDown = true
+    startPixel = pt
+    anchorHistIdx = idx
+    isDragging = false
+    if (typeof window !== 'undefined') {
+      window.addEventListener('mouseup', finishDrag)
+      window.addEventListener('touchend', finishDrag)
+      window.addEventListener('touchcancel', cancelDrag)
+    }
+  })
+
+  zr.on('mousemove', (event) => {
+    if (!pointerDown || anchorHistIdx < 0) return
+    const pt = [event.offsetX, event.offsetY]
+    const dx = Math.abs(pt[0] - startPixel[0])
+    if (!isDragging && dx > 6) {
+      isDragging = true
+      chart.dispatchAction({ type: 'hideTip' })
+      clearChartSyncPreview()
+    }
+    if (!isDragging) return
+    if (trendDragSelectMode.value && event?.event?.cancelable) {
+      event.event.preventDefault()
+    }
+    const currIdx = pixelToHistIdx(pt)
+    if (currIdx < 0) return
+    const startIdx = Math.min(anchorHistIdx, currIdx)
+    const endIdx = Math.max(anchorHistIdx, currIdx)
+    dragPreviewRange.value = { chart: markRaw(chart), startIdx, endIdx }
+    schedulePreviewOverlay()
+  })
+
+  zr.on('mouseup', finishDrag)
+
+  zr.on('click', (event) => {
+    if (suppressNextTrendClick) {
+      suppressNextTrendClick = false
+      return
+    }
+    if (!trendRowKeys.length) return
+    const pt = [event.offsetX, event.offsetY]
+    if (!isInsideGrid(pt)) {
+      return
+    }
+    const gridIdx = chart.containPixel({ gridIndex: 0 }, pt) ? 0 : 1
+    const coord = chart.convertFromPixel({ seriesIndex: gridIdx === 0 ? 0 : 3 }, pt)
+    const idx = Array.isArray(coord) ? Math.round(coord[0]) : -1
+    if (idx >= 0 && idx < trendRowKeys.length) {
+      toggleFocusedRow(trendRowKeys[idx])
+    }
+  })
+}
+
+function renderTrendChartInto(chartInstance, containerEl, { isFullscreen = false } = {}) {
+  if (!chartInstance || !containerEl || !hasValidEvaluation.value) return
 
   const usePeriods = queryState.mode === 'rolling' && queryState.periodDays > 1
   const items = usePeriods ? periods.value : dailyRows.value
@@ -1789,7 +2920,33 @@ function renderTrendChart() {
       }
     : undefined
 
-  trendChart.setOption(
+  const chartH = chartInstance.getHeight() || (containerEl.clientHeight || 498)
+  const fsTopPad = isMobile ? 48 : 54
+  const fsBottomPad = isMobile ? 48 : 42
+  const fsLegendGap = 26
+  const fsSubHead = 36
+  const fsAvailH = Math.max(240, chartH - fsTopPad - fsBottomPad - fsLegendGap - fsSubHead)
+  const fsTopGridH = Math.round(fsAvailH * 0.54)
+  const fsBottomGridH = fsAvailH - fsTopGridH
+  const fsSecondLegendTop = fsTopPad + fsTopGridH + fsLegendGap
+  const fsBottomGridTop = fsSecondLegendTop + fsSubHead
+  const trendGrid = isFullscreen
+    ? [
+        { left: isMobile ? 42 : 62, right: isMobile ? 42 : 60, top: fsTopPad, height: fsTopGridH },
+        { left: isMobile ? 42 : 62, right: isMobile ? 42 : 60, top: fsBottomGridTop, height: fsBottomGridH },
+      ]
+    : (isMobile
+        ? [
+            { left: 38, right: 38, top: 50, height: 154 },
+            { left: 38, right: 38, top: 272, height: 138 },
+          ]
+        : [
+            { left: 50, right: 48, top: 56, height: 174 },
+            { left: 50, right: 48, top: 304, height: 158 },
+          ])
+  const secondLegendTop = isFullscreen ? fsSecondLegendTop : (isMobile ? 222 : 250)
+
+  chartInstance.setOption(
     {
       animationDuration: 450,
       tooltip: {
@@ -1839,32 +2996,24 @@ function renderTrendChart() {
         {
           top: 2,
           left: 'center',
-          itemGap: isMobile ? 8 : 14,
+          itemGap: isMobile ? 8 : (isFullscreen ? 18 : 14),
           itemWidth: isMobile ? 12 : 16,
           itemHeight: isMobile ? 9 : 10,
-          textStyle: { color: '#334155', fontSize: isMobile ? 10.5 : 11 },
+          textStyle: { color: '#334155', fontSize: isMobile ? 10.5 : (isFullscreen ? 12 : 11) },
           data: [actualSeriesName, refSeriesName, '当日HDD20'],
         },
         {
-          top: isMobile ? 222 : 250,
+          top: secondLegendTop,
           left: 'center',
-          itemGap: isMobile ? 10 : 16,
+          itemGap: isMobile ? 10 : (isFullscreen ? 18 : 16),
           itemWidth: isMobile ? 14 : 18,
           itemHeight: isMobile ? 9 : 10,
-          textStyle: { color: '#334155', fontSize: isMobile ? 10.5 : 11 },
+          textStyle: { color: '#334155', fontSize: isMobile ? 10.5 : (isFullscreen ? 12 : 11) },
           formatter: name => (name === '实际投诉量' ? '实际投诉量(按象限着色)' : name),
           data: ['实际投诉量', '参考投诉基准'],
         },
       ],
-      grid: isMobile
-        ? [
-            { left: 38, right: 38, top: 50, height: 154 },
-            { left: 38, right: 38, top: 272, height: 138 },
-          ]
-        : [
-            { left: 50, right: 48, top: 56, height: 174 },
-            { left: 50, right: 48, top: 304, height: 158 },
-          ],
+      grid: trendGrid,
       xAxis: [
         {
           type: 'category',
@@ -2011,18 +3160,142 @@ function renderTrendChart() {
     },
     true,
   )
+
+  trendLayoutByChart.set(chartInstance, {
+    items,
+    histCount,
+    usePeriods,
+    trendGrid,
+    xLabelsCount: combinedEntries.length,
+  })
+  updateTrendGraphicOverlays(chartInstance)
+}
+
+function renderTrendChart() {
+  if (!trendChartEl.value || !hasValidEvaluation.value) return
+  if (!trendChart) {
+    trendChart = echarts.init(trendChartEl.value)
+    bindTrendChartEvents(trendChart, { syncHover: true })
+  }
+  renderTrendChartInto(trendChart, trendChartEl.value, { isFullscreen: false })
+}
+
+function renderFullscreenChart() {
+  if (!fullscreenChartType.value || !fullscreenChartEl.value || !hasValidEvaluation.value) return
+  if (!fullscreenChart) {
+    fullscreenChart = echarts.init(fullscreenChartEl.value)
+    if (fullscreenChartType.value === 'quadrant') {
+      bindQuadrantChartEvents(fullscreenChart, { syncHover: false })
+    } else {
+      bindTrendChartEvents(fullscreenChart, { syncHover: false })
+    }
+  }
+  if (fullscreenChartType.value === 'quadrant') {
+    renderQuadrantChartInto(fullscreenChart, fullscreenChartEl.value, { isFullscreen: true })
+  } else {
+    renderTrendChartInto(fullscreenChart, fullscreenChartEl.value, { isFullscreen: true })
+  }
+}
+
+function renderActiveCharts() {
+  renderQuadrantChart()
+  if (fullscreenChartType.value === 'quadrant') {
+    renderFullscreenChart()
+  }
+}
+
+function setQuadrantColorMode(mode) {
+  if (chartOptions.colorMode === mode) return
+  chartOptions.colorMode = mode
+  renderActiveCharts()
 }
 
 function setTrendMetricMode(mode) {
   if (trendMetricMode.value === mode) return
   trendMetricMode.value = mode
   renderTrendChart()
+  if (fullscreenChartType.value === 'trend') {
+    renderFullscreenChart()
+  }
 }
 
 function renderAllCharts() {
   renderQuadrantChart()
   renderTrendChart()
+  if (fullscreenChartType.value) {
+    renderFullscreenChart()
+  }
   ensureChartResizeObserver()
+}
+
+async function openFullscreenChart(type) {
+  if (!hasValidEvaluation.value) return
+  clearChartSyncPreview()
+  if (fullscreenChart) {
+    fullscreenChart.dispose()
+    fullscreenChart = null
+  }
+  if (!fullscreenChartType.value && typeof document !== 'undefined') {
+    previousBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  }
+  fullscreenChartType.value = type
+  await nextTick()
+  renderFullscreenChart()
+  ensureChartResizeObserver()
+  requestAnimationFrame(() => {
+    fullscreenChart?.resize()
+    renderFullscreenChart()
+  })
+}
+
+async function closeFullscreenChart() {
+  if (!fullscreenChartType.value) return
+  if (typeof document !== 'undefined' && document.fullscreenElement) {
+    try {
+      await document.exitFullscreen()
+    } catch {
+      // 忽略浏览器退出全屏异常
+    }
+  }
+  isNativeFullscreen.value = false
+  if (fullscreenChart) {
+    dragCleanupByChart.get(fullscreenChart)?.()
+    dragCleanupByChart.delete(fullscreenChart)
+    fullscreenChart.dispose()
+  }
+  fullscreenChart = null
+  fullscreenChartType.value = null
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = previousBodyOverflow
+  }
+  await nextTick()
+  scheduleChartResize()
+}
+
+async function toggleNativeFullscreen() {
+  if (!supportsNativeFullscreen || !fullscreenModalEl.value) return
+  try {
+    if (!document.fullscreenElement) {
+      await fullscreenModalEl.value.requestFullscreen()
+    } else {
+      await document.exitFullscreen()
+    }
+  } catch {
+    // 部分浏览器/移动端限制原生全屏时保留弹窗全视口展示
+  }
+}
+
+function handleFullscreenChange() {
+  if (typeof document === 'undefined') return
+  isNativeFullscreen.value = Boolean(document.fullscreenElement)
+  scheduleChartResize()
+}
+
+function handleGlobalKeydown(event) {
+  if (event.key === 'Escape' && fullscreenChartType.value && !document.fullscreenElement) {
+    closeFullscreenChart()
+  }
 }
 
 function syncChartViewportLayout() {
@@ -2031,13 +3304,19 @@ function syncChartViewportLayout() {
   lastMobileChartMode = nextMobile
   quadrantChart?.resize()
   trendChart?.resize()
+  fullscreenChart?.resize()
   if (hasValidEvaluation.value) {
     if (modeChanged) {
       renderAllCharts()
       quadrantChart?.resize()
       trendChart?.resize()
+      fullscreenChart?.resize()
     } else {
       renderQuadrantChart()
+      refreshAllTrendGraphicOverlays()
+      if (fullscreenChartType.value) {
+        renderFullscreenChart()
+      }
     }
   }
 }
@@ -2059,6 +3338,7 @@ function ensureChartResizeObserver() {
   }
   if (quadrantChartEl.value) chartResizeObserver.observe(quadrantChartEl.value)
   if (trendChartEl.value) chartResizeObserver.observe(trendChartEl.value)
+  if (fullscreenChartEl.value) chartResizeObserver.observe(fullscreenChartEl.value)
 }
 
 function handleResize() {
@@ -2079,24 +3359,41 @@ watch(hasValidEvaluation, async (ready) => {
   if (ready) {
     await nextTick()
     renderAllCharts()
+  } else if (fullscreenChartType.value) {
+    closeFullscreenChart()
   }
 })
 
 onMounted(async () => {
   window.addEventListener('resize', handleResize)
+  window.addEventListener('keydown', handleGlobalKeydown)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('fullscreenchange', handleFullscreenChange)
+  }
   await ensureProjectsLoaded()
   await fetchEvaluation()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', handleResize)
+  window.removeEventListener('keydown', handleGlobalKeydown)
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('fullscreenchange', handleFullscreenChange)
+    if (fullscreenChartType.value) {
+      document.body.style.overflow = previousBodyOverflow
+    }
+  }
   if (resizeRafId) cancelAnimationFrame(resizeRafId)
   chartResizeObserver?.disconnect()
   chartResizeObserver = null
+  if (trendChart) dragCleanupByChart.get(trendChart)?.()
+  if (fullscreenChart) dragCleanupByChart.get(fullscreenChart)?.()
   quadrantChart?.dispose()
   trendChart?.dispose()
+  fullscreenChart?.dispose()
   quadrantChart = null
   trendChart = null
+  fullscreenChart = null
 })
 </script>
 
@@ -2591,6 +3888,31 @@ onBeforeUnmount(() => {
   color: #0f172a;
 }
 
+.chart-title-clickable {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+.chart-title-clickable:hover {
+  color: #1d4ed8;
+}
+
+.title-expand-hint {
+  font-size: 13px;
+  color: #64748b;
+  opacity: 0.72;
+  transition: transform 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+}
+
+.chart-title-clickable:hover .title-expand-hint {
+  color: #1d4ed8;
+  opacity: 1;
+  transform: scale(1.12);
+}
+
 .chart-desc {
   margin: 4px 0 0;
   font-size: 12px;
@@ -2602,6 +3924,27 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.fullscreen-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1e293b;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  padding: 4px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.fullscreen-trigger-btn:hover {
+  background: #eff6ff;
+  border-color: #60a5fa;
+  color: #1d4ed8;
 }
 
 .toggle-chip {
@@ -2679,12 +4022,29 @@ onBeforeUnmount(() => {
   border: 1px solid #fca5a5;
 }
 
+.time-order-badge.temp-cold {
+  background: #f3e8ff;
+  color: #6b21a8;
+  border: 1px solid #d8b4fe;
+}
+
+.time-order-badge.temp-hot {
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fca5a5;
+}
+
 .time-order-bar {
   width: 88px;
   height: 7px;
   border-radius: 999px;
   background: linear-gradient(90deg, #0ea5e9 0%, #6366f1 35%, #d946ef 70%, #ef4444 100%);
   display: inline-block;
+}
+
+.time-order-bar.temp-bar {
+  width: 108px;
+  background: linear-gradient(90deg, #7e22ce 0%, #2563eb 25%, #14b8a6 50%, #f59e0b 75%, #dc2626 100%);
 }
 
 .time-order-hint {
@@ -3192,6 +4552,427 @@ onBeforeUnmount(() => {
   .mode-tab {
     font-size: 11.5px;
     padding: 7px 2px;
+  }
+}
+
+/* 图表全屏弹出展示层 */
+.chart-fullscreen-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(4px);
+  display: flex;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+.chart-fullscreen-panel {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  background: #ffffff;
+  color: #0f172a;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 24px 18px;
+  gap: 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.fullscreen-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.fullscreen-title-block {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.fullscreen-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.fullscreen-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.fullscreen-scope-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  background: #f1f5f9;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.fullscreen-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.3;
+}
+
+.fullscreen-desc {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.fullscreen-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fullscreen-action-btn,
+.fullscreen-close-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.fullscreen-action-btn {
+  background: #f8fafc;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+}
+
+.fullscreen-action-btn:hover {
+  background: #eff6ff;
+  border-color: #60a5fa;
+  color: #1d4ed8;
+}
+
+.fullscreen-close-btn {
+  background: #0f172a;
+  color: #ffffff;
+  border: 1px solid #0f172a;
+}
+
+.fullscreen-close-btn:hover {
+  background: #1e293b;
+}
+
+.fullscreen-time-strip {
+  flex-shrink: 0;
+}
+
+.fullscreen-canvas-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  display: flex;
+}
+
+.fullscreen-chart-canvas {
+  width: 100%;
+  height: 100%;
+  min-height: 300px;
+}
+
+@media (max-width: 720px) {
+  .chart-fullscreen-panel {
+    padding: 12px 12px 14px;
+    gap: 10px;
+  }
+  .fullscreen-panel-header {
+    gap: 10px;
+    padding-bottom: 10px;
+  }
+  .fullscreen-title {
+    font-size: 16px;
+  }
+  .fullscreen-desc {
+    font-size: 11.5px;
+  }
+  .fullscreen-toolbar {
+    width: 100%;
+    gap: 6px;
+  }
+  .fullscreen-canvas-wrap {
+    padding: 6px;
+    border-radius: 10px;
+  }
+}
+
+/* 走势图拖选分组对比条与交互控件 */
+.group-compare-bar {
+  padding: 12px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: linear-gradient(135deg, #f8fafc 0%, #ffffff 70%);
+}
+
+.group-bar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.group-bar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.group-count-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.group-bar-subhint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.group-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.group-clear-btn {
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.group-clear-btn:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.group-pills-list {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.group-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  font-size: 12px;
+  color: #1e293b;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.group-pill:hover,
+.group-pill.is-hovered {
+  border-color: var(--group-color, #7c3aed);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.group-pill.is-focused {
+  border-color: var(--group-color, #7c3aed);
+  box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.16);
+  background: #f8fafc;
+}
+
+.group-color-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  flex-shrink: 0;
+}
+
+.group-pill-name {
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.group-rename-input {
+  width: 84px;
+  border: 1px solid #60a5fa;
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+  outline: none;
+}
+
+.group-pill-dates {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.group-pill-metrics {
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.group-pill-metrics em {
+  font-style: normal;
+}
+
+.metric-sep {
+  color: #cbd5e1;
+}
+
+.group-pill-icon-btn {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.group-pill-icon-btn:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.group-pill-icon-btn.remove:hover {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.trend-drag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.trend-drag-btn:hover {
+  background: #f5f3ff;
+  border-color: #a78bfa;
+  color: #6d28d9;
+}
+
+.trend-drag-btn.active {
+  background: #6d28d9;
+  border-color: #6d28d9;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(109, 40, 217, 0.25);
+}
+
+.trend-hint-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  font-size: 11px;
+  color: #475569;
+}
+
+.drag-live-badge {
+  font-weight: 700;
+  color: #6d28d9;
+  background: #f5f3ff;
+  border: 1px solid #c4b5fd;
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+
+.trend-canvas.is-drag-select,
+.fullscreen-chart-canvas.is-drag-select {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.trend-canvas {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fullscreen-group-strip {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+@media (max-width: 720px) {
+  .group-compare-bar {
+    padding: 12px 14px;
+  }
+  .group-bar-subhint {
+    display: none;
+  }
+  .group-pill {
+    font-size: 11.5px;
+    padding: 4px 8px;
   }
 }
 </style>

@@ -1,5 +1,53 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-11-28 使四象限分组聚合点位与组间箭线全面支持「气温高低」「象限归属」「时间渐变」着色 (`JointEvaluationView.vue`)
+- **缘由**：此前四象限中的分组菱形点位与纯分组演进箭头线固定使用分组识别色 `g.color`，当开启「仅看分组点」或关注分组点位时切换「气温高低」「象限归属」看似无变化。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/JointEvaluationView.vue`：
+    - `renderQuadrantChartInto()` 新增 `resolveGroupFillColor()` 与分组气温归一化映射 `groupTempRatioById`，使分组点位主体及「仅看分组点」下的组间箭线均按当前 `colorMode` 动态着色（气温模式按组均温紫→红过渡着色、象限模式按象限色着色、纯分组时间模式按起止时序蓝→红渐变着色）；
+    - 将分组标签改为 `{dot|◆} 组名` 富文本样式，保留每组与右图色带/胶囊一一对应的菱形识别色，同时在 `onlyShowGroups` 模式下让 `trajectoryTimeMeta` 与 `trajectoryTempMeta` 自动按分组维度计算图例条。
+- **影响面**：完善多区间分组点位在三种着色模式下的可视化一致性，原有数据聚合口径与接口不变。
+
+## 2026-11-28 修复「走势图拖选分组」因 Vue 深层响应式 Proxy 导致左图未触发更新的问题 (`JointEvaluationView.vue`)
+- **缘由**：此前 `dragPreviewRange` 使用 `ref(null)` 存放 `{ chart, startIdx, endIdx }`，Vue 3 深层响应式自动将 `chart`（ECharts 实例）包装为 `Proxy`，导致 `dragPreviewRange.value?.chart === chart` 恒为 `false`，进而使拖拽预览色带与松手提交 `createCustomGroupFromIndices()` 均被跳过、左图无反应。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/JointEvaluationView.vue`：将 `dragPreviewRange` 改为 `shallowRef(null)` 并对传入的 ECharts 实例使用 `markRaw(chart)`，同时为 `.trend-canvas` 增加 `user-select: none` 防止拖拽误选中文本。
+- **影响面**：直接恢复走势图实时预览框选与松手后左图四象限分组聚合联动；其余计算逻辑与接口不变。
+
+## 2026-11-28 实现「走势图多区间便捷拖选分组」与「四象限分组点位聚合展示」 (`JointEvaluationView.vue`, `jointEvaluationGrouping.js`)
+- **缘由**：用户希望在右侧「耗热量对照与投诉强度联动走势」（及单耗模式）中便捷地拖选一个或多个区间（支持区间重叠），并在左侧「四象限联合评价演进轨迹」中聚合显示对应分组点位，同时保留箭头线默认展示与按需隐藏能力。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/utils/jointEvaluationGrouping.js`（新增）& `tests/jointEvaluationGrouping.test.mjs`（新增）：实现与后端 `aggregate_eval_rows()` 严格一致的 `aggregateGroupMetrics()`（先累计组内总量再求偏差率与投诉指数）、`resolveTrendGroupIndexBounds()`、`classifyQuadrant()`、`buildShrunkArrowEdge()` 与 `GROUP_COLOR_PALETTE` 等工具函数，并通过 4 项 `node --test` 单测；
+  - `frontend/src/projects/daily_report_25_26/pages/JointEvaluationView.vue`：
+    - **右图便捷拖选**：通过 ZRender `mousedown`/`mousemove`/`mouseup` 实现桌面端“原地轻点锁定单日、横向拖拽（`> 6px`）直接框选成组”的无感切换，同时提供「◫ 拖选分组」按钮（供移动端单指滑动框选并抑制页面滚动）；拖拽中实时通过 `graphic` 渲染双子图预览色带并自动截断至历史有效数据区间（不误选未来 5 日预报）；
+    - **多区间管理与双向联动**：新增分组胶囊对比条（`.group-compare-bar` 及全屏内 `.fullscreen-group-strip`），展示每组起止日期、天数、偏差率与投诉指数，支持点击锁定、悬浮高亮联动、内联重命名、单独移除与一键清空，并允许多个分组区间重叠（色带角标防重叠错行）；
+    - **左图分组聚合展示**：在四象限图中以彩色菱形标记与分组标签叠加显示各组聚合点位（对应点位淡化逐日散点以突出分组），并提供「仅看分组点」开关以仅展示各组聚合点位及组间时间顺序演进箭头线（继续受「演进箭头线」开关控制）。
+- **影响面**：纯前端计算聚合与交互增强，未变更后端 API 与现有统计口径，普通与全屏弹窗视图均已完整同步。
+
+## 2026-11-28 为「四象限联合评价演进轨迹」新增「演进箭头线」显隐开关 (`JointEvaluationView.vue`)
+- **缘由**：用户希望在查看「四象限联合评价演进轨迹」时，也可按需取消演进箭头线的显示，仅聚焦点位分布。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/JointEvaluationView.vue`：在 `chartOptions` 新增 `showArrowLines`（默认 `true`），并在卡片头部与全屏弹窗工具栏同步提供「演进箭头线」复选开关；关闭时 `renderQuadrantChartInto()` 跳过绘制 `演进路径`（`lines` 系列）并动态调整图例提示文案。
+- **影响面**：仅增强 `JointEvaluationView.vue` 四象限图的连线可视化控制，默认仍保持显示箭头线，后端接口及统计口径不变。
+
+## 2026-11-28 为「四象限联合评价演进轨迹」新增「气温高低」着色模式 (`JointEvaluationView.vue`)
+- **缘由**：用户希望在「四象限联合评价演进轨迹」中增加按所选期间气温相对高低着色的模式（紫色表示最低温、红色表示最高温、中间使用平滑过渡色），并对连接演进轨迹的箭头线同步采用恰当着色。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/JointEvaluationView.vue`：
+    - 将四象限着色由原先 `colorByTime` 布尔开关升级为三态分段切换器 `chartOptions.colorMode`（`时间渐变` / `气温高低` / `象限归属`），卡片与全屏弹窗顶部工具栏同步生效；
+    - 抽离共享插值函数 `interpolateGradient()`，新增五段气温色盘 `TEMP_COLOR_STOPS`（深紫 `#7e22ce` → 靛蓝 `#2563eb` → 青绿 `#14b8a6` → 琥珀橙 `#f59e0b` → 正红 `#dc2626`）与 `interpolateTempColor()`，按当前轨迹有效日均气温 `minTemp ~ maxTemp` 线性归一化着色各点位（全期同温取中性过渡色，缺气温点位以中性灰兜底）；
+    - 轨迹箭头线在 `temp` 模式下取相邻起止点气温归一值的均值通过 `interpolateTempColor((r0 + r1) / 2)` 平滑过渡着色（宽 `2.4`、透明度 `0.86`），同步新增气温色标条 `trajectoryTempMeta`（`最低 X℃ ~ 最高 Y℃`）及悬浮提示温度色点。
+- **影响面**：仅增强 `JointEvaluationView.vue` 四象限演进轨迹图的点位与箭线可视化维度，默认仍保持「时间渐变」模式，原有测算口径、走势图及明细表逻辑不变。
+
+## 2026-11-28 为「主城区供热联合评价模型 (`joint_evaluation`)」双图新增点击弹出全屏展示 (`JointEvaluationView.vue`)
+- **缘由**：用户希望「四象限联合评价演进轨迹」与「耗热量对照与投诉强度联动走势」（含切换后的「单耗对照与投诉强度联动走势」）两张图表支持分别点击弹出并全屏展示，同时不破坏原有图内点位/日期点击锁定联动交互。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/JointEvaluationView.vue`：
+    - 为两张图表卡片标题（`.chart-title-clickable` + `⤢`）及右上角工具栏新增「⛶ 全屏」触发按钮（`openFullscreenChart('quadrant' | 'trend')`）；
+    - 新增基于 `<Teleport to="body">` 的全视口全屏弹窗（`.chart-fullscreen-overlay` / `.chart-fullscreen-panel`，`100vw × 100dvh`），支持 `Esc` 关闭、锁定页面滚动、可选原生浏览器全屏切换（`toggleNativeFullscreen`），并在弹窗顶部同步保留图内锁定标签、四象限经验带/渐变轨迹/汇总点开关及耗热量/单耗口径切换；
+    - 抽离 `renderQuadrantChartInto()` 与 `renderTrendChartInto()`、`bindQuadrantChartEvents()` 与 `bindTrendChartEvents()`，使全屏与卡片图表共享渲染逻辑；四象限图全屏时按实际画布像素重算箭杆缩进与标签阈值，双区走势图全屏时动态分配上下子图 `grid` 与第二组 `legend` 高度，并纳入 `ResizeObserver` 同步自适应尺寸。
+- **影响面**：仅增强 `JointEvaluationView.vue` 双图交互展示能力，后端接口、数据处理及明细表联动逻辑保持不变。
+
 ## 2026-11-28 将「会议排座助手 (`meeting_seating`)」当前 61 席实景排布固化为默认布局 (`seatingLayout.js`, `profile_store.py`, `MeetingSeatingEntryView.vue`)
 - **缘由**：用户已将当前会场排布调整为 61 席（屏幕席 6 席、主席席 7 席、右侧/回字后排/外围/后方 1–3 排各 8 席，4 盆绿植同步居中外移、默认隐藏座位编号），希望将该空间结构正式设为系统默认布局。
 - **改动点**：

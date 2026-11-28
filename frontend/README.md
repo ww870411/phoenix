@@ -1,3 +1,22 @@
+## 2026-11-28 使四象限分组聚合点位支持「气温高低 / 象限归属 / 时间渐变」动态着色 (`JointEvaluationView.vue`)
+- **`src/projects/daily_report_25_26/pages/JointEvaluationView.vue`**：`renderQuadrantChartInto()` 为分组菱形点位及纯分组演进箭线接入全量三态着色（气温模式按组均温紫→红渐变、象限模式取象限色、纯分组时间模式按组时序蓝→红渐变），并在标签前保留 `{dot|◆}` 维持与右图色带的映射；「仅看分组点」时顶部色标条同步切换为分组极值。
+
+## 2026-11-28 修复「走势图拖选分组」响应式引用比对失效问题 (`JointEvaluationView.vue`)
+- **`src/projects/daily_report_25_26/pages/JointEvaluationView.vue`**：将 `dragPreviewRange` 切换为 `shallowRef(null)` 并以 `markRaw(chart)` 保持 ECharts 实例引用一致，修复拖拽预览及松手生成分组未同步到左图的问题，并禁止 `.trend-canvas` 文本选中干扰拖拽。
+
+## 2026-11-28 实现「走势图拖选多区间分组」与「四象限分组聚合展示」 (`JointEvaluationView.vue`, `jointEvaluationGrouping.js`)
+- **`src/projects/daily_report_25_26/utils/jointEvaluationGrouping.js`（新增）& `tests/jointEvaluationGrouping.test.mjs`（新增）**：提供按「先累计总量再求比值」口径计算自定义分组四象限坐标与综合指标的 `aggregateGroupMetrics()` 及索引映射/箭线缩进工具（单测 4/4 通过）。
+- **`src/projects/daily_report_25_26/pages/JointEvaluationView.vue`**：右图支持桌面直接横向拖拽（或开启「◫ 拖选分组」后滑动）连续框选多个可重叠区间，通过 `graphic` 在上下子图绘制对应颜色色带并自动避让未来 5 日预报；新增分组胶囊对比条（支持锁定、悬浮联动、重命名与移除）及左图彩色菱形分组聚合点位展示，并提供「仅看分组点」与「演进箭头线」组合开关，同步支持全屏模式。
+
+## 2026-11-28 为「四象限联合评价演进轨迹」新增「演进箭头线」显隐开关 (`JointEvaluationView.vue`)
+- **`src/projects/daily_report_25_26/pages/JointEvaluationView.vue`**：在四象限图卡片与全屏弹窗工具栏新增「演进箭头线」复选开关（`chartOptions.showArrowLines`，默认开启），取消勾选即可隐藏轨迹箭头线仅保留点位分布。
+
+## 2026-11-28 为「四象限联合评价演进轨迹」新增气温高低着色模式 (`JointEvaluationView.vue`)
+- **`src/projects/daily_report_25_26/pages/JointEvaluationView.vue`**：将四象限轨迹图点位着色升级为「时间渐变 / 气温高低 / 象限归属」三态切换（卡片与全屏弹窗同步）；「气温高低」模式下基于所选期间日均气温极差以紫（最低温）→ 蓝 → 青绿 → 橙 → 红（最高温）平滑着色点位，箭头线按起止点气温均值的过渡色绘制，并补充最低/最高气温图例条与 Tooltip 色点提示。
+
+## 2026-11-28 为「主城区供热联合评价模型 (`joint_evaluation`)」双图新增点击弹出全屏展示 (`JointEvaluationView.vue`)
+- **`src/projects/daily_report_25_26/pages/JointEvaluationView.vue`**：为「四象限联合评价演进轨迹」和「耗热量对照与投诉强度联动走势（含单耗模式）」新增标题点击及「⛶ 全屏」按钮触发 `<Teleport to="body">` 全屏弹窗展示（支持 `Esc` 退出、浏览器全屏切换、顶部指标开关/口径切换与图内点击锁定同步）；抽取 `renderQuadrantChartInto()` / `renderTrendChartInto()` 共享配置并按全屏容器宽高动态重算像素轨迹箭杆及双区子图高度。
+
 ## 2026-11-28 将「会议排座助手 (`meeting_seating`)」当前 61 席排布设为默认布局 (`seatingLayout.js`, `MeetingSeatingEntryView.vue`)
 - **`src/projects/meeting_seating/{utils/seatingLayout.js,pages/MeetingSeatingEntryView.vue}`**：更新 `buildDefaultLayout()` 与 `defaultPlants()` 为屏幕席 6 席、主席席 7 席、其余各排 8 席（共 61 席，隐藏座位编号），同步更新绿植默认点位与界面文案，并通过单测（3/3）。
 
