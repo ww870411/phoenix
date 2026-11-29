@@ -8,7 +8,7 @@
 3. 严格排除非白名单及用户指定剔除的 9 项指标、瞬时工况与服务中心级细分；
 4. 智能追溯同期值与上期值（支持整月自然月对标与非整月向前等长对标）；
 5. 整合调度主设备运行状态、电力现货 15 分钟 96 点电价走势及调度日志/抢修记录；
-6. 生成标准 5 个 Sheet 的 XLSX 报表，包含期间内每日气温，支持直接下载与一键保存至【材料仓库】供 Agent 深度分析。
+6. 生成标准 6 个 Sheet 的 XLSX 报表（含当月累计完成值与月度计划对标及期间内每日气温），支持直接下载与一键保存至【材料仓库】供 Agent 深度分析。
 """
 
 from __future__ import annotations
@@ -284,6 +284,140 @@ def compute_period_and_month_plans(
         return {}, {}
 
 
+def list_covered_months(start: date, end: date) -> List[Dict[str, Any]]:
+    """
+    列出统计区间 [start, end] 覆盖的自然月切片列表。
+    每个切片包含该月月初至截止日 (min(end, 月末)) 的累计窗口与时间进度比例。
+    """
+    months: List[Dict[str, Any]] = []
+    cursor = start.replace(day=1)
+    while cursor <= end:
+        full_days = monthrange(cursor.year, cursor.month)[1]
+        month_end = cursor.replace(day=full_days)
+        cutoff = min(end, month_end)
+        mtd_days = cutoff.day
+        months.append({
+            "month_label": cursor.strftime("%Y-%m"),
+            "month_start": cursor,
+            "month_cutoff": cutoff,
+            "mtd_days": mtd_days,
+            "full_days": full_days,
+            "time_progress": round(mtd_days / full_days, 4) if full_days else None,
+        })
+        cursor = (month_end + timedelta(days=1)).replace(day=1)
+    return months
+
+
+def compute_monthly_cumulative_data(
+    db: Session,
+    engine: HeatingAnalysisEngine,
+    keys: List[str],
+    month_info: Dict[str, Any],
+) -> Dict[str, Any]:
+    """
+    计算指定月份切片 (月初 ~ 截止日) 各主体各指标的当月累计实际值、同期累计值、月度计划值及气象均值。
+    """
+    m_start: date = month_info["month_start"]
+    m_cutoff: date = month_info["month_cutoff"]
+    curr_vals: Dict[Tuple[str, str], Optional[float]] = {}
+    peer_vals: Dict[Tuple[str, str], Optional[float]] = {}
+
+    for comp_code, _ in SUBJECTS:
+        try:
+            calculated = engine.compute_analysis_rows(
+                comp_code, keys, m_start, m_cutoff, aggregate=True, clip_to_season=False
+            )
+            for k in keys:
+                item_res = calculated.get(k, {})
+                curr_vals[(comp_code, k)] = report_value(item_res.get("value_biz_date"))
+                peer_vals[(comp_code, k)] = report_value(item_res.get("value_peer_date"))
+        except Exception:
+            for k in keys:
+                curr_vals[(comp_code, k)] = 0.0
+                peer_vals[(comp_code, k)] = 0.0
+
+    # 复用单月口径提取该月度计划值（含主城区与集团层级自动聚合）
+    single_month_plans, _ = compute_period_and_month_plans(db, m_start, m_cutoff)
+    mtd_weather = compute_period_weather(
+        db, m_start, m_cutoff, get_peer_date(m_start), get_peer_date(m_cutoff),
+        m_start, m_cutoff, False
+    )
+    return {
+        "meta": month_info,
+        "curr": curr_vals,
+        "peer": peer_vals,
+        "plans": single_month_plans,
+        "weather": mtd_weather,
+    }
+
+
+def _calc_plan_comparison(
+    actual_val: Optional[float],
+    raw_plan: Optional[float],
+    decimals: int,
+    diff_when_zero_plan: bool = False,
+) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    """计算计划值舍入结果、计划完成率及实际与计划的差额（实际 - 计划）。"""
+    if raw_plan is None:
+        return None, None, None
+    plan_val = round(float(raw_plan), decimals)
+    rate: Optional[float] = None
+    diff: Optional[float] = None
+    if actual_val is not None:
+        if plan_val > 0:
+            rate = round(actual_val / plan_val, 4)
+            diff = round(actual_val - plan_val, decimals)
+        elif diff_when_zero_plan:
+            diff = round(actual_val - plan_val, decimals)
+    return plan_val, rate, diff
+
+
+def _style_metric_row(
+    ws,
+    row_idx: int,
+    col_count: int,
+    *,
+    is_summary: bool,
+    decimals: int,
+    percent_cols: Tuple[int, ...],
+    center_cols: Tuple[int, ...],
+    left_cols: Tuple[int, ...],
+    int_cols: Tuple[int, ...] = (),
+    signed_percent_cols: Tuple[int, ...] = (),
+    data_font: Font,
+    bold_data_font: Font,
+    data_border: Border,
+    alt_fill: PatternFill,
+    summary_fill: PatternFill,
+) -> None:
+    """统一应用指标对比明细行的字体、底纹、边框、对齐与数字格式。"""
+    for col_i in range(1, col_count + 1):
+        cell = ws.cell(row=row_idx, column=col_i)
+        cell.font = bold_data_font if is_summary else data_font
+        cell.border = data_border
+        if is_summary:
+            cell.fill = summary_fill
+        elif row_idx % 2 == 1:
+            cell.fill = alt_fill
+
+        if col_i in center_cols:
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        elif col_i in left_cols:
+            cell.alignment = Alignment(horizontal="left", vertical="center")
+        else:
+            cell.alignment = Alignment(horizontal="right", vertical="center")
+            if cell.value is None:
+                continue
+            if col_i in signed_percent_cols:
+                cell.number_format = "+0.0%;-0.0%;0.0%"
+            elif col_i in percent_cols:
+                cell.number_format = "0.0%"
+            elif col_i in int_cols:
+                cell.number_format = "#,##0"
+            else:
+                cell.number_format = "#,##0" if decimals == 0 else f"#,##0.{'0' * decimals}"
+
+
 def generate_period_report_xlsx(
     db: Session,
     start: date,
@@ -291,7 +425,7 @@ def generate_period_report_xlsx(
     include_prev: bool = True
 ) -> io.BytesIO:
     """
-    生成周期运行汇报综合多维数据分析 XLSX 报表（包含 5 个标准 Sheet）。
+    生成周期运行汇报综合多维数据分析 XLSX 报表（包含 6 个标准 Sheet）。
     返回内存中的二进制字节流。
     """
     comp_dates = compute_comparison_dates(start, end, include_prev)
@@ -315,30 +449,7 @@ def generate_period_report_xlsx(
     alt_fill = PatternFill(start_color="F9FAFB", end_color="F9FAFB", fill_type="solid")
     summary_fill = PatternFill(start_color="F0F4F8", end_color="F0F4F8", fill_type="solid")
 
-    # =========================================================================
-    # Sheet 1: 指标对标全景总表
-    # =========================================================================
-    ws1 = wb.create_sheet(title="指标对标全景总表")
-    
-    # 1. 标题与说明
-    date_desc = f"统计周期: {start.isoformat()} ~ {end.isoformat()} (共{comp_dates['days_count']}天) | 去年同期: {peer_start.isoformat()} ~ {peer_end.isoformat()}"
-    if has_prev and prev_start and prev_end:
-        mode_str = "整月对标" if comp_dates["is_full_month"] else f"等长追溯{comp_dates['days_count']}天"
-        date_desc += f" | 环比上期: {prev_start.isoformat()} ~ {prev_end.isoformat()} ({mode_str})"
-    ws1.cell(row=1, column=1, value=f"供暖集团周期生产运行多维指标对标全景表 [{date_desc}]")
-
-    # 2. 表头构建
-    headers1 = [
-        "主体编码", "单位名称", "指标分类", "系统字段名", "指标名称", "单位",
-        "本期实际值", "月度计划值", "期间计划分解测算", "计划完成率", "计划进度偏差",
-        "同期实际值", "同比增减", "同比增幅"
-    ]
-    if has_prev:
-        headers1.extend(["上期实际值", "环比增减", "环比增幅"])
-
-    ws1.append(headers1)  # 第2行表头
-
-    # 3. 提取业务数据
+    # 3. 提取业务数据（本期、同期、上期与当月累计）
     engine = HeatingAnalysisEngine(db)
     keys = [m[1] for m in METRICS_WHITELIST]
     windows = [("curr", start, end), ("sync", peer_start, peer_end)]
@@ -357,33 +468,76 @@ def generate_period_report_xlsx(
                 for k in keys:
                     values[(side, comp_code, k)] = 0.0
 
-    # 计算所跨月份的月度计划原值与本期分解测算值（含主城区与集团层级智能聚合）
-    month_plans, period_plans = compute_period_and_month_plans(db, start, end)
+    # 计算所跨月份的本期计划分解测算值，以及各自然月的月初至截止日当月累计数据
+    _, period_plans = compute_period_and_month_plans(db, start, end)
+    covered_months = list_covered_months(start, end)
+    mtd_bundles = [compute_monthly_cumulative_data(db, engine, keys, m_info) for m_info in covered_months]
+    end_month_bundle = mtd_bundles[-1]
+    end_month_meta = end_month_bundle["meta"]
+    is_cross_month = len(covered_months) > 1
+
+    # =========================================================================
+    # Sheet 1: 指标对标全景总表
+    # =========================================================================
+    ws1 = wb.create_sheet(title="指标对标全景总表")
+
+    # 1. 标题与说明
+    mtd_time_pct = f"{end_month_meta['time_progress'] * 100:.1f}%" if end_month_meta.get("time_progress") is not None else "—"
+    mtd_desc = (
+        f"当月累计({end_month_meta['month_label']}): "
+        f"{end_month_meta['month_start'].isoformat()} ~ {end_month_meta['month_cutoff'].isoformat()} "
+        f"({end_month_meta['mtd_days']}/{end_month_meta['full_days']}天, 时间进度{mtd_time_pct})"
+    )
+    if is_cross_month:
+        mtd_desc += " [跨月按结束日所在月口径，全部分月详情见《当月累计与月计划对标》]"
+    date_desc = (
+        f"统计周期: {start.isoformat()} ~ {end.isoformat()} (共{comp_dates['days_count']}天) | "
+        f"{mtd_desc} | "
+        f"去年同期: {peer_start.isoformat()} ~ {peer_end.isoformat()}"
+    )
+    if has_prev and prev_start and prev_end:
+        mode_str = "整月对标" if comp_dates["is_full_month"] else f"等长追溯{comp_dates['days_count']}天"
+        date_desc += f" | 环比上期: {prev_start.isoformat()} ~ {prev_end.isoformat()} ({mode_str})"
+    ws1.cell(row=1, column=1, value=f"供暖集团周期生产运行多维指标对标全景表 [{date_desc}]")
+
+    # 2. 表头构建（本期对标 + 月计划/当月累计对标 + 同比 + 环比）
+    headers1 = [
+        "主体编码", "单位名称", "指标分类", "系统字段名", "指标名称", "单位",
+        "本期实际值", "期间计划分解测算", "期间计划完成率", "期间计划进度偏差",
+        "月度计划值", "当月累计实际值", "月计划完成率", "月计划偏差",
+        "同期实际值", "同比增减", "同比增幅"
+    ]
+    if has_prev:
+        headers1.extend(["上期实际值", "环比增减", "环比增幅"])
+
+    ws1.append(headers1)  # 第2行表头
 
     # 写入指标明细行
     row_idx = 3
+    end_month_plans = end_month_bundle["plans"]
+    end_month_curr = end_month_bundle["curr"]
     for comp_code, comp_cn in SUBJECTS:
         is_summary_comp = comp_code in ("Group", "ZhuChengQu")
         for category, key, label, unit, has_plan, decimals in METRICS_WHITELIST:
             curr_val = values.get(("curr", comp_code, key))
             sync_val = values.get(("sync", comp_code, key))
             prev_val = values.get(("prev", comp_code, key)) if has_prev else None
+            mtd_val = end_month_curr.get((comp_code, key))
 
-            # 计划测算项与对比
-            m_plan_val: Optional[float] = None
+            # 期间计划测算对比 & 当月累计与月度计划对比
             p_plan_val: Optional[float] = None
-            plan_rate: Optional[float] = None
-            plan_diff: Optional[float] = None
+            p_plan_rate: Optional[float] = None
+            p_plan_diff: Optional[float] = None
+            m_plan_val: Optional[float] = None
+            m_plan_rate: Optional[float] = None
+            m_plan_diff: Optional[float] = None
             if has_plan:
-                raw_m = month_plans.get((comp_code, key))
-                raw_p = period_plans.get((comp_code, key))
-                if raw_m is not None:
-                    m_plan_val = round(float(raw_m), decimals)
-                if raw_p is not None:
-                    p_plan_val = round(float(raw_p), decimals)
-                    if curr_val is not None and p_plan_val and p_plan_val > 0:
-                        plan_rate = round(curr_val / p_plan_val, 4)
-                        plan_diff = round(curr_val - p_plan_val, decimals)
+                p_plan_val, p_plan_rate, p_plan_diff = _calc_plan_comparison(
+                    curr_val, period_plans.get((comp_code, key)), decimals
+                )
+                m_plan_val, m_plan_rate, m_plan_diff = _calc_plan_comparison(
+                    mtd_val, end_month_plans.get((comp_code, key)), decimals, diff_when_zero_plan=True
+                )
 
             # 同比对比
             yoy_diff, yoy_rate = _calc_diff_and_rate(curr_val, sync_val)
@@ -392,40 +546,27 @@ def generate_period_report_xlsx(
 
             row_data: List[Any] = [
                 comp_code, comp_cn, category, key, label, unit,
-                curr_val, m_plan_val, p_plan_val, plan_rate, plan_diff,
+                curr_val, p_plan_val, p_plan_rate, p_plan_diff,
+                m_plan_val, mtd_val, m_plan_rate, m_plan_diff,
                 sync_val, yoy_diff, yoy_rate
             ]
             if has_prev:
                 row_data.extend([prev_val, mom_diff, mom_rate])
 
             ws1.append(row_data)
-
-            # 单元格格式化与样式
-            for col_i in range(1, len(row_data) + 1):
-                cell = ws1.cell(row=row_idx, column=col_i)
-                cell.font = bold_data_font if is_summary_comp else data_font
-                cell.border = data_border
-                if is_summary_comp:
-                    cell.fill = summary_fill
-                elif row_idx % 2 == 1:
-                    cell.fill = alt_fill
-
-                # 对齐与数字格式化
-                if col_i in (1, 3, 4, 6):
-                    cell.alignment = Alignment(horizontal="center", vertical="center")
-                elif col_i in (2, 5):
-                    cell.alignment = Alignment(horizontal="left", vertical="center")
-                else:
-                    cell.alignment = Alignment(horizontal="right", vertical="center")
-                    # 百分比列：计划完成率(10), 同比增幅(14), 环比增幅(17)
-                    if col_i in (10, 14, 17):
-                        if cell.value is not None:
-                            cell.number_format = "0.0%"
-                    elif col_i in (7, 8, 9, 11, 12, 13, 15, 16):
-                        if cell.value is not None:
-                            fmt = "#,##0" if decimals == 0 else f"#,##0.{'0' * decimals}"
-                            cell.number_format = fmt
-
+            _style_metric_row(
+                ws1, row_idx, len(row_data),
+                is_summary=is_summary_comp,
+                decimals=decimals,
+                percent_cols=(9, 13, 17, 20),
+                center_cols=(1, 3, 4, 6),
+                left_cols=(2, 5),
+                data_font=data_font,
+                bold_data_font=bold_data_font,
+                data_border=data_border,
+                alt_fill=alt_fill,
+                summary_fill=summary_fill,
+            )
             row_idx += 1
 
     # 添加气象环境行至 Sheet 1 末尾作为基准环境事实
@@ -433,20 +574,26 @@ def generate_period_report_xlsx(
         db, start, end, peer_start, peer_end,
         prev_start or start, prev_end or end, has_prev
     )
+    mtd_weather = end_month_bundle["weather"]
     weather_rows = [
         ("Group", "集团全口径汇总", "气象气温", "aver_temp_main_city", "主城区平均气温", "℃",
-         weather_info.get("avgTemp"), None, None, None, None,
+         weather_info.get("avgTemp"), None, None, None,
+         None, mtd_weather.get("avgTemp"), None, None,
          weather_info.get("peerAvgTemp"), weather_info.get("yoyDiff"), None,
          weather_info.get("prevAvgTemp"), weather_info.get("momDiff"), None),
         ("Group", "集团全口径汇总", "气象气温", "min_temp_main_city", "主城区最低气温", "℃",
-         weather_info.get("minTemp"), None, None, None, None, None, None, None, None, None, None),
+         weather_info.get("minTemp"), None, None, None,
+         None, mtd_weather.get("minTemp"), None, None,
+         None, None, None, None, None, None),
         ("Group", "集团全口径汇总", "气象气温", "max_temp_main_city", "主城区最高气温", "℃",
-         weather_info.get("maxTemp"), None, None, None, None, None, None, None, None, None, None),
+         weather_info.get("maxTemp"), None, None, None,
+         None, mtd_weather.get("maxTemp"), None, None,
+         None, None, None, None, None, None),
     ]
     for w_row in weather_rows:
-        w_data = list(w_row[:14])
+        w_data = list(w_row[:17])
         if has_prev:
-            w_data.extend(w_row[14:17])
+            w_data.extend(w_row[17:20])
         ws1.append(w_data)
         for col_i in range(1, len(w_data) + 1):
             cell = ws1.cell(row=row_idx, column=col_i)
@@ -648,6 +795,119 @@ def generate_period_report_xlsx(
             if cell.row % 2 == 1:
                 cell.fill = alt_fill
     _apply_styles_to_sheet(ws5, "每日气温明细", header_row_idx=2)
+
+    # =========================================================================
+    # Sheet 6: 当月累计与月计划对标（按月度切片汇总月初至统计结束日的累计完成）
+    # =========================================================================
+    ws6 = wb.create_sheet(title="当月累计与月计划对标")
+    month_range_desc = "、".join(
+        f"{b['meta']['month_label']}({b['meta']['month_start'].isoformat()}~{b['meta']['month_cutoff'].isoformat()})"
+        for b in mtd_bundles
+    )
+    ws6.cell(
+        row=1,
+        column=1,
+        value=f"供暖集团当月累计完成与月度计划对标分析表 [统计周期: {start.isoformat()} ~ {end.isoformat()} | 累计口径: {month_range_desc}]"
+    )
+    headers6 = [
+        "统计月份", "累计区间", "累计天数", "全月天数", "时间进度",
+        "主体编码", "单位名称", "指标分类", "系统字段名", "指标名称", "单位",
+        "当月累计实际值", "月度计划值", "月计划完成率", "月计划偏差", "完成率与时间进度差",
+        "当月累计同期值", "累计同比增减", "累计同比增幅",
+    ]
+    ws6.append(headers6)
+
+    row_idx6 = 3
+    for bundle in mtd_bundles:
+        m_meta = bundle["meta"]
+        m_label = m_meta["month_label"]
+        m_range = f"{m_meta['month_start'].isoformat()} ~ {m_meta['month_cutoff'].isoformat()}"
+        m_days = m_meta["mtd_days"]
+        m_full_days = m_meta["full_days"]
+        m_time_progress = m_meta["time_progress"]
+        m_curr = bundle["curr"]
+        m_peer = bundle["peer"]
+        m_plans = bundle["plans"]
+
+        for comp_code, comp_cn in SUBJECTS:
+            is_summary_comp = comp_code in ("Group", "ZhuChengQu")
+            for category, key, label, unit, has_plan, decimals in METRICS_WHITELIST:
+                mtd_actual = m_curr.get((comp_code, key))
+                mtd_sync = m_peer.get((comp_code, key))
+
+                m_plan_val: Optional[float] = None
+                m_plan_rate: Optional[float] = None
+                m_plan_diff: Optional[float] = None
+                pace_diff: Optional[float] = None
+                if has_plan:
+                    m_plan_val, m_plan_rate, m_plan_diff = _calc_plan_comparison(
+                        mtd_actual, m_plans.get((comp_code, key)), decimals, diff_when_zero_plan=True
+                    )
+                    if m_plan_rate is not None and m_time_progress is not None:
+                        pace_diff = round(m_plan_rate - m_time_progress, 4)
+
+                yoy_diff, yoy_rate = _calc_diff_and_rate(mtd_actual, mtd_sync)
+
+                row_data6: List[Any] = [
+                    m_label, m_range, m_days, m_full_days, m_time_progress,
+                    comp_code, comp_cn, category, key, label, unit,
+                    mtd_actual, m_plan_val, m_plan_rate, m_plan_diff, pace_diff,
+                    mtd_sync, yoy_diff, yoy_rate,
+                ]
+                ws6.append(row_data6)
+                _style_metric_row(
+                    ws6, row_idx6, len(row_data6),
+                    is_summary=is_summary_comp,
+                    decimals=decimals,
+                    percent_cols=(5, 14, 19),
+                    center_cols=(1, 2, 3, 4, 6, 8, 9, 11),
+                    left_cols=(7, 10),
+                    int_cols=(3, 4),
+                    signed_percent_cols=(16,),
+                    data_font=data_font,
+                    bold_data_font=bold_data_font,
+                    data_border=data_border,
+                    alt_fill=alt_fill,
+                    summary_fill=summary_fill,
+                )
+                row_idx6 += 1
+
+        # 附当月累计主城区气温基准行
+        m_weather = bundle["weather"]
+        mtd_weather_rows = [
+            (m_label, m_range, m_days, m_full_days, m_time_progress,
+             "Group", "集团全口径汇总", "气象气温", "aver_temp_main_city", "主城区平均气温", "℃",
+             m_weather.get("avgTemp"), None, None, None, None,
+             m_weather.get("peerAvgTemp"), m_weather.get("yoyDiff"), None),
+            (m_label, m_range, m_days, m_full_days, m_time_progress,
+             "Group", "集团全口径汇总", "气象气温", "min_temp_main_city", "主城区最低气温", "℃",
+             m_weather.get("minTemp"), None, None, None, None,
+             None, None, None),
+            (m_label, m_range, m_days, m_full_days, m_time_progress,
+             "Group", "集团全口径汇总", "气象气温", "max_temp_main_city", "主城区最高气温", "℃",
+             m_weather.get("maxTemp"), None, None, None, None,
+             None, None, None),
+        ]
+        for mw_row in mtd_weather_rows:
+            ws6.append(list(mw_row))
+            _style_metric_row(
+                ws6, row_idx6, len(mw_row),
+                is_summary=True,
+                decimals=1,
+                percent_cols=(5, 14, 19),
+                center_cols=(1, 2, 3, 4, 6, 8, 9, 11),
+                left_cols=(7, 10),
+                int_cols=(3, 4),
+                signed_percent_cols=(16,),
+                data_font=data_font,
+                bold_data_font=bold_data_font,
+                data_border=data_border,
+                alt_fill=alt_fill,
+                summary_fill=summary_fill,
+            )
+            row_idx6 += 1
+
+    _apply_styles_to_sheet(ws6, "当月累计与月计划对标", header_row_idx=2)
 
     # 保存至内存流
     output = io.BytesIO()

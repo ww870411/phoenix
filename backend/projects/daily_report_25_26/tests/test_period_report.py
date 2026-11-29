@@ -258,7 +258,7 @@ class PeriodReportTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.headers["content-type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         wb = openpyxl.load_workbook(io.BytesIO(res.content))
-        self.assertEqual(wb.sheetnames, ['指标对标全景总表', '设备运行与开停机', '电力现货电价走势', '调度日志与抢修记录', '每日气温明细'])
+        self.assertEqual(wb.sheetnames, ['指标对标全景总表', '设备运行与开停机', '电力现货电价走势', '调度日志与抢修记录', '每日气温明细', '当月累计与月计划对标'])
 
         # 2. 一键保存至材料仓库空间测试
         save_res = client.get('/period-report/export-xlsx?start=2026-01-16&end=2026-01-24&include_prev=true&save_to_space=true&filename=test_export.xlsx')
@@ -285,6 +285,109 @@ class PeriodReportTests(TestCase):
         # 5. 清理测试文件
         del_res = client.delete('/period-report/files?path=test_export.xlsx')
         self.assertEqual(del_res.status_code, 200)
+
+    def test_export_monthly_cumulative_comparison_single_and_cross_month(self):
+        """验证单月区间(11.22~11.28)与跨月区间(11.29~12.05)的当月累计完成值与月度计划对标统计。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        db = MagicMock()
+        db.execute.return_value.mappings.return_value.all.return_value = []
+
+        def fake_analysis(company, keys, s, e, **kwargs):
+            # 区分期间与月初累计（如 11.1~11.28 与 11.22~11.28）
+            if s == date(2026, 11, 1) and e == date(2026, 11, 28):
+                val = 1999288.65 if company == 'Group' else 100000.0
+                peer = 1641451.79 if company == 'Group' else 80000.0
+                return {
+                    'amount_heat_supply': {'value_biz_date': val, 'value_peer_date': peer},
+                    'rate_heat_per_10k_m2': {'value_biz_date': 420.33, 'value_peer_date': 345.73},
+                }
+            if s == date(2026, 11, 1) and e == date(2026, 11, 30):
+                return {'amount_heat_supply': {'value_biz_date': 2100000.0, 'value_peer_date': 1800000.0}}
+            if s == date(2026, 12, 1) and e == date(2026, 12, 5):
+                return {'amount_heat_supply': {'value_biz_date': 400000.0, 'value_peer_date': 350000.0}}
+            return {
+                'amount_heat_supply': {'value_biz_date': 584547.59, 'value_peer_date': 501685.7},
+                'rate_heat_per_10k_m2': {'value_biz_date': 120.96, 'value_peer_date': 102.28},
+            }
+
+        def fake_plans(_db, s, e):
+            if s.month == 11 and e.month == 11:
+                m_plan = {
+                    ('Group', 'amount_heat_supply'): 1725699.24,
+                    ('Group', 'rate_heat_per_10k_m2'): 325.10,
+                    ('BeiHai', 'amount_heat_supply'): 655335.60,
+                }
+                p_plan = {
+                    ('Group', 'amount_heat_supply'): 402663.16,
+                    ('Group', 'rate_heat_per_10k_m2'): 325.10,
+                }
+                return m_plan, p_plan
+            if s.month == 12 and e.month == 12:
+                return {('Group', 'amount_heat_supply'): 2000000.0}, {('Group', 'amount_heat_supply'): 322580.65}
+            return {('Group', 'amount_heat_supply'): 3725699.24}, {('Group', 'amount_heat_supply'): 437627.27}
+
+        with patch(module + '.HeatingAnalysisEngine') as analysis, \
+                patch(module + '.compute_period_and_month_plans', side_effect=fake_plans), \
+                patch(module + '.compute_period_weather', return_value={'avgTemp': 2.5, 'peerAvgTemp': 3.5, 'yoyDiff': -1.0}), \
+                patch(module + '.DailyDashboardEngine') as daily:
+            analysis.return_value.compute_analysis_rows.side_effect = fake_analysis
+            daily.return_value.compute_temperature_data.return_value = []
+
+            # 1. 单月：2026-11-22 ~ 2026-11-28 -> 当月累计 2026-11-01 ~ 2026-11-28
+            wb1 = openpyxl.load_workbook(generate_period_report_xlsx(db, date(2026, 11, 22), date(2026, 11, 28), False))
+            ws1 = wb1['指标对标全景总表']
+            self.assertIn('当月累计(2026-11): 2026-11-01 ~ 2026-11-28 (28/30天, 时间进度93.3%)', ws1['A1'].value)
+            headers1 = list(ws1.values)[1]
+            self.assertEqual(headers1[10:14], ('月度计划值', '当月累计实际值', '月计划完成率', '月计划偏差'))
+
+            # 校验 Group 供热量行
+            rows1 = list(ws1.values)[2:]
+            grp_heat = next(r for r in rows1 if r[0] == 'Group' and r[3] == 'amount_heat_supply')
+            self.assertAlmostEqual(grp_heat[6], 584547.59, places=2)
+            self.assertAlmostEqual(grp_heat[10], 1725699.24, places=2)
+            self.assertAlmostEqual(grp_heat[11], 1999288.65, places=2)
+            self.assertAlmostEqual(grp_heat[12], round(1999288.65 / 1725699.24, 4), places=4)
+            self.assertAlmostEqual(grp_heat[13], round(1999288.65 - 1725699.24, 2), places=2)
+
+            # 校验 Group 供暖热单耗行（累计单耗 vs 月度单耗计划）
+            grp_rate = next(r for r in rows1 if r[0] == 'Group' and r[3] == 'rate_heat_per_10k_m2')
+            self.assertAlmostEqual(grp_rate[6], 120.96, places=2)
+            self.assertAlmostEqual(grp_rate[10], 325.10, places=2)
+            self.assertAlmostEqual(grp_rate[11], 420.33, places=2)
+            self.assertAlmostEqual(grp_rate[12], round(420.33 / 325.10, 4), places=4)
+
+            # 校验 Sheet 6 当月累计与月计划对标
+            ws6 = wb1['当月累计与月计划对标']
+            rows6 = list(ws6.values)[2:]
+            grp_heat6 = next(r for r in rows6 if r[0] == '2026-11' and r[5] == 'Group' and r[8] == 'amount_heat_supply')
+            self.assertEqual(grp_heat6[1], '2026-11-01 ~ 2026-11-28')
+            self.assertEqual((grp_heat6[2], grp_heat6[3]), (28, 30))
+            self.assertAlmostEqual(grp_heat6[4], round(28 / 30, 4), places=4)
+            self.assertAlmostEqual(grp_heat6[11], 1999288.65, places=2)
+            self.assertAlmostEqual(grp_heat6[12], 1725699.24, places=2)
+            self.assertAlmostEqual(grp_heat6[16], 1641451.79, places=2)
+            self.assertAlmostEqual(grp_heat6[17], round(1999288.65 - 1641451.79, 4), places=2)
+            # 校验其它口径（如北海热电）也列出 11.1~11.28 累计值
+            bh_heat6 = next(r for r in rows6 if r[0] == '2026-11' and r[5] == 'BeiHai' and r[8] == 'amount_heat_supply')
+            self.assertAlmostEqual(bh_heat6[11], 100000.0, places=2)
+            self.assertAlmostEqual(bh_heat6[12], 655335.60, places=2)
+
+            # 2. 跨月：2026-11-29 ~ 2026-12-05 -> Sheet 1 按结束月(2026-12)，Sheet 6 覆盖 2026-11 与 2026-12 两月
+            wb2 = openpyxl.load_workbook(generate_period_report_xlsx(db, date(2026, 11, 29), date(2026, 12, 5), False))
+            ws2_1 = wb2['指标对标全景总表']
+            self.assertIn('当月累计(2026-12): 2026-12-01 ~ 2026-12-05', ws2_1['A1'].value)
+            dec_row1 = next(r for r in list(ws2_1.values)[2:] if r[0] == 'Group' and r[3] == 'amount_heat_supply')
+            self.assertAlmostEqual(dec_row1[10], 2000000.0, places=2)
+            self.assertAlmostEqual(dec_row1[11], 400000.0, places=2)
+            self.assertAlmostEqual(dec_row1[12], 0.2, places=4)
+
+            rows2_6 = list(wb2['当月累计与月计划对标'].values)[2:]
+            nov_row6 = next(r for r in rows2_6 if r[0] == '2026-11' and r[5] == 'Group' and r[8] == 'amount_heat_supply')
+            dec_row6 = next(r for r in rows2_6 if r[0] == '2026-12' and r[5] == 'Group' and r[8] == 'amount_heat_supply')
+            self.assertEqual(nov_row6[1], '2026-11-01 ~ 2026-11-30')
+            self.assertAlmostEqual(nov_row6[11], 2100000.0, places=2)
+            self.assertEqual(dec_row6[1], '2026-12-01 ~ 2026-12-05')
+            self.assertAlmostEqual(dec_row6[11], 400000.0, places=2)
 
     def test_workflow_management_endpoints(self):
         app = FastAPI()

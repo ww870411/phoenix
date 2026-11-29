@@ -1,3 +1,10 @@
+## 2026-11-29 为周期运行汇报 XLSX 导出新增当月累计与月度计划对标 (`period_report_export.py`, `period_report.py`)
+- **`projects/daily_report_25_26/services/period_report_export.py`**：
+  - 新增 `list_covered_months()`、`compute_monthly_cumulative_data()`、`_calc_plan_comparison()` 与 `_style_metric_row()`，提取统计区间覆盖各自然月自月初至截止日（`月初 ~ min(end, 月末)`）的 10 家主体 × 29 项指标当月累计实际值、同期累计值、月度计划值及气温基准；
+  - **Sheet 1（`指标对标全景总表`）**：保留期间计划拆解对比的同时新增 `当月累计实际值`、`月计划完成率`、`月计划偏差`，并在跨月时使 Sheet 1 的 `月度计划值` 与 `当月累计实际值` 统一按结束日所在月口径对齐；
+  - **Sheet 6（`当月累计与月计划对标`）**：新增独立分月对标表，展示 `统计月份`、`累计区间`、`累计天数`、`全月天数`、`时间进度`、`当月累计实际值`、`月度计划值`、`月计划完成率`、`月计划偏差`、`完成率与时间进度差` 及 `当月累计同期值`/`累计同比增减`/`累计同比增幅`。
+- **`projects/daily_report_25_26/api/period_report.py` & `tests/test_period_report.py`**：同步 `/period-report/export-xlsx` 注释为 6 个 Sheet；新增 `test_export_monthly_cumulative_comparison_single_and_cross_month`（13 项相关测试通过，2 项既有环境目录测试因本地目录归档名差异失败，真实数据库 `2026-11-22 ~ 2026-11-28` 导出验证通过）。
+
 ## 2026-11-29 为 R2 云端备份新增批次管理、清单读取与流式代理下载接口 (`r2_backup.py`, `admin_console.py`)
 - **`services/r2_backup.py`**：`R2S3Client` 新增 `head_object()`、`get_object_bytes()`、`iter_object_chunks()` 与 `delete_objects()`；新增 `group_objects_into_batches()` 按时间戳目录聚合批次与文件类型标记。
 - **`api/v1/admin_console.py`**：`GET /admin/r2-backup/objects` 返回 `batches`；新增 `GET /admin/r2-backup/download`（流式代理下载到浏览器）、`GET /admin/r2-backup/manifest`（读取 `manifest.json`）与 `POST /admin/r2-backup/batch/delete`（整批删除）。

@@ -122,12 +122,12 @@
                   v-if="isGlobalAdmin"
                   class="dropdown-item"
                   @click="closeConsoleDropdown(); openExportXlsxModal()"
-                  title="导出包含 4 个标准化 Sheet 的多维生产经营明细 XLSX 表格"
+                  title="导出包含 6 个标准化 Sheet 的多维生产经营明细 XLSX 表格（含当月累计与月计划对标）"
                 >
                   <span class="item-icon">📊</span>
                   <div class="item-text">
                     <span class="item-title">导出数据 (XLSX)</span>
-                    <span class="item-desc">生成 10 家主体 × 28 项指标全要素对标表</span>
+                    <span class="item-desc">生成 10 家主体 × 29 项指标及当月累计对标表</span>
                   </div>
                 </button>
 
@@ -1689,7 +1689,7 @@
         <div class="modal-header">
           <div>
             <h3 class="modal-title">📊 生产运行数据导出 (XLSX)</h3>
-            <p class="modal-subtitle">生成包含 4 个标准化 Sheet 的数据明细报表，供后续 AI Agent 自动化分析或本地审阅</p>
+            <p class="modal-subtitle">生成包含 6 个标准化 Sheet 的数据明细报表，供后续 AI Agent 自动化分析或本地审阅</p>
           </div>
           <button class="btn-close" @click="showExportXlsxModal = false">✕</button>
         </div>
@@ -1720,12 +1720,12 @@
 
           <!-- 数据架构清单概览卡片 -->
           <div class="sheets-preview-card">
-            <div class="card-title">📋 导出的报表包含以下 5 个结构化 Sheet：</div>
+            <div class="card-title">📋 导出的报表包含以下 6 个结构化 Sheet：</div>
             <div class="sheet-item">
               <span class="sheet-badge">Sheet 1</span>
               <div>
                 <strong>指标对标全景总表：</strong>
-                <span>10家主体单位 × 28项核心指标（供热量/发电量/售电量/售汽量/高温水/标煤耗量/原煤/单耗/收入/边际利润/净投诉量等，含完整月度计划值、期间计划分解测算值、完成率、进度偏差与同环比对标）。</span>
+                <span>10家主体单位 × 29项核心指标（供热量/发电量/售电量/售汽量/高温水/标煤耗量/原煤/单耗/收入/边际利润/净投诉量等，含期间计划分解测算、当月累计实际值、月度计划值、完成率、偏差与同环比对标）。</span>
               </div>
             </div>
             <div class="sheet-item">
@@ -1754,6 +1754,13 @@
               <div>
                 <strong>每日气温明细：</strong>
                 <span>所选期间及结束日期后7日，每日的本期与去年同期最高、最低、平均气温（℃），含同期日期，按北京时间统计，缺测留空。</span>
+              </div>
+            </div>
+            <div class="sheet-item">
+              <span class="sheet-badge">Sheet 6</span>
+              <div>
+                <strong>当月累计与月计划对标：</strong>
+                <span>按所选期间覆盖月份，汇总各主体 × 各指标自月初至统计结束日的当月累计完成值，并与月度计划值、时间进度及去年同期累计值逐项对比。</span>
               </div>
             </div>
           </div>

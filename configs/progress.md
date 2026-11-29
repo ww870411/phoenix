@@ -1,5 +1,17 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-11-29 为「生产运行汇报 (`period_report`)」数据导出新增当月累计完成值与月度计划对标统计 (`period_report_export.py`, `PeriodReportView.vue`)
+- **缘由**：用户在 `/projects/daily_report_25_26/pages/period_report` 使用“导出数据 (XLSX)”时（如导出 11.22–11.28），需要同步列出各主体口径、各指标自月初至统计结束日（如 11.1–11.28）的当月累计完成值，并与对应月度计划值及时间进度进行对比分析。
+- **改动点**：
+  - `backend/projects/daily_report_25_26/services/period_report_export.py`：
+    - 新增 `list_covered_months()`、`compute_monthly_cumulative_data()`、`_calc_plan_comparison()` 与 `_style_metric_row()` 辅助函数，通过 `HeatingAnalysisEngine.compute_analysis_rows(..., aggregate=True, clip_to_season=False)` 与 `compute_period_and_month_plans()` 计算每个自然月切片（`月初 ~ min(end, 月末)`）10 家主体 × 29 项指标及主城区气温的当月累计实际值、同期累计值与月度计划值；
+    - 升级 **Sheet 1（`指标对标全景总表`）**：表头明确区分期间与月度维度（`期间计划分解测算` / `期间计划完成率` / `期间计划进度偏差` 与 `月度计划值` / `当月累计实际值` / `月计划完成率` / `月计划偏差`），按结束日所在月严格对齐当月累计实际值与月度计划值；
+    - 新增 **Sheet 6（`当月累计与月计划对标`）**：按覆盖自然月输出 `统计月份`、`累计区间`、`累计天数`、`全月天数`、`时间进度`、`当月累计实际值`、`月度计划值`、`月计划完成率`、`月计划偏差`、`完成率与时间进度差`（`+0.0%;-0.0%;0.0%`）以及 `当月累计同期值`、`累计同比增减`、`累计同比增幅`，天然兼容跨月周期；
+  - `backend/projects/daily_report_25_26/api/period_report.py`：更新 `/period-report/export-xlsx` 接口注释为 6 个标准 Sheet；
+  - `backend/projects/daily_report_25_26/tests/test_period_report.py`：更新工作表清单断言并新增 `test_export_monthly_cumulative_comparison_single_and_cross_month`（单月 11.22–11.28 与跨月 11.29–12.05 回归；相关 13 项测试通过，2 项既有环境目录测试因本地无 `工作流` 目录失败，与本次改动无关）；同时对真实数据库 2026-11-22~2026-11-28 导出验证 6 张 Sheet 数据一致；
+  - `frontend/src/projects/daily_report_25_26/pages/PeriodReportView.vue`：更新控制台「导出数据 (XLSX)」菜单描述与导出弹窗中的 6 个 Sheet 结构预览说明（`npm run build` 构建通过）。
+- **影响面**：增强 `period_report` XLSX 导出对月度计划执行与累计单耗/产销追踪的支撑能力；前端导出接口参数不变，原有导出下载及保存至材料仓库流程完全兼容。
+
 ## 2026-11-29 精简「☁️ R2 云端备份」界面文案并优化手机窄屏自适应排版 (`AdminConsoleView.vue`)
 - **缘由**：用户反馈 `/admin-console?tab=r2_backup` 页面提示文字偏冗长，并希望优化手机窄屏模式下的排版体验。
 - **改动点**：

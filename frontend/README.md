@@ -1,3 +1,6 @@
+## 2026-11-29 同步更新「生产运行汇报 (`PeriodReportView.vue`)」XLSX 导出 6 Sheet 结构说明
+- **`src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：更新控制台「导出数据 (XLSX)」及导出配置弹窗的报表结构说明，同步呈现 Sheet 1 新增的当月累计实际值/月计划完成率/偏差与新增 Sheet 6《当月累计与月计划对标》（`npm run build` 构建通过）。
+
 ## 2026-11-29 精简「☁️ R2 云端备份」文案并优化手机窄屏响应式排版 (`AdminConsoleView.vue`)
 - **`src/projects/daily_report_25_26/pages/AdminConsoleView.vue`**：精简 `r2_backup` 标签页冗余说明与表单文案；为平铺列表新增移动端卡片流 `.r2-flat-mobile-cards`，并在样式表末尾补齐 `<= 768px` / `<= 420px` 响应式网格与按钮排版（`npm run build` 通过）。
 
