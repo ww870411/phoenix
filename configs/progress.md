@@ -1,5 +1,31 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-11-29 精简「☁️ R2 云端备份」界面文案并优化手机窄屏自适应排版 (`AdminConsoleView.vue`)
+- **缘由**：用户反馈 `/admin-console?tab=r2_backup` 页面提示文字偏冗长，并希望优化手机窄屏模式下的排版体验。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/AdminConsoleView.vue`：
+    - 精简顶部概览卡、配置面板标签与占位符、上传选项及云端文件管理区的冗余说明文字，保留核心操作与关键参数；
+    - 修复网格 `minmax(min(100%, ...), 1fr)` 防溢出，为平铺文件视图补齐手机端 `.r2-flat-mobile-cards` 卡片流（复用 `.desktop-only-table` / `.mobile-only-cards`），并在样式表末尾追加 `@media (max-width: 768px)` 与 `@media (max-width: 420px)` 规则（主按钮置顶全宽、次按钮两列等分、配置/上传区单列栈叠、文件名自动折行、搜索栏与视图切换全宽对齐，`npm run build` 构建通过）。
+- **影响面**：仅优化 `r2_backup` 标签页的视觉文案密度与移动端响应式布局，后端接口与业务功能不变。
+
+## 2026-11-29 为「☁️ R2 云端备份」新增云端批次管理、清单预览与浏览器下载到本地 (`r2_backup.py`, `admin_console.py`, `AdminConsoleView.vue`, `api.js`)
+- **缘由**：用户希望管理 R2 上已上传的备份文件，并支持将云端文件直接下载到本地电脑。
+- **改动点**：
+  - `backend/services/r2_backup.py`：`R2S3Client` 新增 `head_object()`、`get_object_bytes()`、`iter_object_chunks()` 与 `delete_objects()`，并新增 `group_objects_into_batches()` 将对象按 `<prefix>/<YYYYMMDD_HHMMSS>/` 归类为批次；
+  - `backend/api/v1/admin_console.py`：`GET /admin/r2-backup/objects` 补充返回 `batches`，新增 `GET /admin/r2-backup/download`（流式代理下载到本地浏览器，支持 Bearer Header 与 `token` 查询参数并记录 `audit_log`）、`GET /admin/r2-backup/manifest`（读取批次清单 JSON）及 `POST /admin/r2-backup/batch/delete`（整批删除）；
+  - `backend/tests/test_r2_backup.py`：补充批次分组、流式下载响应头与 401 鉴权、清单读取及整批删除单元测试（7/7 通过）；
+  - `frontend/src/projects/daily_report_25_26/{services/api.js,pages/AdminConsoleView.vue}`：新增 `getAdminR2BackupDownloadUrl()`、`getAdminR2BackupManifest()`、`deleteAdminR2BackupBatch()`，将 R2 文件管理区升级为「📦 按批次 / 📄 平铺列表」双视图 + 关键字搜索，提供「💻 下载到本地」「📋 查看清单」弹窗与「🗑️ 删除整批 / 单文件删除」（`npm run build` 构建通过）。
+- **影响面**：仅增强 `r2_backup` 标签页的云端文件管理与本地下载体验，未变动本地 `db_backup` 还原链路，也不在服务端额外落盘拉取文件。
+
+## 2026-11-29 为全局管理后台新增「☁️ R2 云端备份」标签页（手动打包与 Cloudflare R2 归档上传） (`r2_backup.py`, `admin_console.py`, `AdminConsoleView.vue`, `api.js`)
+- **缘由**：用户希望将生产服务器（大阪）上的 `backend_data` 与 PostgreSQL 数据库备份手动打包上传至亚太地区 Cloudflare R2 存储桶保留历史快照，且无需客户端加密与定时任务，配置与操作入口置于 `/admin-console` 倒数第二个标签页。
+- **改动点**：
+  - `backend/services/r2_backup.py`（新增）：基于现有 `httpx` 实现纯 Python AWS SigV4 签名的 `R2S3Client`（支持单文件 PUT、大文件 `>16 MiB` 自动 `8 MiB` Multipart 分片上传、断点失败自动 `AbortMultipartUpload`、分页 `ListObjectsV2` 与删除对象），并实现 `r2_backup_config.json` 配置持久化与密钥脱敏、`package_backend_data()`（`tar.gz` 打包并自动排除 `shared/db_backup`、`shared/.r2_staging`、`__pycache__` 及 `.downloading_*` 临时文件）及 `R2UploadJob` 实时进度跟踪；
+  - `backend/api/v1/admin_console.py`：抽取共享 `pg_dump -Fc` 导出函数 `_create_pg_dump_archive()`，新增 `/admin/r2-backup/{config,test,objects,object}` 与 `/admin/r2-backup/upload/{start,job/{job_id},job/{job_id}/cancel}` 接口，按 `<prefix>/<YYYYMMDD_HHMMSS>/` 时间戳归档 `.dump`、`backend_data_<stamp>.tar.gz` 与 `manifest.json`（均接入 `_ensure_admin_console_access` 鉴权与 `audit_log` 审计）；
+  - `backend/tests/test_r2_backup.py`（新增）：覆盖配置脱敏、SigV4 签名确定性、目录打包排除、分页列举、分片上传及失败清理、后台接口单测（与 `test_admin_database_sync.py` 合计 17 项测试全部通过）；
+  - `frontend/src/projects/daily_report_25_26/{services/api.js,pages/AdminConsoleView.vue}`：在 `账户与权限管理` 与 `💾 数据库备份与恢复` 之间插入「☁️ R2 云端备份」标签页（支持 Account ID 自动推导 Endpoint、配置保存、连通性测试、按需选择新建/已有 `.dump` 与 `backend_data` 打包、实时进度条/日志/取消及云端对象列表管理），`npm run build` 构建通过。
+- **影响面**：完全独立于现有 `db_backup` 远程拉取与数据库还原链路，未引入额外 Python 依赖包（直接复用 `httpx`），默认未开启定时任务，仅由管理员手动触发上传。
+
 ## 2026-11-28 使四象限分组聚合点位与组间箭线全面支持「气温高低」「象限归属」「时间渐变」着色 (`JointEvaluationView.vue`)
 - **缘由**：此前四象限中的分组菱形点位与纯分组演进箭头线固定使用分组识别色 `g.color`，当开启「仅看分组点」或关注分组点位时切换「气温高低」「象限归属」看似无变化。
 - **改动点**：

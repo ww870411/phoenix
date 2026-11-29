@@ -1,3 +1,14 @@
+## 2026-11-29 精简「☁️ R2 云端备份」文案并优化手机窄屏响应式排版 (`AdminConsoleView.vue`)
+- **`src/projects/daily_report_25_26/pages/AdminConsoleView.vue`**：精简 `r2_backup` 标签页冗余说明与表单文案；为平铺列表新增移动端卡片流 `.r2-flat-mobile-cards`，并在样式表末尾补齐 `<= 768px` / `<= 420px` 响应式网格与按钮排版（`npm run build` 通过）。
+
+## 2026-11-29 升级「☁️ R2 云端备份」已上传文件管理与下载到本地电脑 (`AdminConsoleView.vue`, `api.js`)
+- **`src/projects/daily_report_25_26/services/api.js`**：新增 `getAdminR2BackupDownloadUrl()`、`getAdminR2BackupManifest()`、`deleteAdminR2BackupBatch()`。
+- **`src/projects/daily_report_25_26/pages/AdminConsoleView.vue`**：在「☁️ R2 云端备份」标签页新增「📦 按批次 / 📄 平铺列表」视图切换与搜索筛选，支持单个文件「💻 下载到本地」、`manifest.json` 清单详情弹窗预览以及「🗑️ 删除整批 / 单文件删除」（`npm run build` 通过）。
+
+## 2026-11-29 管理后台新增「☁️ R2 云端备份」倒数第二个标签页 (`AdminConsoleView.vue`, `api.js`)
+- **`src/projects/daily_report_25_26/services/api.js`**：新增 `getAdminR2BackupConfig()`、`saveAdminR2BackupConfig()`、`testAdminR2BackupConnection()`、`getAdminR2BackupObjects()`、`deleteAdminR2BackupObject()`、`startAdminR2BackupUpload()`、`getAdminR2BackupUploadJob()`、`cancelAdminR2BackupUploadJob()` 接口封装。
+- **`src/projects/daily_report_25_26/pages/AdminConsoleView.vue`**：在 `账户与权限管理` 与 `💾 数据库备份与恢复` 之间新增「☁️ R2 云端备份」标签页（`r2_backup`），提供 R2 凭证/存储桶配置表单（支持 Account ID 自动填充 Endpoint）、连通性测试、手动上传选项（实时 `pg_dump`/已有 `.dump` + `backend_data` 打包）、实时进度条与日志监控以及 R2 云端历史归档列表管理（`npm run build` 通过）。
+
 ## 2026-11-28 使四象限分组聚合点位支持「气温高低 / 象限归属 / 时间渐变」动态着色 (`JointEvaluationView.vue`)
 - **`src/projects/daily_report_25_26/pages/JointEvaluationView.vue`**：`renderQuadrantChartInto()` 为分组菱形点位及纯分组演进箭线接入全量三态着色（气温模式按组均温紫→红渐变、象限模式取象限色、纯分组时间模式按组时序蓝→红渐变），并在标签前保留 `{dot|◆}` 维持与右图色带的映射；「仅看分组点」时顶部色标条同步切换为分组极值。
 

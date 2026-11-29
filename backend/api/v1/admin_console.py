@@ -9,6 +9,7 @@ import json
 import platform
 import re
 import shutil
+import socket
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -33,6 +34,7 @@ from backend.db.database_daily_report_25_26 import SessionLocal
 from backend.services import audit_log
 from backend.services import ai_runtime
 from backend.services import dashboard_cache
+from backend.services import r2_backup
 from backend.services.auth_manager import AuthSession, auth_manager, get_current_session
 from backend.services.dashboard_cache_job import cache_publish_job_manager
 from backend.services.dashboard_expression import evaluate_dashboard
@@ -2018,16 +2020,16 @@ def list_database_backups(session: AuthSession = Depends(get_current_session)):
         "backups": items
     }
 
-@router.post("/admin/database/backup", summary="立即创建全量 Custom 格式数据库备份 (.dump)")
-def create_database_backup(session: AuthSession = Depends(get_current_session)):
-    _ensure_admin_console_access(session)
+def _create_pg_dump_archive() -> Tuple[Path, str, int, str]:
+    """执行 pg_dump -Fc 导出全量数据库归档到 DB_BACKUP_DIR。"""
+    DB_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     dump_exe = _find_pg_tool("pg_dump")
     host, port, user, password, dbname, env = _get_pg_env_and_args()
-    
+
     timestamp = datetime.now(tz=EAST_8).strftime("%Y%m%d_%H%M%S")
     filename = f"phoenix_backup_{timestamp}.dump"
     target_path = DB_BACKUP_DIR / filename
-    
+
     cmd = [
         dump_exe,
         "-h", str(host),
@@ -2037,16 +2039,26 @@ def create_database_backup(session: AuthSession = Depends(get_current_session)):
         "-f", str(target_path),
         str(dbname)
     ]
-    
+
+    res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
+    if res.returncode != 0:
+        if target_path.exists():
+            try:
+                target_path.unlink()
+            except Exception:
+                pass
+        raise HTTPException(status_code=500, detail=f"数据库备份失败: {res.stderr}")
+
+    st = target_path.stat()
+    size_str = r2_backup.format_size_human(st.st_size)
+    return target_path, filename, st.st_size, size_str
+
+
+@router.post("/admin/database/backup", summary="立即创建全量 Custom 格式数据库备份 (.dump)")
+def create_database_backup(session: AuthSession = Depends(get_current_session)):
+    _ensure_admin_console_access(session)
     try:
-        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
-        if res.returncode != 0:
-            raise HTTPException(status_code=500, detail=f"数据库备份失败: {res.stderr}")
-        
-        st = target_path.stat()
-        size_mb = st.st_size / (1024 * 1024)
-        size_str = f"{size_mb:.2f} MB" if size_mb >= 1 else f"{st.st_size / 1024:.1f} KB"
-        
+        target_path, filename, file_size, size_str = _create_pg_dump_archive()
         audit_log.append_events([{
             "actor_user_id": session.username,
             "actor_display_name": getattr(session, 'unit', session.username),
@@ -2059,10 +2071,12 @@ def create_database_backup(session: AuthSession = Depends(get_current_session)):
             "ok": True,
             "filename": filename,
             "filepath": str(target_path),
-            "file_size": st.st_size,
+            "file_size": file_size,
             "file_size_h": size_str,
             "created_at": datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"执行数据库备份发生异常: {str(e)}")
 
@@ -3497,5 +3511,615 @@ def pull_remote_backup(payload: RemoteSyncPullPayload, session: AuthSession = De
     except Exception as e:
         logger.error("下载远程备份包失败: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"下载远程备份包失败: {e}")
+
+
+# --------------------------------------------------------------------------
+# Cloudflare R2 云端备份配置与手动上传接口
+# --------------------------------------------------------------------------
+
+R2_UPLOAD_JOBS: Dict[str, r2_backup.R2UploadJob] = {}
+
+
+class R2ConfigPayload(BaseModel):
+    account_id: Optional[str] = Field(None, description="Cloudflare Account ID")
+    endpoint_url: Optional[str] = Field(None, description="R2 S3 API Endpoint URL")
+    bucket_name: Optional[str] = Field(None, description="R2 Bucket 名称")
+    access_key_id: Optional[str] = Field(None, description="R2 Access Key ID")
+    secret_access_key: Optional[str] = Field(None, description="R2 Secret Access Key（留空表示保持已保存值）")
+    region: Optional[str] = Field(None, description="S3 Region，R2 默认 auto")
+    prefix: Optional[str] = Field(None, description="云端目录前缀，如 phoenix-backups")
+
+
+class R2UploadStartPayload(BaseModel):
+    db_mode: str = Field("fresh", description="数据库备份方式：fresh | existing | none")
+    existing_db_filename: Optional[str] = Field(None, description="当 db_mode=existing 时指定的备份文件名")
+    include_backend_data: bool = Field(True, description="是否打包上传 backend_data 目录")
+    verify_db_before_upload: bool = Field(True, description="上传前校验 .dump 归档完整性")
+    note: Optional[str] = Field(None, description="本次备份备注信息")
+
+
+def _merge_r2_config(base_cfg: Dict[str, Any], payload: Optional[R2ConfigPayload]) -> Dict[str, Any]:
+    merged = dict(base_cfg)
+    if not payload:
+        return merged
+    if payload.account_id is not None:
+        merged["account_id"] = payload.account_id.strip()
+    if payload.endpoint_url is not None:
+        merged["endpoint_url"] = payload.endpoint_url.strip().rstrip("/")
+    if payload.bucket_name is not None:
+        merged["bucket_name"] = payload.bucket_name.strip()
+    if payload.access_key_id is not None:
+        merged["access_key_id"] = payload.access_key_id.strip()
+    if payload.secret_access_key is not None and payload.secret_access_key.strip() != "":
+        merged["secret_access_key"] = payload.secret_access_key.strip()
+    if payload.region is not None:
+        merged["region"] = payload.region.strip() or "auto"
+    if payload.prefix is not None:
+        merged["prefix"] = r2_backup.normalize_prefix(payload.prefix) or "phoenix-backups"
+    return merged
+
+
+@router.get("/admin/r2-backup/config", summary="获取 Cloudflare R2 备份配置")
+def get_r2_backup_config(session: AuthSession = Depends(get_current_session)):
+    _ensure_admin_console_access(session)
+    cfg = r2_backup.load_r2_config(DATA_ROOT)
+    return {
+        "ok": True,
+        "config": r2_backup.mask_r2_config(cfg),
+    }
+
+
+@router.post("/admin/r2-backup/config", summary="保存 Cloudflare R2 备份配置")
+def update_r2_backup_config(payload: R2ConfigPayload, session: AuthSession = Depends(get_current_session)):
+    _ensure_admin_console_access(session)
+    cfg = _merge_r2_config(r2_backup.load_r2_config(DATA_ROOT), payload)
+    if cfg.get("endpoint_url") or cfg.get("account_id"):
+        try:
+            r2_backup.resolve_endpoint_url(cfg)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    r2_backup.save_r2_config(DATA_ROOT, cfg)
+    audit_log.append_events([{
+        "actor_user_id": session.username,
+        "actor_display_name": getattr(session, "unit", session.username),
+        "action": "r2_backup_config_save",
+        "target_type": "r2_backup",
+        "target_id": str(cfg.get("bucket_name") or ""),
+        "detail": {
+            "bucket_name": cfg.get("bucket_name", ""),
+            "prefix": cfg.get("prefix", ""),
+            "region": cfg.get("region", "auto"),
+        },
+    }])
+    return {
+        "ok": True,
+        "message": "已保存 Cloudflare R2 备份配置",
+        "config": r2_backup.mask_r2_config(cfg),
+    }
+
+
+@router.post("/admin/r2-backup/test", summary="测试 Cloudflare R2 连接与凭证")
+def test_r2_backup_connection(
+    payload: Optional[R2ConfigPayload] = None,
+    session: AuthSession = Depends(get_current_session),
+):
+    _ensure_admin_console_access(session)
+    cfg = _merge_r2_config(r2_backup.load_r2_config(DATA_ROOT), payload)
+    try:
+        client = r2_backup.R2S3Client.from_config(cfg, timeout_seconds=25.0)
+        prefix = r2_backup.normalize_prefix(str(cfg.get("prefix") or ""))
+        res = client.test_connection(prefix=prefix)
+        return {
+            "ok": True,
+            "message": f"连接 R2 成功！存储桶 {res['bucket_name']} 可正常访问（当前前缀下采样命中 {res['sample_count']} 个对象）",
+            **res,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except r2_backup.R2StorageError as exc:
+        status_code = exc.status_code if exc.status_code in (400, 401, 403, 404, 502, 503, 504) else 502
+        raise HTTPException(status_code=status_code, detail=str(exc))
+    except Exception as exc:
+        logger.exception("测试 R2 连接异常: %s", exc)
+        raise HTTPException(status_code=500, detail=f"测试 R2 连接失败: {exc}")
+
+
+@router.get("/admin/r2-backup/objects", summary="获取 Cloudflare R2 已上传备份对象列表")
+def list_r2_backup_objects(
+    prefix: Optional[str] = Query(None, description="可选指定前缀，默认使用配置前缀"),
+    session: AuthSession = Depends(get_current_session),
+):
+    _ensure_admin_console_access(session)
+    cfg = r2_backup.load_r2_config(DATA_ROOT)
+    target_prefix = (
+        r2_backup.normalize_prefix(prefix)
+        if prefix is not None
+        else r2_backup.normalize_prefix(str(cfg.get("prefix") or "phoenix-backups"))
+    )
+    try:
+        client = r2_backup.R2S3Client.from_config(cfg, timeout_seconds=30.0)
+        objects = client.list_objects(prefix=target_prefix, max_objects=500)
+        batches = r2_backup.group_objects_into_batches(objects, base_prefix=target_prefix)
+        total_size = sum(int(item.get("size") or 0) for item in objects)
+        return {
+            "ok": True,
+            "bucket_name": client.bucket_name,
+            "prefix": target_prefix,
+            "objects": objects,
+            "batches": batches,
+            "total_size": total_size,
+            "total_size_h": r2_backup.format_size_human(total_size),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except r2_backup.R2StorageError as exc:
+        status_code = exc.status_code if exc.status_code in (400, 401, 403, 404, 502, 503, 504) else 502
+        raise HTTPException(status_code=status_code, detail=str(exc))
+    except Exception as exc:
+        logger.exception("列举 R2 备份对象失败: %s", exc)
+        raise HTTPException(status_code=500, detail=f"获取 R2 云端文件列表失败: {exc}")
+
+
+@router.get("/admin/r2-backup/download", summary="从 Cloudflare R2 流式代理下载备份文件到本地")
+def download_r2_backup_object(
+    key: str = Query(..., description="R2 对象 Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+    token: Optional[str] = Query(None),
+):
+    auth_token = None
+    if authorization and authorization.lower().startswith("bearer "):
+        auth_token = authorization.split()[1]
+    elif token:
+        auth_token = token
+
+    if not auth_token:
+        raise HTTPException(status_code=401, detail="缺少认证信息")
+
+    session = auth_manager.require_session(auth_token)
+    _ensure_admin_console_access(session)
+
+    clean_key = key.strip().lstrip("/")
+    if not clean_key:
+        raise HTTPException(status_code=400, detail="对象 Key 不能为空")
+
+    cfg = r2_backup.load_r2_config(DATA_ROOT)
+    try:
+        client = r2_backup.R2S3Client.from_config(cfg, timeout_seconds=60.0)
+        meta = client.head_object(clean_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except r2_backup.R2StorageError as exc:
+        status_code = exc.status_code if exc.status_code in (400, 401, 403, 404, 502, 503, 504) else 502
+        raise HTTPException(status_code=status_code, detail=str(exc))
+
+    filename = Path(clean_key).name or "r2_backup_file"
+    ascii_fallback = re.sub(r"[^\x20-\x7E]", "_", filename).replace('"', "_") or "r2_backup_file"
+    encoded_name = quote(filename, safe="")
+    headers = {
+        "Content-Disposition": f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded_name}",
+        "Cache-Control": "no-transform",
+        "X-Accel-Buffering": "no",
+    }
+    if meta.get("size") is not None:
+        headers["Content-Length"] = str(meta["size"])
+
+    audit_log.append_events([{
+        "actor_user_id": session.username,
+        "actor_display_name": getattr(session, "unit", session.username),
+        "action": "r2_backup_download_object",
+        "target_type": "r2_backup",
+        "target_id": clean_key,
+        "detail": {"bucket_name": client.bucket_name, "key": clean_key, "size": meta.get("size")},
+    }])
+
+    return StreamingResponse(
+        client.iter_object_chunks(clean_key),
+        media_type=meta.get("content_type") or "application/octet-stream",
+        headers=headers,
+    )
+
+
+@router.get("/admin/r2-backup/manifest", summary="读取 Cloudflare R2 备份批次清单 manifest.json")
+def get_r2_backup_manifest(
+    key: str = Query(..., description="manifest.json 的 R2 对象 Key"),
+    session: AuthSession = Depends(get_current_session),
+):
+    _ensure_admin_console_access(session)
+    clean_key = key.strip().lstrip("/")
+    if not clean_key:
+        raise HTTPException(status_code=400, detail="清单 Key 不能为空")
+    cfg = r2_backup.load_r2_config(DATA_ROOT)
+    try:
+        client = r2_backup.R2S3Client.from_config(cfg, timeout_seconds=30.0)
+        raw = client.get_object_bytes(clean_key)
+        parsed = json.loads(raw.decode("utf-8"))
+        return {"ok": True, "key": clean_key, "manifest": parsed}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"解析清单文件失败: {exc}")
+    except r2_backup.R2StorageError as exc:
+        status_code = exc.status_code if exc.status_code in (400, 401, 403, 404, 502, 503, 504) else 502
+        raise HTTPException(status_code=status_code, detail=str(exc))
+    except Exception as exc:
+        logger.exception("读取 R2 manifest 失败: %s", exc)
+        raise HTTPException(status_code=500, detail=f"读取清单文件失败: {exc}")
+
+
+class R2BatchDeletePayload(BaseModel):
+    keys: List[str] = Field(..., description="要删除的 R2 对象 Key 列表")
+
+
+@router.post("/admin/r2-backup/batch/delete", summary="批量删除 Cloudflare R2 中整批备份对象")
+def delete_r2_backup_batch(
+    payload: R2BatchDeletePayload,
+    session: AuthSession = Depends(get_current_session),
+):
+    _ensure_admin_console_access(session)
+    clean_keys = [k.strip().lstrip("/") for k in (payload.keys or []) if k and k.strip().lstrip("/")]
+    if not clean_keys:
+        raise HTTPException(status_code=400, detail="请提供至少一个待删除对象 Key")
+    cfg = r2_backup.load_r2_config(DATA_ROOT)
+    try:
+        client = r2_backup.R2S3Client.from_config(cfg, timeout_seconds=30.0)
+        res = client.delete_objects(clean_keys)
+        audit_log.append_events([{
+            "actor_user_id": session.username,
+            "actor_display_name": getattr(session, "unit", session.username),
+            "action": "r2_backup_delete_batch",
+            "target_type": "r2_backup",
+            "target_id": f"{len(clean_keys)} files",
+            "detail": {"bucket_name": client.bucket_name, "keys": res["deleted"]},
+        }])
+        return {
+            "ok": True,
+            "message": f"已删除该批次共 {res['deleted_count']} 个云端文件",
+            **res,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except r2_backup.R2StorageError as exc:
+        status_code = exc.status_code if exc.status_code in (400, 401, 403, 404, 502, 503, 504) else 502
+        raise HTTPException(status_code=status_code, detail=str(exc))
+    except Exception as exc:
+        logger.exception("批量删除 R2 备份对象失败: %s", exc)
+        raise HTTPException(status_code=500, detail=f"批量删除云端对象失败: {exc}")
+
+
+@router.delete("/admin/r2-backup/object", summary="删除 Cloudflare R2 中指定备份对象")
+def delete_r2_backup_object(
+    key: str = Query(..., description="R2 对象 Key"),
+    session: AuthSession = Depends(get_current_session),
+):
+    _ensure_admin_console_access(session)
+    clean_key = key.strip().lstrip("/")
+    if not clean_key:
+        raise HTTPException(status_code=400, detail="对象 Key 不能为空")
+    cfg = r2_backup.load_r2_config(DATA_ROOT)
+    try:
+        client = r2_backup.R2S3Client.from_config(cfg, timeout_seconds=30.0)
+        client.delete_object(clean_key)
+        audit_log.append_events([{
+            "actor_user_id": session.username,
+            "actor_display_name": getattr(session, "unit", session.username),
+            "action": "r2_backup_delete_object",
+            "target_type": "r2_backup",
+            "target_id": clean_key,
+            "detail": {"bucket_name": client.bucket_name, "key": clean_key},
+        }])
+        return {"ok": True, "message": f"已删除云端对象 {clean_key}", "key": clean_key}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except r2_backup.R2StorageError as exc:
+        status_code = exc.status_code if exc.status_code in (400, 401, 403, 404, 502, 503, 504) else 502
+        raise HTTPException(status_code=status_code, detail=str(exc))
+    except Exception as exc:
+        logger.exception("删除 R2 备份对象失败: %s", exc)
+        raise HTTPException(status_code=500, detail=f"删除云端对象失败: {exc}")
+
+
+def _update_r2_last_backup_status(status_val: str, message: str, batch_prefix: str = "") -> None:
+    cfg = r2_backup.load_r2_config(DATA_ROOT)
+    cfg["last_backup_at"] = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+    cfg["last_backup_status"] = status_val
+    cfg["last_backup_message"] = message
+    if batch_prefix:
+        cfg["last_backup_prefix"] = batch_prefix
+    r2_backup.save_r2_config(DATA_ROOT, cfg)
+
+
+def _execute_r2_upload_job(
+    job: r2_backup.R2UploadJob,
+    payload: R2UploadStartPayload,
+    cfg: Dict[str, Any],
+    client: r2_backup.R2S3Client,
+    existing_db_path: Optional[Path],
+    batch_stamp: str,
+    session: AuthSession,
+) -> None:
+    staging_tar_path: Optional[Path] = None
+    try:
+        def _is_cancelled() -> bool:
+            return job.cancel_requested
+
+        upload_items: List[Tuple[str, Path, str, str]] = []  # (kind, local_path, object_key, content_type)
+        db_meta: Optional[Dict[str, Any]] = None
+        data_meta: Optional[Dict[str, Any]] = None
+
+        # 1. 准备数据库快照 (.dump)
+        if payload.db_mode == "fresh":
+            job.set_phase("pg_dump", "正在服务器执行 pg_dump 生成最新数据库快照...")
+            job.append_log("开始执行 pg_dump -Fc 导出最新数据库全量快照...")
+            dump_path, dump_name, dump_size, dump_size_h = _create_pg_dump_archive()
+            job.append_log(f"数据库快照生成完成: {dump_name} ({dump_size_h})")
+            if _is_cancelled():
+                raise r2_backup.R2CancelledError("任务已取消")
+
+            if payload.verify_db_before_upload:
+                job.set_phase("verify_dump", f"正在校验 {dump_name} 归档完整性...", dump_name)
+                valid, err = _verify_pg_dump_archive(dump_path)
+                if not valid:
+                    raise HTTPException(status_code=500, detail=f"新建数据库快照校验未通过: {err}")
+                job.append_log(f"数据库快照完整性校验通过: {dump_name}")
+
+            db_key = f"{job.batch_prefix}/{dump_name}"
+            upload_items.append(("database", dump_path, db_key, "application/octet-stream"))
+            db_meta = {
+                "mode": "fresh",
+                "filename": dump_name,
+                "object_key": db_key,
+                "size": dump_size,
+                "size_h": dump_size_h,
+                "sha256": r2_backup.compute_file_sha256(dump_path),
+            }
+        elif payload.db_mode == "existing" and existing_db_path is not None:
+            dump_name = existing_db_path.name
+            dump_size = existing_db_path.stat().st_size
+            dump_size_h = r2_backup.format_size_human(dump_size)
+            if payload.verify_db_before_upload:
+                job.set_phase("verify_dump", f"正在校验已有备份 {dump_name} 完整性...", dump_name)
+                valid, err = _verify_pg_dump_archive(existing_db_path)
+                if not valid:
+                    raise HTTPException(status_code=400, detail=f"所选数据库备份文件校验未通过: {err}")
+                job.append_log(f"已有数据库备份校验通过: {dump_name}")
+
+            db_key = f"{job.batch_prefix}/{dump_name}"
+            upload_items.append(("database", existing_db_path, db_key, "application/octet-stream"))
+            db_meta = {
+                "mode": "existing",
+                "filename": dump_name,
+                "object_key": db_key,
+                "size": dump_size,
+                "size_h": dump_size_h,
+                "sha256": r2_backup.compute_file_sha256(existing_db_path),
+            }
+
+        if _is_cancelled():
+            raise r2_backup.R2CancelledError("任务已取消")
+
+        # 2. 打包 backend_data (.tar.gz，自动排除 shared/db_backup)
+        if payload.include_backend_data:
+            tar_filename = f"backend_data_{batch_stamp}.tar.gz"
+            staging_dir = r2_backup.get_r2_staging_dir(DATA_ROOT)
+            staging_tar_path = staging_dir / f"{job.job_id}_{tar_filename}"
+            job.set_phase("pack_data", "正在打包服务器 backend_data 目录（自动排除 shared/db_backup）...", tar_filename)
+            job.append_log("开始打包 backend_data 目录（已自动排除 shared/db_backup 与暂存文件）...")
+            pack_info = r2_backup.package_backend_data(DATA_ROOT, staging_tar_path, cancel_cb=_is_cancelled)
+            job.append_log(
+                f"backend_data 打包完成: {tar_filename}（共 {pack_info['file_count']} 个文件，压缩后 {pack_info['archive_size_h']}）"
+            )
+            tar_key = f"{job.batch_prefix}/{tar_filename}"
+            upload_items.append(("backend_data", staging_tar_path, tar_key, "application/gzip"))
+            data_meta = {
+                "filename": tar_filename,
+                "object_key": tar_key,
+                "file_count": pack_info["file_count"],
+                "source_bytes": pack_info["source_bytes"],
+                "size": pack_info["archive_bytes"],
+                "size_h": pack_info["archive_size_h"],
+                "sha256": r2_backup.compute_file_sha256(staging_tar_path),
+            }
+
+        if _is_cancelled():
+            raise r2_backup.R2CancelledError("任务已取消")
+
+        # 3. 逐个上传文件到 Cloudflare R2
+        total_upload_bytes = sum(item[1].stat().st_size for item in upload_items)
+        with job.lock:
+            job.total_bytes = total_upload_bytes
+
+        completed_before = 0
+        uploaded_results: List[Dict[str, Any]] = []
+        for kind, local_path, obj_key, content_type in upload_items:
+            file_size = local_path.stat().st_size
+            file_size_h = r2_backup.format_size_human(file_size)
+            job.set_phase("uploading", f"正在上传 {local_path.name} 到 R2 ({file_size_h})...", local_path.name)
+            job.append_log(f"开始上传 [{kind}] -> s3://{client.bucket_name}/{obj_key} ({file_size_h})")
+
+            def _on_progress(cur_uploaded: int, _file_total: int, base: int = completed_before) -> None:
+                job.update_upload_progress(base, cur_uploaded, total_upload_bytes)
+
+            up_res = client.upload_file(
+                local_path=local_path,
+                object_key=obj_key,
+                content_type=content_type,
+                progress_cb=_on_progress,
+                cancel_cb=_is_cancelled,
+            )
+            completed_before += file_size
+            job.update_upload_progress(completed_before, 0, total_upload_bytes)
+            job.append_log(f"上传完成: {obj_key} (ETag: {up_res.get('etag') or '-'})")
+            uploaded_results.append({
+                "kind": kind,
+                "key": obj_key,
+                "size": file_size,
+                "size_h": file_size_h,
+                "etag": up_res.get("etag") or "",
+            })
+
+        # 4. 写入批次清单 manifest.json
+        job.set_phase("manifest", "正在写入云端批次清单 manifest.json...", "manifest.json")
+        manifest = {
+            "batch_stamp": batch_stamp,
+            "created_at": datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S"),
+            "operator": session.username,
+            "hostname": socket.gethostname(),
+            "note": (payload.note or "").strip(),
+            "bucket_name": client.bucket_name,
+            "batch_prefix": job.batch_prefix,
+            "database": db_meta,
+            "backend_data": data_meta,
+            "total_bytes": total_upload_bytes,
+            "total_size_h": r2_backup.format_size_human(total_upload_bytes),
+        }
+        manifest_key = f"{job.batch_prefix}/manifest.json"
+        client.put_bytes(
+            manifest_key,
+            json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+            content_type="application/json; charset=utf-8",
+        )
+        job.append_log(f"批次清单已上传: {manifest_key}")
+
+        summary_msg = (
+            f"已成功上传 {len(uploaded_results)} 个备份文件到 R2 "
+            f"({client.bucket_name}/{job.batch_prefix}/，合计 {r2_backup.format_size_human(total_upload_bytes)})"
+        )
+        _update_r2_last_backup_status("completed", summary_msg, job.batch_prefix)
+        audit_log.append_events([{
+            "actor_user_id": session.username,
+            "actor_display_name": getattr(session, "unit", session.username),
+            "action": "r2_backup_upload",
+            "target_type": "r2_backup",
+            "target_id": job.batch_prefix,
+            "detail": {
+                "bucket_name": client.bucket_name,
+                "batch_prefix": job.batch_prefix,
+                "total_bytes": total_upload_bytes,
+                "files": [item["key"] for item in uploaded_results],
+            },
+        }])
+
+        with job.lock:
+            job.status = "completed"
+            job.phase = "done"
+            job.message = summary_msg
+            job.result = {
+                "bucket_name": client.bucket_name,
+                "batch_prefix": job.batch_prefix,
+                "manifest_key": manifest_key,
+                "uploaded_files": uploaded_results,
+                "total_bytes": total_upload_bytes,
+                "total_size_h": r2_backup.format_size_human(total_upload_bytes),
+            }
+            job.finished_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+    except r2_backup.R2CancelledError as ce:
+        job.append_log(f"🛑 {ce}")
+        _update_r2_last_backup_status("cancelled", str(ce), job.batch_prefix)
+        with job.lock:
+            job.status = "cancelled"
+            job.phase = "cancelled"
+            job.message = str(ce)
+            job.error = str(ce)
+            job.finished_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+    except HTTPException as he:
+        err_msg = str(he.detail)
+        job.append_log(f"❌ 备份上传失败: {err_msg}")
+        _update_r2_last_backup_status("failed", err_msg)
+        with job.lock:
+            job.status = "failed"
+            job.phase = "error"
+            job.message = err_msg
+            job.error = err_msg
+            job.finished_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception as exc:
+        logger.exception("执行 R2 备份上传任务异常: %s", exc)
+        err_msg = str(exc)
+        job.append_log(f"❌ 备份上传异常: {err_msg}")
+        _update_r2_last_backup_status("failed", err_msg)
+        with job.lock:
+            job.status = "failed"
+            job.phase = "error"
+            job.message = err_msg
+            job.error = err_msg
+            job.finished_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+    finally:
+        if staging_tar_path and staging_tar_path.exists():
+            try:
+                staging_tar_path.unlink()
+            except Exception as clean_exc:
+                logger.warning("清理 R2 临时打包文件失败 (%s): %s", staging_tar_path, clean_exc)
+
+
+@router.post("/admin/r2-backup/upload/start", summary="启动异步 R2 备份上传任务")
+def start_r2_backup_upload(
+    payload: R2UploadStartPayload,
+    session: AuthSession = Depends(get_current_session),
+):
+    _ensure_admin_console_access(session)
+    if payload.db_mode not in ("fresh", "existing", "none"):
+        raise HTTPException(status_code=400, detail="db_mode 必须是 fresh、existing 或 none")
+    if payload.db_mode == "none" and not payload.include_backend_data:
+        raise HTTPException(status_code=400, detail="请至少选择上传数据库备份或 backend_data 目录之一")
+
+    existing_db_path: Optional[Path] = None
+    if payload.db_mode == "existing":
+        raw_name = (payload.existing_db_filename or "").strip()
+        if not raw_name:
+            raise HTTPException(status_code=400, detail="请选择要上传的服务器数据库备份文件")
+        safe_name = Path(raw_name).name
+        candidate = (DB_BACKUP_DIR / safe_name).resolve()
+        if candidate.parent != DB_BACKUP_DIR.resolve() or not candidate.exists() or not candidate.is_file():
+            raise HTTPException(status_code=404, detail=f"指定的数据库备份文件不存在: {safe_name}")
+        existing_db_path = candidate
+
+    cfg = r2_backup.load_r2_config(DATA_ROOT)
+    try:
+        client = r2_backup.R2S3Client.from_config(cfg, timeout_seconds=120.0)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    base_prefix = r2_backup.normalize_prefix(str(cfg.get("prefix") or "phoenix-backups")) or "phoenix-backups"
+    batch_stamp = datetime.now(tz=EAST_8).strftime("%Y%m%d_%H%M%S")
+    batch_prefix = f"{base_prefix}/{batch_stamp}"
+
+    job_id = f"r2_{uuid.uuid4().hex[:8]}"
+    job = r2_backup.R2UploadJob(job_id=job_id, bucket_name=client.bucket_name, batch_prefix=batch_prefix)
+    R2_UPLOAD_JOBS[job_id] = job
+
+    thread = threading.Thread(
+        target=_execute_r2_upload_job,
+        args=(job, payload, cfg, client, existing_db_path, batch_stamp, session),
+        daemon=True,
+    )
+    thread.start()
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "status": "running",
+        "bucket_name": client.bucket_name,
+        "batch_prefix": batch_prefix,
+        "created_at": job.created_at,
+    }
+
+
+@router.get("/admin/r2-backup/upload/job/{job_id}", summary="获取 R2 备份上传任务实时进度")
+def get_r2_backup_upload_job(job_id: str, session: AuthSession = Depends(get_current_session)):
+    _ensure_admin_console_access(session)
+    job = R2_UPLOAD_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="R2 上传任务不存在或已过期")
+    return job.snapshot()
+
+
+@router.post("/admin/r2-backup/upload/job/{job_id}/cancel", summary="取消正在执行的 R2 备份上传任务")
+def cancel_r2_backup_upload_job(job_id: str, session: AuthSession = Depends(get_current_session)):
+    _ensure_admin_console_access(session)
+    job = R2_UPLOAD_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="R2 上传任务不存在")
+    with job.lock:
+        if job.status == "running":
+            job.cancel_requested = True
+            job.message = "正在取消上传任务并清理暂存文件..."
+    return {"ok": True, "job_id": job_id, "status": job.status}
+
 
 

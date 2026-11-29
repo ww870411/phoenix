@@ -3481,6 +3481,136 @@ export async function cancelAdminRemoteSyncPullJob(jobId) {
 }
 
 // ----------------------------------------------------------------------
+// Cloudflare R2 云端备份配置与上传 API
+// ----------------------------------------------------------------------
+
+export async function getAdminR2BackupConfig() {
+  const response = await authAwareFetch(normalized('/admin/r2-backup/config'), {
+    headers: attachAuthHeaders(),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '获取 R2 备份配置失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function saveAdminR2BackupConfig(payload) {
+  const response = await authAwareFetch(normalized('/admin/r2-backup/config'), {
+    method: 'POST',
+    headers: attachAuthHeaders(JSON_HEADERS),
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '保存 R2 备份配置失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function testAdminR2BackupConnection(payload = null) {
+  const response = await authAwareFetch(normalized('/admin/r2-backup/test'), {
+    method: 'POST',
+    headers: attachAuthHeaders(JSON_HEADERS),
+    body: payload ? JSON.stringify(payload) : undefined,
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '测试 R2 连接失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function getAdminR2BackupObjects(prefix = null) {
+  const query = prefix !== null && prefix !== undefined ? `?prefix=${encodeURIComponent(prefix)}` : ''
+  const response = await authAwareFetch(normalized(`/admin/r2-backup/objects${query}`), {
+    headers: attachAuthHeaders(),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '获取 R2 云端文件列表失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function deleteAdminR2BackupObject(key) {
+  const response = await authAwareFetch(normalized(`/admin/r2-backup/object?key=${encodeURIComponent(key)}`), {
+    method: 'DELETE',
+    headers: attachAuthHeaders(),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '删除 R2 云端文件失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function startAdminR2BackupUpload(payload = {}) {
+  const response = await authAwareFetch(normalized('/admin/r2-backup/upload/start'), {
+    method: 'POST',
+    headers: attachAuthHeaders(JSON_HEADERS),
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '启动 R2 上传任务失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function getAdminR2BackupUploadJob(jobId) {
+  const response = await authAwareFetch(normalized(`/admin/r2-backup/upload/job/${encodeURIComponent(jobId)}`), {
+    headers: attachAuthHeaders(),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '获取 R2 上传进度失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function cancelAdminR2BackupUploadJob(jobId) {
+  const response = await authAwareFetch(normalized(`/admin/r2-backup/upload/job/${encodeURIComponent(jobId)}/cancel`), {
+    method: 'POST',
+    headers: attachAuthHeaders(JSON_HEADERS),
+    body: JSON.stringify({}),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '取消 R2 上传任务失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export function getAdminR2BackupDownloadUrl(key, token = '') {
+  return normalized(`/admin/r2-backup/download?key=${encodeURIComponent(key)}&token=${encodeURIComponent(token || '')}`)
+}
+
+export async function getAdminR2BackupManifest(key) {
+  const response = await authAwareFetch(normalized(`/admin/r2-backup/manifest?key=${encodeURIComponent(key)}`), {
+    headers: attachAuthHeaders(),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '读取 R2 清单文件失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function deleteAdminR2BackupBatch(keys) {
+  const response = await authAwareFetch(normalized('/admin/r2-backup/batch/delete'), {
+    method: 'POST',
+    headers: attachAuthHeaders(JSON_HEADERS),
+    body: JSON.stringify({ keys }),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '批量删除 R2 备份失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+// ----------------------------------------------------------------------
 // 管件现场动态库存与安装使用量填报 API (Fitting Inventory & Daily Usage)
 // ----------------------------------------------------------------------
 

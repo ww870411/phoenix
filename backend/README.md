@@ -1,3 +1,13 @@
+## 2026-11-29 为 R2 云端备份新增批次管理、清单读取与流式代理下载接口 (`r2_backup.py`, `admin_console.py`)
+- **`services/r2_backup.py`**：`R2S3Client` 新增 `head_object()`、`get_object_bytes()`、`iter_object_chunks()` 与 `delete_objects()`；新增 `group_objects_into_batches()` 按时间戳目录聚合批次与文件类型标记。
+- **`api/v1/admin_console.py`**：`GET /admin/r2-backup/objects` 返回 `batches`；新增 `GET /admin/r2-backup/download`（流式代理下载到浏览器）、`GET /admin/r2-backup/manifest`（读取 `manifest.json`）与 `POST /admin/r2-backup/batch/delete`（整批删除）。
+- **`tests/test_r2_backup.py`**：补充批次分组、流式下载、清单解析与批量删除单元测试（7/7 通过）。
+
+## 2026-11-29 新增 Cloudflare R2 云端备份服务与管理后台接口 (`r2_backup.py`, `admin_console.py`)
+- **`services/r2_backup.py`（新增）**：实现零新增依赖的纯 Python AWS SigV4 `R2S3Client`（支持单文件 PUT、`>16 MiB` 自动分片上传与异常清理、`ListObjectsV2` 分页与对象删除）、`backend_data/shared/r2_backup_config.json` 配置持久化与密钥脱敏、`package_backend_data()`（`.tar.gz` 打包并自动排除 `shared/db_backup` 与临时文件）及 `R2UploadJob` 异步任务进度模型。
+- **`api/v1/admin_console.py`**：抽取 `_create_pg_dump_archive()` 供本地备份与 R2 快照复用，新增 `/admin/r2-backup/{config,test,objects,object}` 与 `/admin/r2-backup/upload/{start,job/{job_id},job/{job_id}/cancel}` 系列接口，支持按 `<prefix>/<YYYYMMDD_HHMMSS>/` 归档 `.dump`、`backend_data_*.tar.gz` 与 `manifest.json`。
+- **`tests/test_r2_backup.py`（新增）**：覆盖配置脱敏、SigV4 签名、打包排除、分页与分片上传及后台上传流程单测（与 `test_admin_database_sync.py` 合计 17/17 通过）。
+
 ## 2026-11-28 将「会议排座助手 (`meeting_seating`)」当前 61 席排布固化为后端默认布局 (`profile_store.py`)
 - **`projects/meeting_seating/services/profile_store.py` & `tests/test_meeting_seating_api.py`**：同步更新 `build_default_layout()`（屏幕席 6、主席席 7、其余各排 8 席，共 61 席，更新花盆坐标与 `numbers=False`）及 `_default_store()` 默认名称，并通过全量单测（2/2）。
 

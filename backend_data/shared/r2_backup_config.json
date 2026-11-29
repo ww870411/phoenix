@@ -1,0 +1,13 @@
+{
+  "account_id": "06dedc256d2407aeb45c1b154bbf157e",
+  "endpoint_url": "https://06dedc256d2407aeb45c1b154bbf157e.r2.cloudflarestorage.com",
+  "bucket_name": "platform",
+  "access_key_id": "e5b464cee0ef6edc1735115d90b685e9",
+  "secret_access_key": "741f1be72926471fb6b9540c94143bfd372cb2945b2986b75706ce6c7c4b2df3",
+  "region": "auto",
+  "prefix": "phoenix-backups",
+  "last_backup_at": "2026-11-29 10:40:13",
+  "last_backup_status": "completed",
+  "last_backup_message": "已成功上传 2 个备份文件到 R2 (platform/phoenix-backups/20261129_103913/，合计 50.39 MB)",
+  "last_backup_prefix": "phoenix-backups/20261129_103913"
+}

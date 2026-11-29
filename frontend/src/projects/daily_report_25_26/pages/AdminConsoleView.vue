@@ -27,6 +27,7 @@
             <button class="tab-btn" :class="{ active: activeTab === 'system' }" type="button" @click="activeTab = 'system'">服务器管理</button>
             <button class="tab-btn" :class="{ active: activeTab === 'audit' }" type="button" @click="activeTab = 'audit'">操作日志</button>
             <button class="tab-btn" :class="{ active: activeTab === 'accounts' }" type="button" @click="activeTab = 'accounts'">账户与权限管理</button>
+            <button class="tab-btn" :class="{ active: activeTab === 'r2_backup' }" type="button" @click="activeTab = 'r2_backup'">☁️ R2 云端备份</button>
             <button class="tab-btn" :class="{ active: activeTab === 'db_backup' }" type="button" @click="activeTab = 'db_backup'">💾 数据库备份与恢复</button>
           </div>
         </header>
@@ -1349,6 +1350,505 @@
           </div>
         </section>
 
+        <!-- Cloudflare R2 云端备份 Tab -->
+        <section v-else-if="activeTab === 'r2_backup'" class="content-block r2-backup-block">
+          <!-- 顶部概览与主操作卡 -->
+          <div class="r2-hero-card">
+            <div class="r2-hero-head">
+              <div class="r2-hero-info">
+                <h3 class="r2-hero-title">
+                  <span>☁️ R2 云端备份</span>
+                </h3>
+                <p class="r2-hero-desc">
+                  手动打包数据库与 <code>backend_data</code> 归档上传至 Cloudflare R2。
+                </p>
+              </div>
+              <div class="r2-hero-actions">
+                <button
+                  class="btn primary r2-upload-hero-btn"
+                  type="button"
+                  :disabled="r2Uploading || r2ConfigLoading"
+                  @click="handleStartR2Upload"
+                >
+                  <span>{{ r2Uploading ? '⏳ 上传中...' : '🚀 立即上传备份' }}</span>
+                </button>
+                <button
+                  class="btn ghost r2-action-btn"
+                  type="button"
+                  @click="showR2ConfigPanel = !showR2ConfigPanel"
+                >
+                  <span>⚙️ 连接配置 {{ showR2ConfigPanel ? '▲' : '▼' }}</span>
+                </button>
+                <button
+                  class="btn ghost r2-action-btn"
+                  type="button"
+                  :disabled="r2ObjectsLoading"
+                  @click="loadR2Objects"
+                >
+                  <span>{{ r2ObjectsLoading ? '刷新中...' : '🔄 刷新' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="r2-stats-bar">
+              <span>🪣 桶：<strong>{{ r2ConfigForm.bucket_name || '未配置' }}</strong></span>
+              <span>📁 前缀：<code>{{ r2ConfigForm.prefix || 'phoenix-backups' }}</code></span>
+              <span>📦 云端：<strong>{{ r2Batches.length }} 批 / {{ r2Objects.length }} 文件</strong>（{{ r2TotalSizeFormatted }}）</span>
+              <span v-if="r2LastStatus.at">
+                🕒 最近：<strong>{{ r2LastStatus.at }}</strong>（{{ r2LastStatus.status === 'completed' ? '成功' : r2LastStatus.status }}）
+              </span>
+            </div>
+          </div>
+
+          <!-- 状态提示条 -->
+          <div
+            v-if="r2StatusMsg"
+            class="remote-sync-status-msg"
+            :class="r2StatusType === 'error' ? 'is-error' : 'is-ok'"
+            style="margin-bottom: 14px;"
+          >
+            <span>{{ r2StatusMsg }}</span>
+            <button type="button" class="remote-sync-status-close" @click="r2StatusMsg = ''">✕</button>
+          </div>
+
+          <!-- R2 连接配置面板 -->
+          <div v-if="showR2ConfigPanel" class="inner-card r2-config-card">
+            <div class="r2-section-head">
+              <h4 class="r2-section-title">🔑 R2 连接配置</h4>
+            </div>
+
+            <div class="r2-form-grid">
+              <div>
+                <label class="remote-sync-label">Account ID</label>
+                <input
+                  v-model.trim="r2ConfigForm.account_id"
+                  type="text"
+                  placeholder="32位 Account ID（自动生成 Endpoint）"
+                  class="remote-sync-input"
+                  @input="handleR2AccountIdInput"
+                />
+              </div>
+              <div>
+                <label class="remote-sync-label">Endpoint URL</label>
+                <input
+                  v-model.trim="r2ConfigForm.endpoint_url"
+                  type="text"
+                  placeholder="https://<account_id>.r2.cloudflarestorage.com"
+                  class="remote-sync-input"
+                />
+              </div>
+              <div>
+                <label class="remote-sync-label">Bucket 名称</label>
+                <input
+                  v-model.trim="r2ConfigForm.bucket_name"
+                  type="text"
+                  placeholder="phoenix-backups"
+                  class="remote-sync-input"
+                />
+              </div>
+              <div>
+                <label class="remote-sync-label">Access Key ID</label>
+                <input
+                  v-model.trim="r2ConfigForm.access_key_id"
+                  type="text"
+                  placeholder="R2 Access Key ID"
+                  class="remote-sync-input"
+                />
+              </div>
+              <div>
+                <label class="remote-sync-label">Secret Access Key</label>
+                <input
+                  v-model="r2ConfigForm.secret_access_key"
+                  type="password"
+                  :placeholder="r2ConfigForm.has_secret_access_key ? `已保存（${r2ConfigForm.secret_access_key_masked || '留空不变'}）` : '输入 Secret Access Key'"
+                  class="remote-sync-input"
+                />
+              </div>
+              <div>
+                <label class="remote-sync-label">目录前缀</label>
+                <input
+                  v-model.trim="r2ConfigForm.prefix"
+                  type="text"
+                  placeholder="phoenix-backups"
+                  class="remote-sync-input"
+                />
+              </div>
+              <div>
+                <label class="remote-sync-label">Region</label>
+                <input
+                  v-model.trim="r2ConfigForm.region"
+                  type="text"
+                  placeholder="auto"
+                  class="remote-sync-input"
+                />
+              </div>
+            </div>
+
+            <div class="r2-config-footer">
+              <button
+                class="btn ghost btn-sm"
+                type="button"
+                :disabled="r2Testing || r2SavingConfig"
+                @click="handleTestR2Connection"
+              >
+                <span>{{ r2Testing ? '⏳ 测试中...' : '📡 测试连接' }}</span>
+              </button>
+              <button
+                class="btn primary btn-sm"
+                type="button"
+                :disabled="r2SavingConfig"
+                @click="handleSaveR2Config"
+              >
+                <span>{{ r2SavingConfig ? '保存中...' : '💾 保存配置' }}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 上传内容选择与执行面板 -->
+          <div class="inner-card r2-upload-options-card">
+            <div class="r2-section-head">
+              <h4 class="r2-section-title">📤 上传内容</h4>
+            </div>
+
+            <div class="r2-options-layout">
+              <div class="r2-option-group">
+                <div class="r2-option-label">数据库 (.dump)</div>
+                <div class="r2-radio-list">
+                  <label class="r2-choice-item">
+                    <input type="radio" value="fresh" v-model="r2UploadForm.db_mode" />
+                    <span>⚡ 新建 <code>pg_dump</code> 快照（推荐）</span>
+                  </label>
+                  <label class="r2-choice-item">
+                    <input type="radio" value="existing" v-model="r2UploadForm.db_mode" />
+                    <span>📁 选择已有 <code>.dump</code></span>
+                  </label>
+                  <div v-if="r2UploadForm.db_mode === 'existing'" class="r2-existing-select-wrap">
+                    <select v-model="r2UploadForm.existing_db_filename" class="remote-sync-input">
+                      <option value="">-- 选择备份文件 --</option>
+                      <option v-for="b in backupList" :key="`r2-opt-${b.filename}`" :value="b.filename">
+                        {{ b.filename }} ({{ b.file_size_h }})
+                      </option>
+                    </select>
+                  </div>
+                  <label class="r2-choice-item">
+                    <input type="radio" value="none" v-model="r2UploadForm.db_mode" />
+                    <span>⏭️ 不上传数据库</span>
+                  </label>
+                </div>
+                <label v-if="r2UploadForm.db_mode !== 'none'" class="r2-sub-check">
+                  <input type="checkbox" v-model="r2UploadForm.verify_db_before_upload" />
+                  <span>上传前校验完整性</span>
+                </label>
+              </div>
+
+              <div class="r2-option-group">
+                <div class="r2-option-label">业务目录 (<code>backend_data</code>)</div>
+                <label class="r2-choice-item">
+                  <input type="checkbox" v-model="r2UploadForm.include_backend_data" />
+                  <span>📦 打包 <code>backend_data</code>（<code>.tar.gz</code>，不含 <code>db_backup</code>）</span>
+                </label>
+
+                <div class="r2-note-field">
+                  <label class="remote-sync-label">备注（可选）</label>
+                  <input
+                    v-model.trim="r2UploadForm.note"
+                    type="text"
+                    placeholder="如：升级前备份"
+                    class="remote-sync-input"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div class="r2-upload-action-row">
+              <button
+                class="btn primary"
+                type="button"
+                :disabled="r2Uploading"
+                @click="handleStartR2Upload"
+              >
+                <span>{{ r2Uploading ? '⏳ 上传中...' : '☁️ 开始上传' }}</span>
+              </button>
+              <button
+                v-if="r2Uploading && r2UploadJob.job_id"
+                class="btn danger btn-sm"
+                type="button"
+                :disabled="r2Cancelling"
+                @click="handleCancelR2Upload"
+              >
+                <span>{{ r2Cancelling ? '取消中...' : '🛑 取消' }}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 实时上传进度与日志面板 -->
+          <div v-if="r2UploadJob.job_id" class="inner-card r2-progress-card">
+            <div class="r2-progress-head">
+              <div class="r2-progress-title-wrap">
+                <strong>
+                  {{
+                    r2UploadJob.status === 'running'
+                      ? '⏳ 上传中'
+                      : r2UploadJob.status === 'completed'
+                        ? '✅ 上传完成'
+                        : r2UploadJob.status === 'cancelled'
+                          ? '🛑 已取消'
+                          : '❌ 上传失败'
+                  }}
+                </strong>
+                <span class="r2-progress-meta">
+                  <code>{{ r2UploadJob.bucket_name }}/{{ r2UploadJob.batch_prefix }}</code>
+                </span>
+              </div>
+              <span v-if="r2UploadJob.total_bytes > 0" class="r2-progress-bytes">
+                {{ formatR2Bytes(r2UploadJob.uploaded_bytes) }} / {{ formatR2Bytes(r2UploadJob.total_bytes) }}
+                <template v-if="r2UploadJob.percent !== null">（{{ r2UploadJob.percent }}%）</template>
+                <template v-if="r2UploadJob.status === 'running' && r2UploadJob.speed_bps > 0">
+                  · {{ formatR2Speed(r2UploadJob.speed_bps) }}
+                </template>
+              </span>
+            </div>
+
+            <div class="r2-progress-msg">{{ r2UploadJob.message }}</div>
+
+            <div v-if="r2UploadJob.total_bytes > 0" class="r2-progress-bar-track">
+              <div
+                class="r2-progress-bar-fill"
+                :class="`is-${r2UploadJob.status}`"
+                :style="{ width: `${Math.min(100, r2UploadJob.percent || 0)}%` }"
+              ></div>
+            </div>
+
+            <pre ref="r2LogBoxRef" class="dark-terminal-log-box r2-log-box">{{ (r2UploadJob.logs || []).join('\n') || '等待日志...' }}</pre>
+          </div>
+
+          <!-- R2 云端对象列表与管理 -->
+          <div class="inner-card r2-objects-card">
+            <div class="section-header r2-objects-toolbar">
+              <div class="r2-objects-heading">
+                <h4 style="margin: 0; font-size: 14px; color: #1e293b;">🗂️ 云端文件管理</h4>
+                <span class="r2-objects-sub">
+                  {{ r2Batches.length }} 批 · {{ r2Objects.length }} 文件 · {{ r2TotalSizeFormatted }}
+                </span>
+              </div>
+              <div class="r2-objects-toolbar-actions">
+                <input
+                  v-model.trim="r2SearchQuery"
+                  type="text"
+                  placeholder="搜索批次或文件名"
+                  class="remote-sync-input r2-search-input"
+                />
+                <div class="r2-objects-btns-row">
+                  <div class="r2-view-switch">
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      :class="r2ViewMode === 'batch' ? 'primary' : 'ghost'"
+                      @click="r2ViewMode = 'batch'"
+                    >
+                      📦 批次
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      :class="r2ViewMode === 'flat' ? 'primary' : 'ghost'"
+                      @click="r2ViewMode = 'flat'"
+                    >
+                      📄 列表
+                    </button>
+                  </div>
+                  <button
+                    class="btn ghost btn-sm"
+                    type="button"
+                    :disabled="r2ObjectsLoading"
+                    @click="loadR2Objects"
+                  >
+                    🔄 刷新
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="r2ObjectsLoading" class="panel-state">加载中…</div>
+            <div v-else-if="r2ObjectsError" class="panel-state" style="color: #b91c1c;">
+              {{ r2ObjectsError }}
+            </div>
+            <div v-else-if="!r2Objects.length" class="panel-state">
+              暂无云端备份，请先配置 R2 并点击上方「🚀 立即上传备份」。
+            </div>
+
+            <!-- 按备份批次分组视图 -->
+            <template v-else-if="r2ViewMode === 'batch'">
+              <div v-if="!filteredR2Batches.length" class="panel-state">无匹配批次</div>
+              <div v-else class="r2-batch-list">
+                <div v-for="batch in filteredR2Batches" :key="batch.batch_id" class="r2-batch-card">
+                  <div class="r2-batch-header">
+                    <div class="r2-batch-title-wrap">
+                      <span class="r2-batch-title">🕒 {{ batch.batch_label }}</span>
+                      <span class="r2-batch-pill">{{ batch.file_count }} 文件 · {{ batch.total_size_h }}</span>
+                      <span v-if="batch.has_database" class="r2-batch-pill is-db">数据库</span>
+                      <span v-if="batch.has_backend_data" class="r2-batch-pill is-data">业务数据</span>
+                    </div>
+                    <div class="r2-batch-actions">
+                      <button
+                        v-if="batch.manifest_key"
+                        class="btn ghost btn-sm"
+                        type="button"
+                        @click="openR2ManifestModal(batch.manifest_key)"
+                      >
+                        📋 清单
+                      </button>
+                      <button
+                        class="btn danger btn-sm"
+                        type="button"
+                        :disabled="r2DeletingBatchId === batch.batch_id"
+                        @click="handleDeleteR2Batch(batch)"
+                      >
+                        {{ r2DeletingBatchId === batch.batch_id ? '删除中...' : '🗑️ 删除整批' }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="r2-batch-files">
+                    <div v-for="f in batch.files" :key="f.key" class="r2-batch-file-row">
+                      <div class="r2-batch-file-info">
+                        <span class="r2-file-kind-tag" :class="`is-${f.kind}`">{{ formatR2FileKindLabel(f.kind) }}</span>
+                        <span class="r2-batch-file-name" :title="f.key">{{ f.filename }}</span>
+                      </div>
+                      <div class="r2-batch-file-meta">
+                        <div class="r2-batch-file-nums">
+                          <span class="r2-batch-file-size">{{ f.size_h }}</span>
+                          <span class="r2-batch-file-time">{{ f.last_modified }}</span>
+                        </div>
+                        <div class="r2-batch-file-btns">
+                          <button
+                            class="btn primary btn-sm"
+                            type="button"
+                            style="padding: 2px 10px; height: 26px; font-size: 12px;"
+                            @click="handleDownloadR2Object(f.key)"
+                          >
+                            💻 下载
+                          </button>
+                          <button
+                            v-if="f.kind === 'manifest'"
+                            class="btn ghost btn-sm"
+                            type="button"
+                            style="padding: 2px 8px; height: 26px; font-size: 12px;"
+                            @click="openR2ManifestModal(f.key)"
+                          >
+                            👁️
+                          </button>
+                          <button
+                            class="btn danger btn-sm"
+                            type="button"
+                            style="padding: 2px 8px; height: 26px; font-size: 12px;"
+                            :disabled="r2DeletingKey === f.key"
+                            @click="handleDeleteR2Object(f.key)"
+                          >
+                            {{ r2DeletingKey === f.key ? '...' : '🗑️' }}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <!-- 平铺文件列表视图 -->
+            <template v-else>
+              <div v-if="!filteredR2Objects.length" class="panel-state">无匹配文件</div>
+              <template v-else>
+                <div class="table-wrap desktop-only-table" style="max-height: 460px; overflow-y: auto; overflow-x: auto; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff;">
+                  <table class="db-backup-table" style="width: 100%; min-width: 640px; border-collapse: collapse; font-size: 13px;">
+                    <thead>
+                      <tr style="background: #f8fafc; border-bottom: 2px solid #cbd5e1; position: sticky; top: 0; z-index: 5;">
+                        <th style="text-align: left; padding: 10px 14px; color: #475569; font-weight: 600;">对象 Key</th>
+                        <th style="text-align: right; padding: 10px 14px; color: #475569; font-weight: 600; width: 100px;">大小</th>
+                        <th style="text-align: left; padding: 10px 14px; color: #475569; font-weight: 600; width: 185px;">修改时间 (UTC)</th>
+                        <th style="text-align: center; padding: 10px 14px; color: #475569; font-weight: 600; width: 180px;">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="obj in filteredR2Objects" :key="obj.key" style="border-bottom: 1px solid #e2e8f0;">
+                        <td style="padding: 10px 14px; font-weight: 500; color: #0f172a; word-break: break-all;">
+                          {{ obj.key }}
+                        </td>
+                        <td style="padding: 10px 14px; text-align: right; color: #334155; white-space: nowrap;">
+                          {{ obj.size_h }}
+                        </td>
+                        <td style="padding: 10px 14px; color: #64748b; white-space: nowrap;">
+                          {{ obj.last_modified }}
+                        </td>
+                        <td style="padding: 10px 14px; text-align: center;">
+                          <div style="display: flex; gap: 6px; justify-content: center; align-items: center; white-space: nowrap;">
+                            <button
+                              class="btn primary btn-sm"
+                              type="button"
+                              style="padding: 2px 8px; height: 26px; font-size: 12px;"
+                              @click="handleDownloadR2Object(obj.key)"
+                            >
+                              💻 下载
+                            </button>
+                            <button
+                              v-if="obj.key.endsWith('/manifest.json') || obj.key === 'manifest.json'"
+                              class="btn ghost btn-sm"
+                              type="button"
+                              style="padding: 2px 8px; height: 26px; font-size: 12px;"
+                              @click="openR2ManifestModal(obj.key)"
+                            >
+                              📋 清单
+                            </button>
+                            <button
+                              class="btn danger btn-sm"
+                              type="button"
+                              style="padding: 2px 8px; height: 26px; font-size: 12px;"
+                              :disabled="r2DeletingKey === obj.key"
+                              @click="handleDeleteR2Object(obj.key)"
+                            >
+                              {{ r2DeletingKey === obj.key ? '...' : '🗑️' }}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <!-- 手机窄屏平铺文件卡片流 -->
+                <div class="r2-flat-mobile-cards mobile-only-cards">
+                  <div v-for="obj in filteredR2Objects" :key="`m-r2-${obj.key}`" class="r2-flat-mobile-card">
+                    <div class="r2-flat-mobile-key">{{ obj.key }}</div>
+                    <div class="r2-flat-mobile-meta">
+                      <span>📦 {{ obj.size_h }}</span>
+                      <span>🕒 {{ obj.last_modified }}</span>
+                    </div>
+                    <div class="r2-flat-mobile-actions">
+                      <button class="btn primary btn-sm" type="button" @click="handleDownloadR2Object(obj.key)">💻 下载</button>
+                      <button
+                        v-if="obj.key.endsWith('/manifest.json') || obj.key === 'manifest.json'"
+                        class="btn ghost btn-sm"
+                        type="button"
+                        @click="openR2ManifestModal(obj.key)"
+                      >
+                        📋 清单
+                      </button>
+                      <button
+                        class="btn danger btn-sm"
+                        type="button"
+                        :disabled="r2DeletingKey === obj.key"
+                        @click="handleDeleteR2Object(obj.key)"
+                      >
+                        {{ r2DeletingKey === obj.key ? '...' : '🗑️ 删除' }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </template>
+          </div>
+        </section>
+
         <!-- 数据库备份与恢复 Tab -->
         <section v-else-if="activeTab === 'db_backup'" class="content-block db-backup-block">
           <div class="db-backup-hero-card">
@@ -1620,6 +2120,48 @@
             </template>
           </div>
         </section>
+
+        <!-- R2 批次清单预览弹窗 -->
+        <Teleport to="body">
+          <div v-if="r2ManifestModalVisible" class="dialog-mask" role="presentation" @click.self="r2ManifestModalVisible = false">
+            <div class="dialog-card restore-config-modal" style="max-width: 640px; text-align: left;">
+              <header class="dialog-header" style="background: #f8fafc; border-bottom: 1px solid #cbd5e1; padding: 14px 20px;">
+                <div class="modal-header-text">
+                  <h3 style="margin: 0; font-size: 15px; color: #0f172a;">📋 R2 云端备份批次清单</h3>
+                  <p style="margin: 4px 0 0; font-size: 12px; color: #64748b; word-break: break-all;">{{ r2ManifestKey }}</p>
+                </div>
+                <button class="close-btn" type="button" @click="r2ManifestModalVisible = false">×</button>
+              </header>
+              <main class="dialog-body" style="padding: 16px 20px; max-height: 70vh; overflow-y: auto;">
+                <div v-if="r2ManifestLoading" class="panel-state">正在读取清单内容…</div>
+                <div v-else-if="r2ManifestError" class="panel-state" style="color: #b91c1c;">{{ r2ManifestError }}</div>
+                <div v-else-if="r2ManifestData" class="r2-manifest-detail">
+                  <div class="r2-manifest-grid">
+                    <div><span>创建时间：</span><strong>{{ r2ManifestData.created_at || '-' }}</strong></div>
+                    <div><span>操作账号：</span><strong>{{ r2ManifestData.operator || '-' }}</strong></div>
+                    <div><span>服务器主机：</span><strong>{{ r2ManifestData.hostname || '-' }}</strong></div>
+                    <div><span>备份总大小：</span><strong>{{ r2ManifestData.total_size_h || '-' }}</strong></div>
+                    <div style="grid-column: 1 / -1;"><span>备注说明：</span><strong>{{ r2ManifestData.note || '无' }}</strong></div>
+                  </div>
+                  <div v-if="r2ManifestData.database" class="r2-manifest-block">
+                    <div class="r2-manifest-block-title">🗄️ 数据库快照</div>
+                    <div>文件名：<code>{{ r2ManifestData.database.filename }}</code>（{{ r2ManifestData.database.size_h }}）</div>
+                    <div style="word-break: break-all; font-size: 12px; color: #64748b;">SHA-256：{{ r2ManifestData.database.sha256 }}</div>
+                  </div>
+                  <div v-if="r2ManifestData.backend_data" class="r2-manifest-block">
+                    <div class="r2-manifest-block-title">📦 backend_data 业务目录压缩包</div>
+                    <div>文件名：<code>{{ r2ManifestData.backend_data.filename }}</code>（共 {{ r2ManifestData.backend_data.file_count }} 个文件，压缩后 {{ r2ManifestData.backend_data.size_h }}）</div>
+                    <div style="word-break: break-all; font-size: 12px; color: #64748b;">SHA-256：{{ r2ManifestData.backend_data.sha256 }}</div>
+                  </div>
+                </div>
+              </main>
+              <footer class="dialog-footer" style="padding: 12px 20px; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 8px;">
+                <button class="btn ghost btn-sm" type="button" @click="handleDownloadR2Object(r2ManifestKey)">💻 下载 manifest.json</button>
+                <button class="btn primary btn-sm" type="button" @click="r2ManifestModalVisible = false">关闭</button>
+              </footer>
+            </div>
+          </div>
+        </Teleport>
 
         <!-- 高级数据库恢复配置 Modal (使用 Teleport 脱离父节点全局置顶浮动) -->
         <Teleport to="body">
@@ -2222,6 +2764,17 @@ import {
   startAdminRemoteSyncPull,
   getAdminRemoteSyncPullJob,
   cancelAdminRemoteSyncPullJob,
+  getAdminR2BackupConfig,
+  saveAdminR2BackupConfig,
+  testAdminR2BackupConnection,
+  getAdminR2BackupObjects,
+  deleteAdminR2BackupObject,
+  startAdminR2BackupUpload,
+  getAdminR2BackupUploadJob,
+  cancelAdminR2BackupUploadJob,
+  getAdminR2BackupDownloadUrl,
+  getAdminR2BackupManifest,
+  deleteAdminR2BackupBatch,
   listAdminProjects,
   listSuperFiles,
   makeSuperDirectory,
@@ -2807,6 +3360,423 @@ async function handlePullLatestRemoteBackup(createFreshFirst = false) {
   }
 }
 
+// --------------------------------------------------------------------------
+// Cloudflare R2 云端备份状态与控制逻辑
+// --------------------------------------------------------------------------
+const showR2ConfigPanel = ref(true)
+const r2ConfigLoading = ref(false)
+const r2SavingConfig = ref(false)
+const r2Testing = ref(false)
+const r2ObjectsLoading = ref(false)
+const r2ObjectsError = ref('')
+const r2Objects = ref([])
+const r2Batches = ref([])
+const r2ViewMode = ref('batch')
+const r2SearchQuery = ref('')
+const r2DeletingKey = ref('')
+const r2DeletingBatchId = ref('')
+const r2ManifestModalVisible = ref(false)
+const r2ManifestLoading = ref(false)
+const r2ManifestKey = ref('')
+const r2ManifestData = ref(null)
+const r2ManifestError = ref('')
+const r2Uploading = ref(false)
+const r2Cancelling = ref(false)
+const r2StatusMsg = ref('')
+const r2StatusType = ref('success')
+const r2LogBoxRef = ref(null)
+let r2PollTimer = null
+
+const r2ConfigForm = reactive({
+  account_id: '',
+  endpoint_url: '',
+  bucket_name: '',
+  access_key_id: '',
+  secret_access_key: '',
+  has_secret_access_key: false,
+  secret_access_key_masked: '',
+  region: 'auto',
+  prefix: 'phoenix-backups',
+})
+
+const r2LastStatus = reactive({
+  at: '',
+  status: '',
+  message: '',
+  prefix: '',
+})
+
+const r2UploadForm = reactive({
+  db_mode: 'fresh',
+  existing_db_filename: '',
+  include_backend_data: true,
+  verify_db_before_upload: true,
+  note: '',
+})
+
+const r2UploadJob = reactive({
+  job_id: '',
+  status: '',
+  phase: '',
+  message: '',
+  bucket_name: '',
+  batch_prefix: '',
+  current_file: '',
+  uploaded_bytes: 0,
+  total_bytes: 0,
+  percent: null,
+  speed_bps: 0,
+  logs: [],
+  result: null,
+  error: null,
+})
+
+const r2TotalSizeFormatted = computed(() => {
+  const total = r2Objects.value.reduce((acc, item) => acc + (Number(item?.size) || 0), 0)
+  return formatR2Bytes(total)
+})
+
+function formatR2Bytes(bytes) {
+  const n = Number(bytes) || 0
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${n} B`
+}
+
+function formatR2Speed(bps) {
+  const n = Number(bps) || 0
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB/s`
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB/s`
+  return `${Math.round(n)} B/s`
+}
+
+function handleR2AccountIdInput() {
+  const acc = r2ConfigForm.account_id.trim()
+  if (acc && (!r2ConfigForm.endpoint_url || /^https:\/\/[a-zA-Z0-9_-]*\.r2\.cloudflarestorage\.com\/?$/.test(r2ConfigForm.endpoint_url))) {
+    r2ConfigForm.endpoint_url = `https://${acc}.r2.cloudflarestorage.com`
+  }
+}
+
+function buildR2ConfigPayload() {
+  return {
+    account_id: r2ConfigForm.account_id,
+    endpoint_url: r2ConfigForm.endpoint_url,
+    bucket_name: r2ConfigForm.bucket_name,
+    access_key_id: r2ConfigForm.access_key_id,
+    secret_access_key: r2ConfigForm.secret_access_key || undefined,
+    region: r2ConfigForm.region || 'auto',
+    prefix: r2ConfigForm.prefix || 'phoenix-backups',
+  }
+}
+
+async function loadR2Config() {
+  r2ConfigLoading.value = true
+  try {
+    const res = await getAdminR2BackupConfig()
+    if (res && res.ok && res.config) {
+      const cfg = res.config
+      r2ConfigForm.account_id = cfg.account_id || ''
+      r2ConfigForm.endpoint_url = cfg.endpoint_url || cfg.resolved_endpoint_url || ''
+      r2ConfigForm.bucket_name = cfg.bucket_name || ''
+      r2ConfigForm.access_key_id = cfg.access_key_id || ''
+      r2ConfigForm.has_secret_access_key = Boolean(cfg.has_secret_access_key)
+      r2ConfigForm.secret_access_key_masked = cfg.secret_access_key_masked || ''
+      r2ConfigForm.region = cfg.region || 'auto'
+      r2ConfigForm.prefix = cfg.prefix || 'phoenix-backups'
+
+      r2LastStatus.at = cfg.last_backup_at || ''
+      r2LastStatus.status = cfg.last_backup_status || ''
+      r2LastStatus.message = cfg.last_backup_message || ''
+      r2LastStatus.prefix = cfg.last_backup_prefix || ''
+
+      // 若已配置完整凭证，默认折叠配置区突出上传操作
+      if (cfg.bucket_name && cfg.access_key_id && cfg.has_secret_access_key) {
+        showR2ConfigPanel.value = false
+      }
+    }
+  } catch (err) {
+    console.warn('加载 R2 备份配置失败:', err)
+  } finally {
+    r2ConfigLoading.value = false
+  }
+}
+
+async function handleSaveR2Config() {
+  r2SavingConfig.value = true
+  r2StatusMsg.value = ''
+  try {
+    const res = await saveAdminR2BackupConfig(buildR2ConfigPayload())
+    if (res && res.ok) {
+      r2StatusMsg.value = `✅ ${res.message || '已保存 R2 配置'}`
+      r2StatusType.value = 'success'
+      r2ConfigForm.secret_access_key = ''
+      await loadR2Config()
+      if (r2ConfigForm.bucket_name && r2ConfigForm.access_key_id && r2ConfigForm.has_secret_access_key) {
+        await loadR2Objects()
+      }
+    }
+  } catch (err) {
+    r2StatusMsg.value = '❌ 保存 R2 配置失败: ' + (err?.message || '未知错误')
+    r2StatusType.value = 'error'
+  } finally {
+    r2SavingConfig.value = false
+  }
+}
+
+async function handleTestR2Connection() {
+  r2Testing.value = true
+  r2StatusMsg.value = ''
+  try {
+    const res = await testAdminR2BackupConnection(buildR2ConfigPayload())
+    if (res && res.ok) {
+      r2StatusMsg.value = `🎉 ${res.message}`
+      r2StatusType.value = 'success'
+    }
+  } catch (err) {
+    r2StatusMsg.value = '❌ 测试 R2 连接失败: ' + (err?.message || '未知错误')
+    r2StatusType.value = 'error'
+  } finally {
+    r2Testing.value = false
+  }
+}
+
+async function loadR2Objects() {
+  if (!r2ConfigForm.bucket_name || !r2ConfigForm.access_key_id || !r2ConfigForm.has_secret_access_key) {
+    r2Objects.value = []
+    r2Batches.value = []
+    r2ObjectsError.value = ''
+    return
+  }
+  r2ObjectsLoading.value = true
+  r2ObjectsError.value = ''
+  try {
+    const res = await getAdminR2BackupObjects(r2ConfigForm.prefix)
+    if (res && res.ok) {
+      r2Objects.value = res.objects || []
+      r2Batches.value = res.batches || []
+    }
+  } catch (err) {
+    r2ObjectsError.value = err?.message || '获取 R2 云端列表失败'
+  } finally {
+    r2ObjectsLoading.value = false
+  }
+}
+
+const filteredR2Objects = computed(() => {
+  const q = r2SearchQuery.value.trim().toLowerCase()
+  if (!q) return r2Objects.value
+  return r2Objects.value.filter((item) => String(item?.key || '').toLowerCase().includes(q))
+})
+
+const filteredR2Batches = computed(() => {
+  const q = r2SearchQuery.value.trim().toLowerCase()
+  if (!q) return r2Batches.value
+  return r2Batches.value.filter((batch) => {
+    if (String(batch?.batch_label || '').toLowerCase().includes(q)) return true
+    return (batch?.files || []).some((f) => String(f?.key || '').toLowerCase().includes(q))
+  })
+})
+
+function formatR2FileKindLabel(kind) {
+  if (kind === 'database') return '数据库'
+  if (kind === 'backend_data') return '业务数据'
+  if (kind === 'manifest') return '清单'
+  return '文件'
+}
+
+function handleDownloadR2Object(key) {
+  if (!key) return
+  const authStore = useAuthStore()
+  const token = authStore.token || ''
+  const downloadUrl = getAdminR2BackupDownloadUrl(key, token)
+  window.open(downloadUrl, '_blank')
+}
+
+async function openR2ManifestModal(key) {
+  if (!key) return
+  r2ManifestKey.value = key
+  r2ManifestData.value = null
+  r2ManifestError.value = ''
+  r2ManifestModalVisible.value = true
+  r2ManifestLoading.value = true
+  try {
+    const res = await getAdminR2BackupManifest(key)
+    if (res && res.ok) {
+      r2ManifestData.value = res.manifest || null
+    }
+  } catch (err) {
+    r2ManifestError.value = err?.message || '读取清单失败'
+  } finally {
+    r2ManifestLoading.value = false
+  }
+}
+
+async function handleDeleteR2Batch(batch) {
+  const keys = batch?.keys || []
+  if (!keys.length || r2DeletingBatchId.value) return
+  if (!confirm(`确认从 Cloudflare R2 永久删除批次「${batch.batch_label}」下的全部 ${keys.length} 个文件（${batch.total_size_h}）？\n\n${keys.join('\n')}`)) {
+    return
+  }
+  r2DeletingBatchId.value = batch.batch_id
+  try {
+    const res = await deleteAdminR2BackupBatch(keys)
+    if (res && res.ok) {
+      r2StatusMsg.value = `🗑️ ${res.message}`
+      r2StatusType.value = 'success'
+      await loadR2Objects()
+    }
+  } catch (err) {
+    r2StatusMsg.value = '❌ 批量删除云端批次失败: ' + (err?.message || '未知错误')
+    r2StatusType.value = 'error'
+  } finally {
+    r2DeletingBatchId.value = ''
+  }
+}
+
+async function handleDeleteR2Object(key) {
+  if (!key || r2DeletingKey.value) return
+  if (!confirm(`确认从 Cloudflare R2 中永久删除以下备份对象？\n\n${key}`)) return
+  r2DeletingKey.value = key
+  try {
+    const res = await deleteAdminR2BackupObject(key)
+    if (res && res.ok) {
+      r2StatusMsg.value = `🗑️ ${res.message}`
+      r2StatusType.value = 'success'
+      await loadR2Objects()
+    }
+  } catch (err) {
+    r2StatusMsg.value = '❌ 删除云端对象失败: ' + (err?.message || '未知错误')
+    r2StatusType.value = 'error'
+  } finally {
+    r2DeletingKey.value = ''
+  }
+}
+
+function startR2JobPolling(jobId) {
+  if (r2PollTimer) clearInterval(r2PollTimer)
+  r2PollTimer = setInterval(async () => {
+    try {
+      const res = await getAdminR2BackupUploadJob(jobId)
+      if (!res || !res.ok) return
+      Object.assign(r2UploadJob, res)
+      nextTick(() => {
+        if (r2LogBoxRef.value) {
+          r2LogBoxRef.value.scrollTop = r2LogBoxRef.value.scrollHeight
+        }
+      })
+      if (res.status !== 'running') {
+        clearInterval(r2PollTimer)
+        r2PollTimer = null
+        r2Uploading.value = false
+        r2Cancelling.value = false
+        if (res.status === 'completed') {
+          r2StatusMsg.value = `🎉 ${res.message}`
+          r2StatusType.value = 'success'
+          await loadR2Config()
+          await loadR2Objects()
+          if (r2UploadForm.db_mode === 'fresh') {
+            await loadBackupList()
+          }
+        } else if (res.status === 'cancelled') {
+          r2StatusMsg.value = '🛑 已取消本次 R2 上传'
+          r2StatusType.value = 'error'
+        } else {
+          r2StatusMsg.value = `❌ 上传失败: ${res.error || res.message || '未知错误'}`
+          r2StatusType.value = 'error'
+        }
+      }
+    } catch (err) {
+      console.error('轮询 R2 上传进度失败:', err)
+    }
+  }, 600)
+}
+
+async function handleStartR2Upload() {
+  if (r2Uploading.value) return
+  if (r2UploadForm.db_mode === 'none' && !r2UploadForm.include_backend_data) {
+    r2StatusMsg.value = '❌ 请至少选择上传数据库快照或 backend_data 目录之一'
+    r2StatusType.value = 'error'
+    return
+  }
+  if (r2UploadForm.db_mode === 'existing' && !r2UploadForm.existing_db_filename) {
+    r2StatusMsg.value = '❌ 请先选择一个服务器上已有的 .dump 备份文件'
+    r2StatusType.value = 'error'
+    return
+  }
+
+  r2StatusMsg.value = ''
+  // 若表单中有未保存的修改（或刚填完新密钥），先自动保存一次配置
+  if (
+    r2ConfigForm.secret_access_key ||
+    (!r2ConfigForm.has_secret_access_key && r2ConfigForm.bucket_name)
+  ) {
+    try {
+      await saveAdminR2BackupConfig(buildR2ConfigPayload())
+      r2ConfigForm.secret_access_key = ''
+      await loadR2Config()
+    } catch (err) {
+      r2StatusMsg.value = '❌ 自动保存 R2 配置失败: ' + (err?.message || '未知错误')
+      r2StatusType.value = 'error'
+      return
+    }
+  }
+
+  r2Uploading.value = true
+  Object.assign(r2UploadJob, {
+    job_id: '',
+    status: 'running',
+    phase: 'init',
+    message: '正在向服务器提交 R2 上传任务...',
+    bucket_name: r2ConfigForm.bucket_name,
+    batch_prefix: '',
+    current_file: '',
+    uploaded_bytes: 0,
+    total_bytes: 0,
+    percent: null,
+    speed_bps: 0,
+    logs: [],
+    result: null,
+    error: null,
+  })
+
+  try {
+    const res = await startAdminR2BackupUpload({
+      db_mode: r2UploadForm.db_mode,
+      existing_db_filename: r2UploadForm.db_mode === 'existing' ? r2UploadForm.existing_db_filename : undefined,
+      include_backend_data: r2UploadForm.include_backend_data,
+      verify_db_before_upload: r2UploadForm.verify_db_before_upload,
+      note: r2UploadForm.note || undefined,
+    })
+    if (res && res.ok && res.job_id) {
+      r2UploadJob.job_id = res.job_id
+      r2UploadJob.batch_prefix = res.batch_prefix || ''
+      startR2JobPolling(res.job_id)
+    } else {
+      throw new Error('未能创建 R2 上传任务')
+    }
+  } catch (err) {
+    r2Uploading.value = false
+    r2UploadJob.status = 'failed'
+    r2UploadJob.error = err?.message || '未知错误'
+    r2UploadJob.message = r2UploadJob.error
+    r2StatusMsg.value = '❌ 启动 R2 上传失败: ' + (err?.message || '未知错误')
+    r2StatusType.value = 'error'
+  }
+}
+
+async function handleCancelR2Upload() {
+  if (!r2UploadJob.job_id || r2Cancelling.value) return
+  r2Cancelling.value = true
+  try {
+    await cancelAdminR2BackupUploadJob(r2UploadJob.job_id)
+  } catch (err) {
+    console.warn('取消 R2 上传任务失败:', err)
+  } finally {
+    r2Cancelling.value = false
+  }
+}
+
 const MONTHLY_DATA_SHOW_PROJECT_KEY = 'monthly_data_show'
 const MONTHLY_DATA_SHOW_QUERY_TOOL_PAGE_KEY = 'projects_monthly_data_show_query_tool'
 const METRIC_HISTORY_LIMIT = 60
@@ -2821,7 +3791,7 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 
-const VALID_TABS = ['files', 'database', 'project', 'system', 'audit', 'accounts', 'db_backup']
+const VALID_TABS = ['files', 'database', 'project', 'system', 'audit', 'accounts', 'r2_backup', 'db_backup']
 const VALID_SUB_TABS = ['accounts_list', 'matrix_control']
 
 const initialTab = typeof route.query.tab === 'string' && VALID_TABS.includes(route.query.tab)
@@ -5278,6 +6248,16 @@ async function loadDataForTab(tab) {
     await loadAccountsAndMatrix()
     return
   }
+  if (tab === 'r2_backup') {
+    stopSystemTimer()
+    await loadR2Config()
+    await loadBackupList()
+    if (!r2UploadForm.existing_db_filename && backupList.value.length > 0) {
+      r2UploadForm.existing_db_filename = backupList.value[0].filename
+    }
+    await loadR2Objects()
+    return
+  }
   if (tab === 'db_backup') {
     stopSystemTimer()
     await loadBackupList()
@@ -5369,6 +6349,10 @@ onBeforeUnmount(() => {
   if (remotePullPollTimer) {
     clearInterval(remotePullPollTimer)
     remotePullPollTimer = null
+  }
+  if (r2PollTimer) {
+    clearInterval(r2PollTimer)
+    r2PollTimer = null
   }
   try {
     if (popupWindowRef.value && !popupWindowRef.value.closed) {
@@ -10243,6 +11227,683 @@ input:checked + .switch-slider:before {
 
   .header-actions-group {
     grid-template-columns: 1fr !important;
+  }
+}
+
+/* Cloudflare R2 云端备份面板样式 */
+.r2-hero-card {
+  background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);
+  border: 1px solid #fdba74;
+  border-radius: 10px;
+  padding: 18px 20px;
+  margin-bottom: 16px;
+}
+
+.r2-hero-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.r2-hero-info {
+  min-width: 0;
+  flex: 1 1 300px;
+}
+
+.r2-hero-title {
+  margin: 0;
+  font-size: 16px;
+  color: #9a3412;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.r2-hero-desc {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #7c2d12;
+}
+
+.r2-hero-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.r2-upload-hero-btn {
+  background: linear-gradient(135deg, #ea580c 0%, #d97706 100%);
+  border-color: #c2410c;
+  color: #fff;
+  font-weight: 700;
+}
+
+.r2-upload-hero-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #c2410c 0%, #b45309 100%);
+}
+
+.r2-stats-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed #fdba74;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 12.5px;
+  color: #7c2d12;
+}
+
+.r2-config-card,
+.r2-upload-options-card,
+.r2-progress-card,
+.r2-objects-card {
+  margin-bottom: 16px;
+  padding: 16px 18px;
+}
+
+.r2-section-title {
+  margin: 0 0 10px;
+  font-size: 14.5px;
+  color: #0f172a;
+}
+
+.r2-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+}
+
+.r2-config-footer {
+  margin-top: 14px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.r2-options-layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 14px;
+}
+
+.r2-option-group {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.r2-option-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1e293b;
+  margin-bottom: 10px;
+}
+
+.r2-radio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.r2-choice-item,
+.r2-sub-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  color: #334155;
+  cursor: pointer;
+}
+
+.r2-sub-check {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #cbd5e1;
+  font-size: 12.5px;
+  color: #475569;
+}
+
+.r2-existing-select-wrap {
+  padding-left: 22px;
+}
+
+.r2-note-field {
+  margin-top: 12px;
+}
+
+.r2-upload-action-row {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.r2-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.r2-progress-meta {
+  margin-left: 10px;
+  font-size: 12.5px;
+  color: #64748b;
+}
+
+.r2-progress-bytes {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #0369a1;
+}
+
+.r2-progress-msg {
+  font-size: 13px;
+  color: #334155;
+  margin-bottom: 8px;
+}
+
+.r2-progress-bar-track {
+  height: 8px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.r2-progress-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #f97316, #ea580c);
+  transition: width 0.25s ease;
+}
+
+.r2-progress-bar-fill.is-completed {
+  background: linear-gradient(90deg, #10b981, #059669);
+}
+
+.r2-progress-bar-fill.is-failed,
+.r2-progress-bar-fill.is-cancelled {
+  background: #ef4444;
+}
+
+.r2-log-box {
+  height: 180px;
+  margin: 0;
+}
+
+.r2-objects-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.r2-objects-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.r2-objects-sub {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.r2-objects-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.r2-objects-btns-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.r2-search-input {
+  width: 190px;
+  height: 32px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.r2-view-switch {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.r2-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.r2-batch-card {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.r2-batch-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.r2-batch-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.r2-batch-title {
+  font-weight: 700;
+  font-size: 13.5px;
+  color: #0f172a;
+}
+
+.r2-batch-pill {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.r2-batch-pill.is-db {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.r2-batch-pill.is-data {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.r2-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.r2-batch-files {
+  display: flex;
+  flex-direction: column;
+}
+
+.r2-batch-file-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.r2-batch-file-row:last-child {
+  border-bottom: none;
+}
+
+.r2-batch-file-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.r2-file-kind-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.r2-file-kind-tag.is-database {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.r2-file-kind-tag.is-backend_data {
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.r2-file-kind-tag.is-manifest {
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+.r2-batch-file-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.r2-batch-file-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.r2-batch-file-nums {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.r2-batch-file-size {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.r2-batch-file-time {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.r2-batch-file-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.r2-flat-mobile-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.r2-flat-mobile-card {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.r2-flat-mobile-key {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+  word-break: break-all;
+  line-height: 1.4;
+}
+
+.r2-flat-mobile-meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.r2-flat-mobile-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.r2-flat-mobile-actions .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  height: 30px;
+  font-size: 12px;
+}
+
+.r2-manifest-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 14px;
+  font-size: 13px;
+  color: #334155;
+  margin-bottom: 12px;
+}
+
+.r2-manifest-block {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.r2-manifest-block-title {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+@media (max-width: 768px) {
+  .r2-hero-card {
+    padding: 14px;
+  }
+
+  .r2-hero-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .r2-hero-info {
+    flex: none;
+  }
+
+  .r2-hero-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+
+  .r2-hero-actions .r2-upload-hero-btn {
+    grid-column: 1 / -1;
+    height: 40px;
+    justify-content: center;
+  }
+
+  .r2-hero-actions .r2-action-btn {
+    height: 34px;
+    justify-content: center;
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
+
+  .r2-stats-bar {
+    gap: 6px 12px;
+    font-size: 12px;
+  }
+
+  .r2-stats-bar code {
+    word-break: break-all;
+  }
+
+  .r2-config-card,
+  .r2-upload-options-card,
+  .r2-progress-card,
+  .r2-objects-card {
+    padding: 12px;
+  }
+
+  .r2-form-grid,
+  .r2-options-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .r2-existing-select-wrap {
+    padding-left: 0;
+  }
+
+  .r2-config-footer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .r2-config-footer .btn {
+    width: 100%;
+    height: 36px;
+    justify-content: center;
+  }
+
+  .r2-upload-action-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .r2-upload-action-row .btn {
+    width: 100%;
+    height: 38px;
+    justify-content: center;
+  }
+
+  .r2-progress-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .r2-progress-meta {
+    margin-left: 0;
+    word-break: break-all;
+    font-size: 12px;
+  }
+
+  .r2-log-box {
+    height: 140px !important;
+  }
+
+  .r2-objects-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .r2-objects-toolbar-actions {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .r2-search-input {
+    width: 100%;
+  }
+
+  .r2-objects-btns-row {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .r2-view-switch {
+    flex: 1 1 auto;
+  }
+
+  .r2-view-switch .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .r2-batch-header {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+  }
+
+  .r2-batch-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    width: 100%;
+  }
+
+  .r2-batch-actions .btn {
+    justify-content: center;
+    height: 30px;
+  }
+
+  .r2-batch-file-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .r2-batch-file-info {
+    flex: none;
+    width: 100%;
+  }
+
+  .r2-batch-file-name {
+    white-space: normal;
+    word-break: break-all;
+    line-height: 1.35;
+  }
+
+  .r2-batch-file-meta {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .r2-batch-file-time {
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 420px) {
+  .r2-batch-file-meta {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .r2-batch-file-btns {
+    width: 100%;
+  }
+
+  .r2-batch-file-btns .btn:first-child {
+    flex: 1 1 auto;
+    justify-content: center;
+    height: 30px !important;
+  }
+
+  .r2-batch-file-btns .btn:not(:first-child) {
+    height: 30px !important;
   }
 }
 
