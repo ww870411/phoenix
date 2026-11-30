@@ -272,6 +272,37 @@ def get_dashboard_network_water_dumbbell(
     return get_network_water_dumbbell(PROJECT_KEY, show_date=show_date)
 
 
+@public_router.get(
+    "/dashboard/joint_evaluation",
+    summary="获取数据看板主城区供热联合评价双图数据（近7日轨迹）",
+    tags=["daily_report_25_26"],
+)
+def get_dashboard_joint_evaluation(
+    show_date: str = Query(
+        default="",
+        description="展示日期，格式为 YYYY-MM-DD；留空时自动回退至全局基准日期，非测算期自动回退至最近有效评价日",
+    ),
+    period_count: int = Query(
+        default=7,
+        ge=1,
+        le=60,
+        description="附带轨迹有效天数，默认 7 日",
+    ),
+):
+    from backend.projects.daily_report_25_26.services.joint_evaluation import (
+        build_joint_evaluation_for_dashboard,
+    )
+    try:
+        with SessionLocal() as db:
+            return build_joint_evaluation_for_dashboard(
+                db,
+                show_date=show_date,
+                period_count=period_count,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post(
     "/dashboard/cache/publish",
     summary="按日期区间生成看板缓存（保留区间外缓存）",

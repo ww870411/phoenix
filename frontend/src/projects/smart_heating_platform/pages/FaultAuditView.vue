@@ -11,7 +11,7 @@
             <span class="badge-yin">先诊断源头缺数 · 再追溯拦截明细</span>
           </div>
           <p class="subtitle">
-            实时呈现各监测主体从源站取数的完整度、自动降级补救比例与坏表隔离原因，一眼区分「源站本身没传/坏表」与系统精算口径。
+            实时呈现各监测主体从源站取数的完整度、自动补算比例与坏表隔离原因，直观区分「源站未传或坏表」与正式报表有效口径。
           </p>
         </div>
         <div class="topbar-actions">
@@ -54,8 +54,8 @@
           :class="['tab-btn', { active: activeTab === 'coverage' }]"
           @click="activeTab = 'coverage'"
         >
-          <span>📊 当日取数诊断与源头缺损</span>
-          <span class="tab-pill">{{ totalSourceGapCount }} 项源头缺损/降级</span>
+          <span>📊 当日取数与过滤/拦截诊断</span>
+          <span class="tab-pill">{{ totalSourceGapCount }} 项过滤/拦截</span>
         </button>
         <button
           type="button"
@@ -257,197 +257,308 @@
         </section>
       </template>
 
-      <!-- 标签页 2：当日取数诊断与源头缺损总览 -->
+      <!-- 标签页 2：当日取数与过滤/拦截诊断总览 -->
       <template v-else-if="activeTab === 'coverage'">
-        <div class="card elevated diag-callout">
-          <strong>🔎 口径说明：</strong>
+        <div class="diag-note-bar">
+          <span class="diag-note-tag">口径说明</span>
           <span>
-            下列缺损与“0值/空值”均来自<strong>源站采集端无上传、死值冻结或表底倒走</strong>，而非本平台算错。凡具备瞬时热量/瞬时补水的站点，系统已自动采用 15 分钟积分补救；确认损坏的锯齿表底则主动置空隔离，防止虚假数据拉偏汇总。点击任意红色/橙色数字可直接查看对应站户清单。
+            下列缺失与异常均来自<strong>源站未传、死值冻结或表底倒走</strong>；具备瞬时热量/瞬时补水的站点已在增益补全环节自动用 15 分钟积分补齐，锯齿坏表则主动隔离防拉偏。点击任意数字可直接定位到下方明细。
           </span>
         </div>
 
-        <!-- 四大主体诊断总览网格 -->
-        <section class="diag-grid" v-if="coverage">
-          <!-- 1. 换热站 242 座 -->
-          <article class="card elevated diag-card diag-card-wide">
+        <template v-if="coverage">
+          <!-- 主板块：换热站 3 列对比矩阵 -->
+          <article class="card elevated diag-card diag-station-card" :class="{ 'is-focused': diagEntity === 'station' }">
             <div class="diag-card-head">
-              <div>
-                <h3>🏭 换热站取数完整度（共 {{ coverage.station.total }} 座）</h3>
-                <p class="diag-sub">
-                  基础台账/运行：缺面积 <strong>{{ coverage.station.other.missing_area }}</strong> 站 · 通讯离线 <strong>{{ coverage.station.other.comm_offline }}</strong> 站 · 温压越限/倒挂 <strong>{{ coverage.station.other.sensor_or_inversion }}</strong> 站
-                </p>
+              <div class="diag-head-left">
+                <div class="diag-title-line">
+                  <h3>🏭 换热站取数与过滤诊断</h3>
+                  <span class="diag-total-chip">共 {{ coverage.station.total }} 座</span>
+                </div>
+                <div class="diag-base-tags">
+                  <span class="base-tag-item">缺面积 <strong>{{ coverage.station.other.missing_area }}</strong></span>
+                  <span class="base-tag-item">通讯离线 <strong>{{ coverage.station.other.comm_offline }}</strong></span>
+                  <span class="base-tag-item">温压越限/倒挂 <strong>{{ coverage.station.other.sensor_or_inversion }}</strong></span>
+                </div>
               </div>
-              <button class="btn secondary btn-xs" type="button" @click="jumpStationFilter('all')">查看异常/降级清单 ↗</button>
+              <button class="btn secondary btn-xs" type="button" @click="jumpStationFilter('all')">查看全量清单 ↗</button>
             </div>
 
-            <div class="metric-rows">
-              <!-- 供热量 -->
-              <div class="metric-diag-row">
-                <div class="metric-diag-title">
+            <div class="st-metrics-cols">
+              <!-- 列 1：供热量 -->
+              <section class="st-col">
+                <header class="st-col-head">
                   <strong>🔥 供热量</strong>
-                  <span class="diag-hint">首选累计热量表底 f221，缺失/跳变用瞬时热量 f222 积分兜底</span>
+                  <span class="st-col-sub">首选累计表底，缺失时自动转瞬时积分</span>
+                </header>
+                <div class="st-col-bar" aria-hidden="true">
+                  <span class="bar-ok" :style="{ width: `${(coverage.station.heat.meter_diff_ok / (coverage.station.total || 1)) * 100}%` }" />
+                  <span class="bar-est" :style="{ width: `${(coverage.station.heat.fallback_integral / (coverage.station.total || 1)) * 100}%` }" />
+                  <span class="bar-miss" :style="{ width: `${((coverage.station.heat.both_missing || 0) / (coverage.station.total || 1)) * 100}%` }" />
                 </div>
-                <div class="pill-group">
-                  <span class="stat-pill pill-ok">表底正常 {{ coverage.station.heat.meter_diff_ok }} 站（含倍率修正 {{ coverage.station.heat.scaled_ok }} 站）</span>
-                  <button type="button" class="stat-pill pill-warn clickable" @click="jumpStationFilter('heat_missing_cum')">
-                    无正确累计表底 {{ coverage.station.heat.missing_cum_total }} 站
-                  </button>
-                  <button type="button" class="stat-pill pill-info clickable" @click="jumpStationFilter('heat_fallback')">
-                    └ 已用瞬时 f222 补救 {{ coverage.station.heat.fallback_integral }} 站
-                  </button>
-                  <button type="button" class="stat-pill pill-err clickable" @click="jumpStationFilter('heat_zero_frozen')">
-                    └ 在线零耗热/表底冻结 {{ coverage.station.other.heat_zero_frozen ?? 0 }} 站
-                  </button>
-                  <button type="button" class="stat-pill pill-err clickable" @click="jumpStationFilter('heat_both_missing')">
-                    └ 无正确瞬时热量（彻底无热）{{ Math.max(0, (coverage.station.heat.both_missing || 0) - (coverage.station.other.heat_zero_frozen || 0)) }} 站
+                <div class="st-col-primary">
+                  <div class="pri-box pri-ok">
+                    <span class="pri-label">累计表底正常</span>
+                    <strong class="pri-val">{{ coverage.station.heat.meter_diff_ok }} <small>站</small></strong>
+                    <span class="pri-hint">含倍率修正 {{ coverage.station.heat.scaled_ok }} 站</span>
+                  </div>
+                  <button type="button" class="pri-box pri-warn clickable" @click="jumpStationFilter('heat_missing_cum')">
+                    <span class="pri-label">无正确累计表底</span>
+                    <strong class="pri-val">{{ coverage.station.heat.missing_cum_total }} <small>站</small></strong>
+                    <span class="pri-hint">点击查看明细 ↗</span>
                   </button>
                 </div>
-              </div>
+                <div class="st-col-tree">
+                  <button type="button" class="tree-row" @click="jumpStationFilter('heat_fallback')">
+                    <span class="tr-name"><i class="tr-dot dot-info" />已用瞬时热量补全</span>
+                    <strong class="tr-val text-info">{{ coverage.station.heat.fallback_integral }} 站</strong>
+                  </button>
+                  <button type="button" class="tree-row" @click="jumpStationFilter('heat_zero_frozen')">
+                    <span class="tr-name"><i class="tr-dot dot-err" />在线零耗热 / 表底冻结</span>
+                    <strong class="tr-val text-err">{{ coverage.station.other.heat_zero_frozen ?? 0 }} 站</strong>
+                  </button>
+                  <button type="button" class="tree-row" @click="jumpStationFilter('heat_both_missing')">
+                    <span class="tr-name"><i class="tr-dot dot-err" />无瞬时补齐（彻底无热）</span>
+                    <strong class="tr-val text-err">{{ Math.max(0, (coverage.station.heat.both_missing || 0) - (coverage.station.other.heat_zero_frozen || 0)) }} 站</strong>
+                  </button>
+                </div>
+              </section>
 
-              <!-- 补水量 -->
-              <div class="metric-diag-row">
-                <div class="metric-diag-title">
+              <!-- 列 2：补水量 -->
+              <section class="st-col">
+                <header class="st-col-head">
                   <strong>💧 补水量</strong>
-                  <span class="diag-hint">首选累计水表 f254，缺失/异常自动用瞬时补水流量 f209 积分补救</span>
+                  <span class="st-col-sub">首选累计水表，异常时转瞬时流量积分</span>
+                </header>
+                <div class="st-col-bar" aria-hidden="true">
+                  <span class="bar-ok" :style="{ width: `${(coverage.station.water.meter_diff_ok / (coverage.station.total || 1)) * 100}%` }" />
+                  <span class="bar-est" :style="{ width: `${(coverage.station.water.fallback_integral / (coverage.station.total || 1)) * 100}%` }" />
+                  <span class="bar-miss" :style="{ width: `${(coverage.station.water.both_missing / (coverage.station.total || 1)) * 100}%` }" />
                 </div>
-                <div class="pill-group">
-                  <span class="stat-pill pill-ok">累计水表正常 {{ coverage.station.water.meter_diff_ok }} 站</span>
-                  <button type="button" class="stat-pill pill-warn clickable" @click="jumpStationFilter('water_missing_cum')">
-                    无正确累计水表 {{ coverage.station.water.missing_cum_total }} 站
-                  </button>
-                  <button type="button" class="stat-pill pill-info clickable" @click="jumpStationFilter('water_fallback')">
-                    └ 已用瞬时 f209 补齐 {{ coverage.station.water.fallback_integral }} 站（有水 {{ coverage.station.water.fallback_nonzero }} / 恒0 {{ coverage.station.water.fallback_zero }}）
-                  </button>
-                  <button type="button" class="stat-pill pill-err clickable" @click="jumpStationFilter('water_both_missing')">
-                    └ 无正确瞬时补水（彻底无水/坏表屏蔽）{{ coverage.station.water.both_missing }} 站
+                <div class="st-col-primary">
+                  <div class="pri-box pri-ok">
+                    <span class="pri-label">累计水表正常</span>
+                    <strong class="pri-val">{{ coverage.station.water.meter_diff_ok }} <small>站</small></strong>
+                    <span class="pri-hint">表底差值直接可用</span>
+                  </div>
+                  <button type="button" class="pri-box pri-warn clickable" @click="jumpStationFilter('water_missing_cum')">
+                    <span class="pri-label">无正确累计水表</span>
+                    <strong class="pri-val">{{ coverage.station.water.missing_cum_total }} <small>站</small></strong>
+                    <span class="pri-hint">点击查看明细 ↗</span>
                   </button>
                 </div>
-              </div>
+                <div class="st-col-tree">
+                  <button type="button" class="tree-row" @click="jumpStationFilter('water_fallback')">
+                    <span class="tr-name"><i class="tr-dot dot-info" />已用瞬时流量补齐</span>
+                    <strong class="tr-val text-info">{{ coverage.station.water.fallback_integral }} 站</strong>
+                  </button>
+                  <div class="tree-sub-split">
+                    <span class="sub-chip">有补水 {{ coverage.station.water.fallback_nonzero }}</span>
+                    <span class="sub-chip">恒为 0（无渗漏）{{ coverage.station.water.fallback_zero }}</span>
+                  </div>
+                  <button type="button" class="tree-row" @click="jumpStationFilter('water_both_missing')">
+                    <span class="tr-name"><i class="tr-dot dot-err" />无瞬时补水（彻底无水/坏表）</span>
+                    <strong class="tr-val text-err">{{ coverage.station.water.both_missing }} 站</strong>
+                  </button>
+                </div>
+              </section>
 
-              <!-- 耗电量 -->
-              <div class="metric-diag-row">
-                <div class="metric-diag-title">
+              <!-- 列 3：耗电量 -->
+              <section class="st-col">
+                <header class="st-col-head">
                   <strong>⚡ 耗电量</strong>
-                  <span class="diag-hint">仅源站累计电表 f253（源站无瞬时电功率字段可替代），有效计电面积 {{ coverage.station.elec.ok_area_wan }} 万㎡（{{ coverage.station.elec.ok_area_pct }}%）</span>
+                  <span class="st-col-sub">仅依赖累计电表 · 计电面积 {{ coverage.station.elec.ok_area_wan }} 万㎡（{{ coverage.station.elec.ok_area_pct }}%）</span>
+                </header>
+                <div class="st-col-bar" aria-hidden="true">
+                  <span class="bar-ok" :style="{ width: `${(coverage.station.elec.meter_ok / (coverage.station.total || 1)) * 100}%` }" />
+                  <span class="bar-miss" :style="{ width: `${(coverage.station.elec.missing_total / (coverage.station.total || 1)) * 100}%` }" />
                 </div>
-                <div class="pill-group">
-                  <span class="stat-pill pill-ok">电表正常走字 {{ coverage.station.elec.meter_ok }} 站</span>
-                  <button type="button" class="stat-pill pill-err clickable" @click="jumpStationFilter('elec_missing')">
-                    无正确累计耗电 {{ coverage.station.elec.missing_total }} 站
-                  </button>
-                  <button type="button" class="stat-pill pill-muted clickable" @click="jumpStationFilter('elec_none')">
-                    └ 未传(空) {{ coverage.station.elec.f253_none }} 站
-                  </button>
-                  <button type="button" class="stat-pill pill-muted clickable" @click="jumpStationFilter('elec_zero')">
-                    └ 恒零死值 {{ coverage.station.elec.f253_const_zero }} 站
-                  </button>
-                  <button type="button" class="stat-pill pill-muted clickable" @click="jumpStationFilter('elec_frozen')">
-                    └ 冻结/十亿 {{ coverage.station.elec.f253_frozen_or_overflow }} 站
-                  </button>
-                  <button type="button" class="stat-pill pill-warn clickable" @click="jumpStationFilter('elec_broken')">
-                    └ 锯齿坏表隔离 {{ coverage.station.elec.f253_broken_isolated }} 站
+                <div class="st-col-primary">
+                  <div class="pri-box pri-ok">
+                    <span class="pri-label">电表正常走字</span>
+                    <strong class="pri-val">{{ coverage.station.elec.meter_ok }} <small>站</small></strong>
+                    <span class="pri-hint">无瞬时电功率可替代</span>
+                  </div>
+                  <button type="button" class="pri-box pri-err clickable" @click="jumpStationFilter('elec_missing')">
+                    <span class="pri-label">无正确累计耗电</span>
+                    <strong class="pri-val">{{ coverage.station.elec.missing_total }} <small>站</small></strong>
+                    <span class="pri-hint">点击查看明细 ↗</span>
                   </button>
                 </div>
-              </div>
+                <div class="st-col-tree">
+                  <button type="button" class="tree-row" @click="jumpStationFilter('elec_none')">
+                    <span class="tr-name"><i class="tr-dot dot-muted" />未传（空值）</span>
+                    <strong class="tr-val muted">{{ coverage.station.elec.f253_none }} 站</strong>
+                  </button>
+                  <button type="button" class="tree-row" @click="jumpStationFilter('elec_zero')">
+                    <span class="tr-name"><i class="tr-dot dot-muted" />恒零死值</span>
+                    <strong class="tr-val muted">{{ coverage.station.elec.f253_const_zero }} 站</strong>
+                  </button>
+                  <button type="button" class="tree-row" @click="jumpStationFilter('elec_frozen')">
+                    <span class="tr-name"><i class="tr-dot dot-muted" />读数冻结 / 数值溢出</span>
+                    <strong class="tr-val muted">{{ coverage.station.elec.f253_frozen_or_overflow }} 站</strong>
+                  </button>
+                  <button type="button" class="tree-row" @click="jumpStationFilter('elec_broken')">
+                    <span class="tr-name"><i class="tr-dot dot-warn" />锯齿坏表隔离</span>
+                    <strong class="tr-val text-warn">{{ coverage.station.elec.f253_broken_isolated }} 站</strong>
+                  </button>
+                </div>
+              </section>
             </div>
           </article>
 
-          <!-- 2. 商业用户 464 户 -->
-          <article class="card elevated diag-card">
-            <div class="diag-card-head">
-              <div>
-                <h3>🏬 商业用户取数情况（共 {{ coverage.merchant.total }} 户）</h3>
-                <p class="diag-sub">实时 15 分钟瞬时积分 + 次日 08:30 日结表底双轨采集</p>
-              </div>
-              <button class="btn secondary btn-xs" type="button" @click="jumpEntityTab('merchant')">查看明细 ↗</button>
-            </div>
-            <div class="metric-rows">
-              <div class="metric-diag-row compact">
-                <div class="metric-diag-title"><strong>⏱️ 当日小时积分</strong></div>
-                <div class="pill-group">
-                  <span class="stat-pill pill-ok">有效 {{ coverage.merchant.hourly.valid_count }} 户</span>
-                  <button type="button" class="stat-pill pill-err clickable" @click="jumpMerchantFilter('hourly_bad')">
-                    无有效热量 {{ coverage.merchant.hourly.missing_count }} 户（离线 {{ coverage.merchant.hourly.offline_count }} 户）
-                  </button>
-                  <button type="button" class="stat-pill pill-warn clickable" @click="jumpMerchantFilter('fault')">
-                    触发清洗 {{ coverage.merchant.hourly.fault_count }} 户
-                  </button>
-                  <span class="stat-pill pill-muted">剔除未入账测试户 {{ coverage.merchant.hourly.unregistered_test_count }} 户</span>
+          <!-- 次级板块：3 列等宽卡片（商业用户 / 居民室温 / 上游热源） -->
+          <section class="diag-others-grid">
+            <!-- 2. 商业用户 -->
+            <article class="card elevated diag-card" :class="{ 'is-focused': diagEntity === 'merchant' }">
+              <div class="diag-card-head">
+                <div class="diag-head-left">
+                  <div class="diag-title-line">
+                    <h3>🏬 商业用户</h3>
+                    <span class="diag-total-chip">共 {{ coverage.merchant.total }} 户</span>
+                  </div>
+                  <p class="diag-sub">15 分钟瞬时积分 + 次日 08:30 日结表底双轨采集</p>
                 </div>
+                <button class="btn secondary btn-xs" type="button" @click="jumpEntityTab('merchant')">明细 ↗</button>
               </div>
-              <div class="metric-diag-row compact">
-                <div class="metric-diag-title"><strong>📅 日结表底</strong></div>
-                <div class="pill-group" v-if="coverage.merchant.daily.has_data">
-                  <span class="stat-pill pill-ok">正常 {{ coverage.merchant.daily.valid_count }} 户</span>
-                  <button type="button" class="stat-pill pill-warn clickable" @click="jumpMerchantFilter('daily_bad')">
-                    缺日结记录 {{ coverage.merchant.daily.missing_record_count }} 户
-                  </button>
-                  <button type="button" class="stat-pill pill-err clickable" @click="jumpMerchantFilter('daily_bad')">
-                    表底倒走 {{ coverage.merchant.daily.rollback_count }} 户
-                  </button>
-                </div>
-                <div class="pill-group" v-else>
-                  <span class="stat-pill pill-muted">今日尚未到次日 08:30 日结采集时间（历史日期可查日结偏差）</span>
-                </div>
-              </div>
-            </div>
-          </article>
 
-          <!-- 3. 居民室温 2,097 台账终端 -->
-          <article class="card elevated diag-card">
-            <div class="diag-card-head">
-              <div>
-                <h3>🌡️ 居民室温终端（台账 {{ coverage.temp_device.dict_total }} 户）</h3>
-                <p class="diag-sub">
-                  <template v-if="coverage.temp_device.snapshot_hour">
-                    检查断面：{{ coverage.temp_device.snapshot_hour }}
-                    <span v-if="coverage.temp_device.is_fallback_snapshot" class="text-warn">（选定日期暂无断面，已展示最近有效采样）</span>
-                  </template>
-                  <template v-else>当前库内暂无室温快照（请核查 Cookie 或 48h 滚动保留策略）</template>
-                </p>
+              <div class="st-col-bar" aria-hidden="true">
+                <span class="bar-ok" :style="{ width: `${(coverage.merchant.hourly.valid_count / (coverage.merchant.total || 1)) * 100}%` }" />
+                <span class="bar-miss" :style="{ width: `${(coverage.merchant.hourly.missing_count / (coverage.merchant.total || 1)) * 100}%` }" />
               </div>
-              <button class="btn secondary btn-xs" type="button" @click="jumpEntityTab('temp')">查看明细 ↗</button>
-            </div>
-            <div class="pill-group">
-              <span class="stat-pill pill-ok">有效可用 {{ coverage.temp_device.valid_count }} 户</span>
-              <button type="button" class="stat-pill pill-err clickable" @click="jumpTempFilter('all')">
-                无正确可用数据 {{ coverage.temp_device.invalid_or_missing_total }} 户
-              </button>
-              <button type="button" class="stat-pill pill-muted clickable" @click="jumpTempFilter('MISSING_IN_SOURCE')">
-                └ 源站未返回 {{ coverage.temp_device.missing_in_source }} 户
-              </button>
-              <button type="button" class="stat-pill pill-warn clickable" @click="jumpTempFilter('OFFLINE_GT7D')">
-                └ 超7天离线 {{ coverage.temp_device.offline_gt7d }} 户
-              </button>
-              <button type="button" class="stat-pill pill-warn clickable" @click="jumpTempFilter('OUT_OF_RANGE')">
-                └ 温度越限 {{ coverage.temp_device.out_of_range }} 户
-              </button>
-              <button type="button" class="stat-pill pill-muted clickable" @click="jumpTempFilter('UNREGISTERED')">
-                另剔除未入台账 {{ coverage.temp_device.unregistered_count }} 户
-              </button>
-            </div>
-          </article>
 
-          <!-- 4. 上游热源/网口 -->
-          <article class="card elevated diag-card diag-card-wide">
-            <div class="diag-card-head">
-              <div>
-                <h3>⚡ 上游热源 / 首站 / 网口（{{ coverage.upstream.total }} 测点，其中《工况一览》核心 {{ coverage.upstream.core_total }} 点）</h3>
-                <p class="diag-sub">电厂/首站每 5~15 分钟采自 `/gk_get_data/`；温度/压力异常自动屏蔽并沿用前值，停运备机流量≤1 不误报</p>
+              <div class="st-col-primary">
+                <div class="pri-box pri-ok">
+                  <span class="pri-label">小时积分有效</span>
+                  <strong class="pri-val">{{ coverage.merchant.hourly.valid_count }} <small>户</small></strong>
+                  <span class="pri-hint">剔除测试户 {{ coverage.merchant.hourly.unregistered_test_count }} 户</span>
+                </div>
+                <button type="button" class="pri-box pri-err clickable" @click="jumpMerchantFilter('hourly_bad')">
+                  <span class="pri-label">无有效热量</span>
+                  <strong class="pri-val">{{ coverage.merchant.hourly.missing_count }} <small>户</small></strong>
+                  <span class="pri-hint">含离线 {{ coverage.merchant.hourly.offline_count }} 户 ↗</span>
+                </button>
               </div>
-              <button class="btn secondary btn-xs" type="button" @click="jumpEntityTab('upstream')">查看明细 ↗</button>
-            </div>
-            <div class="pill-group">
-              <span class="stat-pill pill-ok">有效采集 {{ coverage.upstream.valid_count }} 点</span>
-              <button type="button" class="stat-pill pill-err clickable" @click="jumpUpstreamFilter('MISSING')">
-                全天无有效热/流数据 {{ coverage.upstream.missing_count }} 点（含核心点 {{ coverage.upstream.core_missing }} 点）
-              </button>
-              <button type="button" class="stat-pill pill-warn clickable" @click="jumpUpstreamFilter('FAULT')">
-                曾触发越限/通讯滞后 {{ coverage.upstream.fault_count }} 点
-              </button>
-            </div>
-          </article>
-        </section>
+
+              <div class="st-col-tree">
+                <button type="button" class="tree-row" @click="jumpMerchantFilter('fault')">
+                  <span class="tr-name"><i class="tr-dot dot-warn" />曾触发清洗拦截</span>
+                  <strong class="tr-val text-warn">{{ coverage.merchant.hourly.fault_count }} 户</strong>
+                </button>
+                <template v-if="coverage.merchant.daily.has_data">
+                  <div class="tree-row is-static">
+                    <span class="tr-name"><i class="tr-dot dot-info" />日结表底正常</span>
+                    <strong class="tr-val text-info">{{ coverage.merchant.daily.valid_count }} 户</strong>
+                  </div>
+                  <button type="button" class="tree-row" @click="jumpMerchantFilter('daily_bad')">
+                    <span class="tr-name"><i class="tr-dot dot-warn" />缺日结 / 表底倒走</span>
+                    <strong class="tr-val text-err">{{ coverage.merchant.daily.missing_record_count }} 缺 / {{ coverage.merchant.daily.rollback_count }} 倒</strong>
+                  </button>
+                </template>
+                <div v-else class="tree-row is-static">
+                  <span class="tr-name"><i class="tr-dot dot-muted" />日结表底（次日 08:30 核对）</span>
+                  <span class="tr-val muted">未到点</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- 3. 居民室温 -->
+            <article class="card elevated diag-card" :class="{ 'is-focused': diagEntity === 'temp' }">
+              <div class="diag-card-head">
+                <div class="diag-head-left">
+                  <div class="diag-title-line">
+                    <h3>🌡️ 居民室温终端</h3>
+                    <span class="diag-total-chip">台账 {{ coverage.temp_device.dict_total }} 户</span>
+                  </div>
+                  <p class="diag-sub">
+                    <template v-if="coverage.temp_device.snapshot_hour">
+                      断面：{{ coverage.temp_device.snapshot_hour }}
+                      <span v-if="coverage.temp_device.is_fallback_snapshot" class="text-warn">（展示最近有效采样）</span>
+                    </template>
+                    <template v-else>当前库内暂无室温快照（或已超出 48h 窗口）</template>
+                  </p>
+                </div>
+                <button class="btn secondary btn-xs" type="button" @click="jumpEntityTab('temp')">明细 ↗</button>
+              </div>
+
+              <div class="st-col-bar" aria-hidden="true">
+                <span class="bar-ok" :style="{ width: `${(coverage.temp_device.valid_count / (coverage.temp_device.dict_total || 1)) * 100}%` }" />
+                <span class="bar-miss" :style="{ width: `${(coverage.temp_device.invalid_or_missing_total / (coverage.temp_device.dict_total || 1)) * 100}%` }" />
+              </div>
+
+              <div class="st-col-primary">
+                <div class="pri-box pri-ok">
+                  <span class="pri-label">有效可用室温</span>
+                  <strong class="pri-val">{{ coverage.temp_device.valid_count }} <small>户</small></strong>
+                  <span class="pri-hint">10°C ~ 35°C 且 7 天内在线</span>
+                </div>
+                <button type="button" class="pri-box pri-err clickable" @click="jumpTempFilter('all')">
+                  <span class="pri-label">不可用/已过滤</span>
+                  <strong class="pri-val">{{ coverage.temp_device.invalid_or_missing_total }} <small>户</small></strong>
+                  <span class="pri-hint">点击查看明细 ↗</span>
+                </button>
+              </div>
+
+              <div class="st-col-tree">
+                <button type="button" class="tree-row" @click="jumpTempFilter('MISSING_IN_SOURCE')">
+                  <span class="tr-name"><i class="tr-dot dot-muted" />源站未返回</span>
+                  <strong class="tr-val muted">{{ coverage.temp_device.missing_in_source }} 户</strong>
+                </button>
+                <button type="button" class="tree-row" @click="jumpTempFilter('OFFLINE_GT7D')">
+                  <span class="tr-name"><i class="tr-dot dot-warn" />超 7 天离线</span>
+                  <strong class="tr-val text-warn">{{ coverage.temp_device.offline_gt7d }} 户</strong>
+                </button>
+                <button type="button" class="tree-row" @click="jumpTempFilter('OUT_OF_RANGE')">
+                  <span class="tr-name"><i class="tr-dot dot-warn" />温度越限（&lt;10 或 &gt;35°C）</span>
+                  <strong class="tr-val text-warn">{{ coverage.temp_device.out_of_range }} 户</strong>
+                </button>
+                <button type="button" class="tree-row" @click="jumpTempFilter('UNREGISTERED')">
+                  <span class="tr-name"><i class="tr-dot dot-muted" />另剔除未入台账（R 层）</span>
+                  <strong class="tr-val muted">{{ coverage.temp_device.unregistered_count }} 户</strong>
+                </button>
+              </div>
+            </article>
+
+            <!-- 4. 上游热源/网口 -->
+            <article class="card elevated diag-card" :class="{ 'is-focused': diagEntity === 'upstream' }">
+              <div class="diag-card-head">
+                <div class="diag-head-left">
+                  <div class="diag-title-line">
+                    <h3>⚡ 上游热源 / 网口</h3>
+                    <span class="diag-total-chip">{{ coverage.upstream.total }} 点（核心 {{ coverage.upstream.core_total }}）</span>
+                  </div>
+                  <p class="diag-sub">5~15 分钟采集；温压异常沿用近值，停运流量 ≤ 1 不计异常</p>
+                </div>
+                <button class="btn secondary btn-xs" type="button" @click="jumpEntityTab('upstream')">明细 ↗</button>
+              </div>
+
+              <div class="st-col-bar" aria-hidden="true">
+                <span class="bar-ok" :style="{ width: `${(coverage.upstream.valid_count / (coverage.upstream.total || 1)) * 100}%` }" />
+                <span class="bar-miss" :style="{ width: `${(coverage.upstream.missing_count / (coverage.upstream.total || 1)) * 100}%` }" />
+              </div>
+
+              <div class="st-col-primary">
+                <div class="pri-box pri-ok">
+                  <span class="pri-label">有效采集测点</span>
+                  <strong class="pri-val">{{ coverage.upstream.valid_count }} <small>点</small></strong>
+                  <span class="pri-hint">含《工况一览》核心测点</span>
+                </div>
+                <button type="button" class="pri-box pri-err clickable" @click="jumpUpstreamFilter('MISSING')">
+                  <span class="pri-label">全天无有效热/流</span>
+                  <strong class="pri-val">{{ coverage.upstream.missing_count }} <small>点</small></strong>
+                  <span class="pri-hint">含核心 {{ coverage.upstream.core_missing }} 点 ↗</span>
+                </button>
+              </div>
+
+              <div class="st-col-tree">
+                <button type="button" class="tree-row" @click="jumpUpstreamFilter('FAULT')">
+                  <span class="tr-name"><i class="tr-dot dot-warn" />曾触发越限 / 通讯滞后</span>
+                  <strong class="tr-val text-warn">{{ coverage.upstream.fault_count }} 点</strong>
+                </button>
+              </div>
+            </article>
+          </section>
+        </template>
 
         <!-- 下钻明细表 -->
         <section class="card elevated list-card" v-if="coverage">
@@ -527,7 +638,7 @@
               </thead>
               <tbody>
                 <tr v-if="stDiagSort.sortedRows.value.length === 0">
-                  <td colspan="6" class="empty-td">当前筛选条件下无缺损换热站</td>
+                  <td colspan="6" class="empty-td">当前筛选条件下无异常或被拦截换热站</td>
                 </tr>
                 <tr v-for="s in stDiagSort.sortedRows.value" :key="s.station_id">
                   <td class="font-bold">{{ s.name }}</td>
@@ -584,7 +695,7 @@
                   <SortableTh label="小区/门牌" sort-key="village_name" :sort-state="tdDiagSort.state" @sort="tdDiagSort.toggle" />
                   <SortableTh label="原始室温(℃)" sort-key="temp_raw" :sort-state="tdDiagSort.state" @sort="tdDiagSort.toggle" />
                   <SortableTh label="最后上报时间" sort-key="upload_time" :sort-state="tdDiagSort.state" @sort="tdDiagSort.toggle" />
-                  <SortableTh label="缺损/剔除原因" sort-key="note" :sort-state="tdDiagSort.state" @sort="tdDiagSort.toggle" />
+                  <SortableTh label="拦截/剔除原因" sort-key="note" :sort-state="tdDiagSort.state" @sort="tdDiagSort.toggle" />
                 </tr>
               </thead>
               <tbody>
@@ -623,7 +734,7 @@
                   <td class="font-bold">{{ u.name }}</td>
                   <td>{{ u.category }}</td>
                   <td>{{ u.sub_category || u.data_zone }}</td>
-                  <td>{{ u.is_core_gk ? '核心点' : '非核心/字典点' }}</td>
+                  <td>{{ u.is_core_gk ? '核心工况点' : '常规测点' }}</td>
                   <td><span :class="['status-tag', u.status === 'MISSING' ? 'tag-err' : 'tag-warn']">{{ u.note }}</span></td>
                 </tr>
               </tbody>
@@ -703,7 +814,7 @@
                 </tr>
                 <tr v-for="t in ticketSort.sortedRows.value" :key="t.ticket_id">
                   <td class="mono">{{ t.biz_hour }}</td>
-                  <td>{{ t.entity_type }}</td>
+                  <td>{{ t.entity_type_label || entityTypeLabel(t.entity_type) }}</td>
                   <td class="font-bold">{{ t.entity_name }}</td>
                   <td>{{ t.fault_label }}</td>
                   <td>
@@ -857,6 +968,16 @@ function pct(part, total) {
   const t = Number(total || 0)
   if (t <= 0) return '0.0'
   return ((Number(part || 0) / t) * 100).toFixed(1)
+}
+
+function entityTypeLabel(code) {
+  const map = {
+    STATION: '换热站',
+    MERCHANT: '商业用户',
+    UPSTREAM: '上游测点',
+    TEMP_DEVICE: '居民室温',
+  }
+  return map[code] || code || '-'
 }
 
 function statusClass(st) {
@@ -1298,7 +1419,7 @@ function renderChart() {
   const items = summary.value.by_fault_code || []
   const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 640
   faultChart.setOption({
-    title: { text: '6 大类数据质量异常分布', textStyle: { fontSize: isNarrow ? 12 : 13 } },
+    title: { text: '7 大类数据质量异常分布', textStyle: { fontSize: isNarrow ? 12 : 13 } },
     tooltip: { trigger: 'axis' },
     grid: { left: isNarrow ? 8 : 155, right: 24, top: 36, bottom: 24, containLabel: isNarrow },
     xAxis: { type: 'value' },
@@ -1407,27 +1528,294 @@ onBeforeUnmount(() => {
 @media (max-width: 1024px) { .board-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .board-charts-grid { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .board-kpi-strip { grid-template-columns: 1fr; } .board-chart-box { height: 340px; } }
 
-.diag-callout { padding: 12px 16px; background: #fffbeb; border: 1px solid #fde68a; font-size: 13px; color: #78350f; line-height: 1.6; }
-.diag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.diag-card-wide { grid-column: 1 / -1; }
-.diag-card { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
-.diag-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-.diag-card-head h3 { margin: 0; font-size: 15.5px; color: #0f172a; }
-.diag-sub { margin: 4px 0 0; font-size: 12.5px; color: #64748b; }
-.metric-rows { display: flex; flex-direction: column; gap: 10px; }
-.metric-diag-row { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; }
-.metric-diag-row.compact { padding: 8px 10px; }
-.metric-diag-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13.5px; }
-.diag-hint { font-size: 12px; color: #64748b; }
-.pill-group { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
-.stat-pill { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid transparent; display: inline-flex; align-items: center; }
-.stat-pill.clickable { cursor: pointer; transition: transform 0.12s ease, box-shadow 0.12s ease; }
-.stat-pill.clickable:hover { transform: translateY(-1px); box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1); }
-.pill-ok { background: #dcfce7; color: #166534; border-color: #bbf7d0; }
-.pill-info { background: #dbeafe; color: #1e40af; border-color: #bfdbfe; }
-.pill-warn { background: #fef3c7; color: #92400e; border-color: #fde68a; }
-.pill-err { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
-.pill-muted { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+.diag-note-bar {
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-left: 3px solid #64748b;
+  font-size: 12.5px;
+  color: #475569;
+  line-height: 1.5;
+}
+.diag-note-tag {
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.diag-card {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid #e2e8f0;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.diag-card.is-focused {
+  border-color: #93c5fd;
+  box-shadow: 0 3px 12px rgba(37, 99, 235, 0.08);
+}
+.diag-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.diag-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.diag-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.diag-card-head h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.diag-total-chip {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+}
+.diag-sub {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+.diag-base-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.base-tag-btn,
+.base-tag-item {
+  font-size: 12px;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 2px 9px;
+}
+.base-tag-btn {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.base-tag-btn:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.st-metrics-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.st-col {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.st-col-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.st-col-head strong {
+  font-size: 14px;
+  color: #0f172a;
+}
+.st-col-sub {
+  font-size: 11.5px;
+  color: #64748b;
+}
+.st-col-bar {
+  display: flex;
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #e2e8f0;
+}
+
+.st-col-primary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.pri-box {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: inherit;
+}
+.pri-box.clickable {
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+.pri-box.clickable:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+}
+.pri-ok {
+  border-left: 3px solid #10b981;
+}
+.pri-warn {
+  border-left: 3px solid #f59e0b;
+  background: #fffdf7;
+}
+.pri-warn.clickable:hover {
+  border-color: #fbbf24;
+}
+.pri-err {
+  border-left: 3px solid #ef4444;
+  background: #fff9f9;
+}
+.pri-err.clickable:hover {
+  border-color: #fca5a5;
+}
+.pri-label {
+  font-size: 11.5px;
+  color: #64748b;
+  font-weight: 600;
+}
+.pri-val {
+  font-size: 19px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.2;
+}
+.pri-val small {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+}
+.pri-hint {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.st-col-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed #e2e8f0;
+}
+.tree-row {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 5px 7px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+.tree-row:not(.is-static):hover {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+.tree-row.is-static {
+  cursor: default;
+}
+.tr-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #334155;
+}
+.tr-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.dot-info { background: #2563eb; }
+.dot-warn { background: #d97706; }
+.dot-err { background: #dc2626; }
+.dot-muted { background: #94a3b8; }
+.tr-val {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+}
+.tr-val.muted {
+  font-weight: 500;
+  color: #64748b;
+}
+.text-info { color: #2563eb; }
+
+.tree-sub-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 7px 3px 19px;
+}
+.sub-chip {
+  font-size: 11px;
+  font-family: inherit;
+  color: #475569;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.sub-chip:hover {
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.diag-others-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+@media (max-width: 1100px) {
+  .st-metrics-cols,
+  .diag-others-grid {
+    grid-template-columns: 1fr;
+  }
+}
 
 .drill-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .sub-tab-pills { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -1442,7 +1830,7 @@ onBeforeUnmount(() => {
 .tag-muted { background: #f8fafc; color: #475569; }
 
 .summary-grid { display: grid; grid-template-columns: 1fr 1.2fr; gap: 14px; }
-@media (max-width: 960px) { .summary-grid, .diag-grid { grid-template-columns: 1fr; } }
+@media (max-width: 960px) { .summary-grid { grid-template-columns: 1fr; } }
 .summary-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
 .stat-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
 .stat-label { font-size: 12px; color: #64748b; }

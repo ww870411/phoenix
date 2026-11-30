@@ -174,3 +174,8 @@ export function patchMerchantDict(merchantId, payload) {
     body: JSON.stringify(payload),
   })
 }
+
+// 5. 数据清洗与过滤透视
+export function fetchCleaningPipeline(params = {}, options = {}) {
+  return requestJson(`/cleaning/pipeline${toQuery(params)}`, { method: 'GET', ...options })
+}

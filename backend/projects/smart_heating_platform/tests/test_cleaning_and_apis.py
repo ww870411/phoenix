@@ -1967,3 +1967,444 @@ def test_zero_heat_station_classified_as_abnormal(monkeypatch):
     assert st_item["heat_status"] == "HEAT_ZERO_FROZEN"
     assert st_item["has_heat_zero_frozen"] is True
     assert st_item["heat_anomaly"] is True
+
+
+def test_cleaning_pipeline_overview_and_api(monkeypatch):
+    """验证数据清洗与过滤透视服务及 /cleaning/pipeline 接口权限与四大主体聚合输出。"""
+    from types import SimpleNamespace
+    from backend.projects.smart_heating_platform.services import cleaning_audit_service as cas
+
+    hr = datetime(2026, 11, 20, 10, 0, tzinfo=EAST_8)
+
+    class _Row(SimpleNamespace):
+        def __init__(self, **kw):
+            super().__init__(**kw)
+            self._mapping = kw
+
+    class _Res:
+        def __init__(self, r):
+            self._r = r
+
+        def fetchall(self):
+            return self._r
+
+    class _Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, sql, params=None):
+            q = str(sql)
+            if "FROM smart_heating_platform.dict_heating_station" in q:
+                return _Res([
+                    _Row(station_id="S_NSY", name="南山苑", covered_area=50000.0, rdfz="香海", center_name="中", center_id=1),
+                    _Row(station_id="S_NOAREA", name="缺面积站", covered_area=None, rdfz="香海", center_name="中", center_id=1),
+                    _Row(station_id="S_XXHY", name="信兴花园", covered_area=60000.0, rdfz="香海", center_name="中", center_id=1),
+                ])
+            if "FROM smart_heating_platform.dict_merchant" in q:
+                return _Res([
+                    _Row(merchant_id="M_STEAM", name="蒸汽测试户", rdfz="香海", rdry="蒸汽"),
+                ])
+            if "FROM smart_heating_platform.dict_upstream_point" in q:
+                return _Res([
+                    _Row(point_id=1, data_zone="dc_dict", source_name="累计热表", name="北海累计热量"),
+                ])
+            if "FROM smart_heating_platform.dict_temp_device" in q:
+                return _Res([_Row(temp_device_id="T1", station_id="S_NSY")])
+            if "FROM smart_heating_platform.fact_station_hourly" in q:
+                return _Res([
+                    _Row(
+                        biz_hour=hr, station_id="S_XXHY", online=True,
+                        e1_raw=8.0, e1_clean=8.0, e3_raw=50.0, e3_clean=50.0,
+                        e4_raw=35.0, e4_clean=35.0, e7_raw=0.4, e7_clean=0.4,
+                        e8_raw=0.2, e8_clean=0.2, e11_raw=3.5, e11_clean=3.5,
+                        e14_raw=0.0, e14_clean=0.0, tot_j=120.0, tot_water_f254=5.0, tot_elec_f253=10.0,
+                        hour_heat_raw_gj=3.42, hour_heat_gj=3.42, hour_heat_source="METER_DIFF",
+                        hour_water_t=0.0, hour_water_source="METER_DIFF", hour_elec_kwh=None, hour_elec_source="NONE",
+                        value_source="REAL", fault_tag="METER_JUMP",
+                    ),
+                    _Row(
+                        biz_hour=hr, station_id="S_NSY", online=True,
+                        e1_raw=10.0, e1_clean=10.0, e3_raw=60.0, e3_clean=60.0,
+                        e4_raw=40.0, e4_clean=40.0, e7_raw=0.5, e7_clean=0.5,
+                        e8_raw=0.3, e8_clean=0.3, e11_raw=8.0, e11_clean=8.0,
+                        e14_raw=0.1, e14_clean=0.1, tot_j=100.0, tot_water_f254=10.0, tot_elec_f253=None,
+                        hour_heat_raw_gj=80.0, hour_heat_gj=8.0, hour_heat_source="METER_DIFF",
+                        hour_water_t=0.1, hour_water_source="METER_DIFF", hour_elec_kwh=None, hour_elec_source="NONE",
+                        value_source="MASKED_PREV_HOLD", fault_tag="SOFTWARE_DEFECT",
+                    ),
+                    _Row(
+                        biz_hour=hr, station_id="S_NOAREA", online=True,
+                        e1_raw=12.0, e1_clean=12.0, e3_raw=55.0, e3_clean=55.0,
+                        e4_raw=38.0, e4_clean=38.0, e7_raw=0.4, e7_clean=0.4,
+                        e8_raw=0.2, e8_clean=0.2, e11_raw=6.5, e11_clean=6.5,
+                        e14_raw=0.1, e14_clean=0.1, tot_j=50.0, tot_water_f254=5.0, tot_elec_f253=10.0,
+                        hour_heat_raw_gj=900.0, hour_heat_gj=6.5, hour_heat_source="FALLBACK_INTEGRAL_15M",
+                        hour_water_t=0.1, hour_water_source="INTEGRAL_15M", hour_elec_kwh=2.0, hour_elec_source="METER_DIFF",
+                        value_source="REAL", fault_tag="METER_JUMP",
+                    ),
+                ])
+            if "FROM smart_heating_platform.fact_merchant_hourly" in q:
+                return _Res([
+                    _Row(
+                        biz_hour=hr, merchant_id="M_STEAM", source_name="蒸汽测试户", is_registered=True, sample_count=12, online=True,
+                        flow_raw=2000.0, flow_clean=2.0, temp_sup_raw=180.0, temp_sup_clean=180.0,
+                        temp_ret_raw=-200.0, temp_ret_clean=None, heat_raw=3500.0, heat_clean=3.5,
+                        hour_heat_gj=3.5, value_source="REAL", fault_tag="SOFTWARE_DEFECT",
+                    ),
+                    _Row(
+                        biz_hour=hr, merchant_id=None, source_name="测试商户X", is_registered=False, sample_count=12, online=False,
+                        flow_raw=1.0, flow_clean=None, temp_sup_raw=50.0, temp_sup_clean=None,
+                        temp_ret_raw=40.0, temp_ret_clean=None, heat_raw=1.2, heat_clean=None,
+                        hour_heat_gj=None, value_source="OFFLINE_PERMANENT", fault_tag="SOFTWARE_DEFECT",
+                    ),
+                ])
+            if "FROM smart_heating_platform.fact_upstream_hourly" in q:
+                return _Res([
+                    _Row(
+                        biz_hour=hr, data_zone="dc_dict", source_name="累计热表", display_name="北海累计热量", sample_count=12,
+                        source_time=hr, temp_raw=90.0, temp_clean=90.0, pressure_raw=0.8, pressure_clean=0.8,
+                        flow_raw=100.0, flow_clean=100.0, heat_raw=99999.0, heat_clean=None,
+                        hour_heat_raw_gj=None, hour_heat_gj=None, value_source="REAL", fault_tag="SOFTWARE_DEFECT",
+                    ),
+                ])
+            if "FROM smart_heating_platform.fact_temp_hourly" in q:
+                return _Res([])
+            if "FROM smart_heating_platform.fact_fault_ticket" in q:
+                return _Res([
+                    _Row(
+                        ticket_id=1, biz_hour=hr, entity_type="TEMP_DEVICE", entity_id="T_DEAD",
+                        entity_name="某站-某小区", fault_code="COMM_OFFLINE", owner_party="RESEARCH_INSTITUTE",
+                        raw_value_text="最后上传=2026-11-01", clean_strategy="从阳面室温均温中剔除僵尸户",
+                        rule_desc="超过7天未更新", status="OPEN",
+                    ),
+                    _Row(
+                        ticket_id=2, biz_hour=hr, entity_type="STATION", entity_id="S_XXHY",
+                        entity_name="信兴花园", fault_code="METER_JUMP", owner_party="SHARED",
+                        raw_value_text="电表表底 f253 异常: 表底频繁锯齿倒走共60次",
+                        clean_strategy="已置空异常小时电耗读数 hour_elec_kwh",
+                        rule_desc="电表倒走", status="OPEN",
+                    ),
+                ])
+            return _Res([])
+
+    monkeypatch.setattr(cas, "ensure_smart_heating_fact_tables", lambda: None)
+    monkeypatch.setattr(cas, "engine", SimpleNamespace(connect=lambda: _Conn()))
+
+    res = cas.get_cleaning_pipeline_overview("2026-11-20", hour=10)
+    assert res["date"] == "2026-11-20"
+    assert res["hour"] == 10
+
+    st = res["entities"]["station"]
+    assert st["summary"]["raw_heat_total_gj"] == 983.42
+    assert st["summary"]["clean_heat_total_gj"] == 17.92
+    assert len(st["stages"]) == 6
+    assert [s["step_no"] for s in st["stages"]] == ["S", "L0", "L1", "L2", "G", "R"]
+    assert [s["role"] for s in st["stages"]] == ["source", "intercept", "filter", "filter", "gain", "result"]
+    assert [s["accent"] for s in st["stages"]] == ["slate", "red", "blue", "blue", "teal", "emerald"]
+    expected_steps = {
+        "station": ["S", "L0", "L1", "L2", "G", "R"],
+        "merchant": ["S", "L0", "L1", "L2", "G", "R"],
+        "upstream": ["S", "L0", "L1", "L2", "G", "R"],
+        "temp_device": ["S", "L0", "L1", "L2", "R"],
+    }
+    for ent_key, ent in res["entities"].items():
+        assert [s["step_no"] for s in ent["stages"]] == expected_steps[ent_key]
+        assert ent["stages"][0]["stage_inspector"]["status"] == "inspector"
+        assert len(ent["stages"][0]["stage_inspector"]["samples"]) > 0
+        assert ent["stages"][-1]["stage_inspector"]["status"] == "inspector"
+        assert len(ent["stages"][-1]["stage_inspector"]["samples"]) > 0
+        prev_rem = None
+        for s in ent["stages"]:
+            curr_rem = {m["key"]: m["remaining"] for m in s["metric_tracker"]}
+            for m in s["metric_tracker"]:
+                assert m["inspector"] is not None
+                assert m["inspector"]["status"] == "inspector"
+                assert len(m["inspector"]["samples"]) > 0
+            if prev_rem is not None:
+                for m in s["metric_tracker"]:
+                    assert m["before"] == prev_rem[m["key"]]
+                    assert m["before"] - m["deducted"] + m["gained"] == m["remaining"]
+            prev_rem = curr_rem
+
+    st_rules = {r["rule_id"]: r for s in st["stages"] for r in s["rules"]}
+    assert st_rules["st_meter_scale"]["hit_entities_count"] == 1
+    assert "st_missing_area" not in st_rules
+    assert "st_watchlist_guard" not in st_rules
+    assert st_rules["st_meter_jump_fallback"]["hit_entities_count"] == 1
+    assert st_rules["st_sensor_prev_hold"]["hit_entities_count"] == 1
+    assert st_rules["st_missing_elec_source"]["hit_entities_count"] == 1
+    assert st_rules["st_missing_elec_source"]["samples"][0]["entity_name"] == "南山苑"
+    assert st_rules["st_missing_water_cum"]["hit_entities_count"] == 1
+    assert st_rules["st_missing_water_cum"]["samples"][0]["entity_name"] == "缺面积站"
+    assert st_rules["st_gain_water_integral"]["hit_entities_count"] == 1
+    assert st_rules["st_gain_heat_integral"]["hit_entities_count"] == 1
+    assert all(s["entity_name"] != "信兴花园" for s in st_rules["st_meter_jump_fallback"]["samples"])
+    assert any(s["entity_name"] == "信兴花园" for s in st_rules["st_broken_water_elec"]["samples"])
+
+    mc = res["entities"]["merchant"]
+    assert len(mc["stages"]) == 6
+    mc_rules = {r["rule_id"]: r for s in mc["stages"] for r in s["rules"]}
+    assert mc_rules["mc_unregistered"]["hit_entities_count"] == 1
+    assert mc_rules["mc_steam_scale"]["hit_entities_count"] == 1
+    assert "mc_trapezoidal_integral" not in mc_rules
+
+    up = res["entities"]["upstream"]
+    assert len(up["stages"]) == 6
+    up_rules = {r["rule_id"]: r for s in up["stages"] for r in s["rules"]}
+    assert up_rules["up_cum_isolate"]["hit_entities_count"] == 1
+    assert "up_trapezoidal_integral" not in up_rules
+
+    td = res["entities"]["temp_device"]
+    assert len(td["stages"]) == 5
+    td_rules = {r["rule_id"]: r for s in td["stages"] for r in s["rules"]}
+    assert td_rules["td_offline_7d"]["hit_entities_count"] == 1
+    assert "td_no_interpolation" not in td_rules
+
+    # API 路由权限校验
+    app = create_app()
+    client = TestClient(app)
+    app.dependency_overrides[get_current_session] = lambda: _session("Viewer")
+    r_forbidden = client.get("/api/v1/projects/smart_heating_platform/cleaning/pipeline?date=2026-11-20")
+    assert r_forbidden.status_code == 403
+
+    app.dependency_overrides[get_current_session] = lambda: _session("Global_admin")
+    r_ok = client.get("/api/v1/projects/smart_heating_platform/cleaning/pipeline?date=2026-11-20&hour=10")
+    assert r_ok.status_code == 200
+    assert r_ok.json()["ok"] is True
+    assert r_ok.json()["data"]["entities"]["station"]["summary"]["clean_heat_total_gj"] == 17.92
+
+    # 严格全天模式 (day_mode=strict)：任一小时出错即在 L0/L2 拦截，全部出错小时被 G 层算法救回则在 G 层加回，否则保持扣除
+    res_net = cas.get_cleaning_pipeline_overview("2026-11-20", hour=None, day_mode="net")
+    res_strict = cas.get_cleaning_pipeline_overview("2026-11-20", hour=None, day_mode="strict")
+    assert res_net["day_mode"] == "net"
+    assert res_strict["day_mode"] == "strict"
+    st_strict = res_strict["entities"]["station"]
+    strict_stages = {s["stage_id"]: {m["key"]: m for m in s["metric_tracker"]} for s in st_strict["stages"]}
+    # S_NOAREA 在 10 时热量为 FALLBACK_INTEGRAL_15M（L2 扣 1、G 补 1），补水为 INTEGRAL_15M（L0 扣 1、G 补 1），严查模式下均先扣后在 G 救回
+    assert strict_stages["filter2"]["heat"]["deducted"] >= 1
+    assert strict_stages["gain"]["heat"]["gained"] >= 1
+    assert strict_stages["intercept"]["water"]["deducted"] >= 1
+    assert strict_stages["gain"]["water"]["gained"] >= 1
+    for ent in res_strict["entities"].values():
+        prev_rem = None
+        for s in ent["stages"]:
+            curr_rem = {m["key"]: m["remaining"] for m in s["metric_tracker"]}
+            if prev_rem is not None:
+                for m in s["metric_tracker"]:
+                    assert m["before"] == prev_rem[m["key"]]
+                    assert m["before"] - m["deducted"] + m["gained"] == m["remaining"]
+            prev_rem = curr_rem
+
+    r_strict = client.get("/api/v1/projects/smart_heating_platform/cleaning/pipeline?date=2026-11-20&day_mode=strict")
+    assert r_strict.status_code == 200
+    assert r_strict.json()["data"]["day_mode"] == "strict"
+    r_bad_mode = client.get("/api/v1/projects/smart_heating_platform/cleaning/pipeline?date=2026-11-20&day_mode=invalid")
+    assert r_bad_mode.status_code == 400
+
+
+def test_pure_modes_station_and_entity_filtering_and_kpi_alignment():
+    """验证纯净模式(pure_metric)与绝对纯净模式(pure_entity)对无面积、全天停运、倍率保留、部分异常及面积分母对齐规则。"""
+    from backend.projects.smart_heating_platform.services import report_query_service as rqs
+
+    scale_name, (scale_factor, _) = next(iter(rqs.STATION_METER_SCALE_FACTORS.items()))
+    stations_meta = [
+        {"station_id": "S_PURE", "name": "全指标纯净站", "covered_area": 10000.0},
+        {"station_id": "S_SCALE", "name": scale_name, "covered_area": 10000.0},
+        {"station_id": "S_BAD_HEAT", "name": "热耗积分电正常站", "covered_area": 20000.0},
+        {"station_id": "S_NO_AREA", "name": "无面积剔除站", "covered_area": None},
+        {"station_id": "S_SHUTDOWN", "name": "全天停运站", "covered_area": 15000.0},
+    ]
+
+    def _base_row(sid: str, name: str, hr: int, **over):
+        row = {
+            "hr": hr,
+            "biz_hour": datetime(2026, 11, 20, hr, 0, tzinfo=EAST_8),
+            "station_id": sid,
+            "station_name": name,
+            "online": True,
+            "e1_raw": 100.0,
+            "e1_clean": 100.0,
+            "e3_raw": 65.0,
+            "e3_clean": 65.0,
+            "e4_raw": 45.0,
+            "e4_clean": 45.0,
+            "e7_raw": 0.65,
+            "e7_clean": 0.65,
+            "e8_raw": 0.35,
+            "e8_clean": 0.35,
+            "e11_raw": 20.0,
+            "e11_clean": 20.0,
+            "e14_raw": 1.0,
+            "e14_clean": 1.0,
+            "hour_heat_raw_gj": 20.0,
+            "hour_heat_gj": 20.0,
+            "hour_heat_source": "METER_DIFF",
+            "hour_water_t": 1.0,
+            "hour_water_source": "METER_DIFF",
+            "hour_elec_kwh": 50.0,
+            "hour_elec_source": "METER_DIFF",
+            "tot_water_f254": 100.0 + hr,
+            "tot_elec_f253": 200.0 + hr * 50.0,
+            "value_source": "REAL",
+            "fault_tag": None,
+            "covered_area": next(m["covered_area"] for m in stations_meta if m["station_id"] == sid),
+        }
+        row.update(over)
+        return row
+
+    st_day_maps = []
+    for hr in (10, 11):
+        st_day_maps.append(_base_row("S_PURE", "全指标纯净站", hr))
+        st_day_maps.append(
+            _base_row(
+                "S_SCALE",
+                scale_name,
+                hr,
+                hour_heat_raw_gj=20.0,
+                hour_heat_gj=round(20.0 * scale_factor, 4),
+                value_source="MASKED_PREV_HOLD",
+                fault_tag=FAULT_SOFTWARE_DEFECT,
+            )
+        )
+        # S_BAD_HEAT 在 11 时热量退化为瞬时积分且补水坏表，但电耗全天正常（40 <= 52.5 上限）
+        st_day_maps.append(
+            _base_row(
+                "S_BAD_HEAT",
+                "热耗积分电正常站",
+                hr,
+                hour_heat_source="FALLBACK_INTEGRAL_15M" if hr == 11 else "METER_DIFF",
+                hour_water_source="INTEGRAL_15M" if hr == 11 else "METER_DIFF",
+                hour_elec_kwh=40.0,
+                tot_elec_f253=200.0 + hr * 40.0,
+            )
+        )
+        # S_NO_AREA 表计完美但台账无面积 -> 在两种纯净模式均须全站剔除
+        st_day_maps.append(_base_row("S_NO_AREA", "无面积剔除站", hr))
+        # S_SHUTDOWN 全天离线停运 -> 在两种纯净模式均须全站剔除
+        st_day_maps.append(
+            _base_row(
+                "S_SHUTDOWN",
+                "全天停运站",
+                hr,
+                online=False,
+                e1_raw=0.0,
+                e1_clean=0.0,
+                hour_heat_raw_gj=0.0,
+                hour_heat_gj=0.0,
+            )
+        )
+
+    broken_e, broken_w = rqs._detect_broken_meter_stations(
+        st_day_maps,
+        {m["station_id"]: m["covered_area"] for m in stations_meta},
+    )
+    zero_h = rqs._detect_zero_heat_station_days(st_day_maps, use_raw=False)
+    purity = rqs._evaluate_station_day_purity(stations_meta, st_day_maps, broken_e, broken_w, zero_h)
+
+    assert purity["S_PURE"]["all_ok"] is True
+    # 倍率修正保留：热量、电耗、补水、整站均应判为纯净
+    assert purity["S_SCALE"]["heat_ok"] is True
+    assert purity["S_SCALE"]["all_ok"] is True
+    # 热耗/补水部分小时有问题 -> 仅剔除热耗与补水，保留电耗
+    assert purity["S_BAD_HEAT"]["heat_ok"] is False
+    assert purity["S_BAD_HEAT"]["water_ok"] is False
+    assert purity["S_BAD_HEAT"]["elec_ok"] is True
+    assert purity["S_BAD_HEAT"]["all_ok"] is False
+    # 缺面积 & 全天停运 -> 任何纯净模式下均彻底剔除
+    assert purity["S_NO_AREA"]["area_ok"] is False
+    assert purity["S_NO_AREA"]["elec_ok"] is False
+    assert purity["S_NO_AREA"]["all_ok"] is False
+    assert purity["S_SHUTDOWN"]["is_shutdown"] is True
+    assert purity["S_SHUTDOWN"]["elec_ok"] is False
+    assert purity["S_SHUTDOWN"]["all_ok"] is False
+
+    # 验证 pure_metric 聚合：热耗单耗按 S_PURE + S_SCALE 面积 (2万㎡) 为分母；电耗单耗按 S_PURE + S_SCALE + S_BAD_HEAT (4万㎡) 为分母
+    hr10_rows = [r for r in st_day_maps if r["hr"] == 10]
+    metric_stations = []
+    entity_stations = []
+    for r in hr10_rows:
+        st_obj = {
+            "station_id": r["station_id"],
+            "online": r["online"],
+            "covered_area": r["covered_area"],
+            "e1": r["e1_clean"],
+            "e3": r["e3_clean"],
+            "e4": r["e4_clean"],
+            "e7": r["e7_clean"],
+            "e8": r["e8_clean"],
+            "e11": r["e11_clean"],
+            "e14": r["e14_clean"],
+            "hour_heat_gj": r["hour_heat_gj"],
+            "hour_water_t": r["hour_water_t"],
+            "hour_elec_kwh": r["hour_elec_kwh"],
+            "field_notes": {},
+        }
+        pm = rqs._apply_station_row_purity(st_obj, purity[r["station_id"]], "pure_metric")
+        if pm is not None:
+            metric_stations.append(pm)
+        pe = rqs._apply_station_row_purity(st_obj, purity[r["station_id"]], "pure_entity")
+        if pe is not None:
+            entity_stations.append(pe)
+
+    assert [s["station_id"] for s in metric_stations] == ["S_PURE", "S_SCALE", "S_BAD_HEAT"]
+    bad_heat_item = next(s for s in metric_stations if s["station_id"] == "S_BAD_HEAT")
+    assert bad_heat_item["hour_heat_gj"] is None
+    assert bad_heat_item["hour_water_t"] is None
+    assert bad_heat_item["hour_elec_kwh"] == 40.0
+
+    kpi_metric = rqs._compute_weighted_temp_and_kpis(metric_stations, {}, "pure_metric")
+    expected_heat_sum = round(20.0 + 20.0 * scale_factor, 2)
+    assert kpi_metric["hour_heat_gj"] == expected_heat_sum
+    assert kpi_metric["heat_per_wan_gj"] == round(expected_heat_sum / 2.0, 2)  # 仅 2 万㎡
+    assert kpi_metric["hour_elec_kwh"] == 140.0  # 50 + 50 + 40
+    assert kpi_metric["elec_per_wan_kwh"] == 35.0  # 140 / 4.0 万㎡
+
+    assert [s["station_id"] for s in entity_stations] == ["S_PURE", "S_SCALE"]
+    kpi_entity = rqs._compute_weighted_temp_and_kpis(entity_stations, {}, "pure_entity")
+    assert kpi_entity["hour_elec_kwh"] == 100.0
+    assert kpi_entity["elec_per_wan_kwh"] == 50.0  # 100 / 2.0 万㎡
+
+
+def test_pure_modes_upstream_merchant_and_temp_filtering():
+    """验证商业用户、上游热源及居民室温在纯净模式下的同步过滤。"""
+    from backend.projects.smart_heating_platform.services import report_query_service as rqs
+
+    b10 = datetime(2026, 11, 20, 10, 0, tzinfo=EAST_8)
+    b11 = datetime(2026, 11, 20, 11, 0, tzinfo=EAST_8)
+
+    up_rows = [
+        {"biz_hour": b10, "data_zone": "gk_hot", "source_name": "U_GOOD", "display_name": "好点", "temp_raw": 95.0, "temp_clean": 95.0, "pressure_raw": 0.8, "pressure_clean": 0.8, "flow_raw": 100.0, "flow_clean": 100.0, "heat_raw": 50.0, "heat_clean": 50.0, "hour_heat_raw_gj": 50.0, "hour_heat_gj": 50.0, "value_source": "REAL", "fault_tag": None},
+        {"biz_hour": b11, "data_zone": "gk_hot", "source_name": "U_GOOD", "display_name": "好点", "temp_raw": 96.0, "temp_clean": 96.0, "pressure_raw": 0.8, "pressure_clean": 0.8, "flow_raw": 100.0, "flow_clean": 100.0, "heat_raw": 50.0, "heat_clean": 50.0, "hour_heat_raw_gj": 50.0, "hour_heat_gj": 50.0, "value_source": "REAL", "fault_tag": None},
+        {"biz_hour": b10, "data_zone": "gk_hot", "source_name": "U_TEMP_BAD", "display_name": "温坏流好点", "temp_raw": 999.0, "temp_clean": 90.0, "pressure_raw": 0.8, "pressure_clean": 0.8, "flow_raw": 80.0, "flow_clean": 80.0, "heat_raw": 40.0, "heat_clean": 40.0, "hour_heat_raw_gj": 40.0, "hour_heat_gj": 40.0, "value_source": "MASKED_PREV_HOLD", "fault_tag": FAULT_SENSOR_RANGE},
+        {"biz_hour": b11, "data_zone": "gk_hot", "source_name": "U_TEMP_BAD", "display_name": "温坏流好点", "temp_raw": 90.0, "temp_clean": 90.0, "pressure_raw": 0.8, "pressure_clean": 0.8, "flow_raw": 80.0, "flow_clean": 80.0, "heat_raw": 40.0, "heat_clean": 40.0, "hour_heat_raw_gj": 40.0, "hour_heat_gj": 40.0, "value_source": "REAL", "fault_tag": None},
+    ]
+    up_purity = rqs._evaluate_upstream_day_purity(up_rows)
+    assert up_purity[("gk_hot", "U_GOOD")]["all_ok"] is True
+    assert up_purity[("gk_hot", "U_TEMP_BAD")]["temp_ok"] is False
+    assert up_purity[("gk_hot", "U_TEMP_BAD")]["flow_ok"] is True
+    assert up_purity[("gk_hot", "U_TEMP_BAD")]["all_ok"] is False
+
+    mc_rows = [
+        {"biz_hour": b10, "merchant_id": "M_GOOD", "online": True, "is_registered": True, "flow_raw": 5.0, "flow_clean": 5.0, "temp_sup_raw": 60.0, "temp_sup_clean": 60.0, "temp_ret_raw": 45.0, "temp_ret_clean": 45.0, "pres_sup_raw": 0.5, "pres_sup_clean": 0.5, "pres_ret_raw": 0.3, "pres_ret_clean": 0.3, "heat_raw": 1.2, "heat_clean": 1.2, "hour_heat_gj": 1.2, "hour_heat_source": "INTEGRAL_15M", "value_source": "REAL", "fault_tag": None},
+        {"biz_hour": b11, "merchant_id": "M_GOOD", "online": True, "is_registered": True, "flow_raw": 5.0, "flow_clean": 5.0, "temp_sup_raw": 60.0, "temp_sup_clean": 60.0, "temp_ret_raw": 45.0, "temp_ret_clean": 45.0, "pres_sup_raw": 0.5, "pres_sup_clean": 0.5, "pres_ret_raw": 0.3, "pres_ret_clean": 0.3, "heat_raw": 1.2, "heat_clean": 1.2, "hour_heat_gj": 1.2, "hour_heat_source": "INTEGRAL_15M", "value_source": "REAL", "fault_tag": None},
+        {"biz_hour": b10, "merchant_id": "M_HEAT_BAD", "online": True, "is_registered": True, "flow_raw": 5.0, "flow_clean": 5.0, "temp_sup_raw": 60.0, "temp_sup_clean": 60.0, "temp_ret_raw": 45.0, "temp_ret_clean": 45.0, "pres_sup_raw": 0.5, "pres_sup_clean": 0.5, "pres_ret_raw": 0.3, "pres_ret_clean": 0.3, "heat_raw": 99.0, "heat_clean": 1.2, "hour_heat_gj": 1.2, "hour_heat_source": "FALLBACK_INTEGRAL_15M", "value_source": "MASKED_PREV_HOLD", "fault_tag": FAULT_SENSOR_RANGE},
+        {"biz_hour": b11, "merchant_id": "M_HEAT_BAD", "online": True, "is_registered": True, "flow_raw": 5.0, "flow_clean": 5.0, "temp_sup_raw": 60.0, "temp_sup_clean": 60.0, "temp_ret_raw": 45.0, "temp_ret_clean": 45.0, "pres_sup_raw": 0.5, "pres_sup_clean": 0.5, "pres_ret_raw": 0.3, "pres_ret_clean": 0.3, "heat_raw": 1.2, "heat_clean": 1.2, "hour_heat_gj": 1.2, "hour_heat_source": "INTEGRAL_15M", "value_source": "REAL", "fault_tag": None},
+    ]
+    mc_purity = rqs._evaluate_merchant_day_purity(mc_rows)
+    assert mc_purity["M_GOOD"]["all_ok"] is True
+    assert mc_purity["M_HEAT_BAD"]["heat_ok"] is False
+    assert mc_purity["M_HEAT_BAD"]["flow_ok"] is True
+    assert mc_purity["M_HEAT_BAD"]["all_ok"] is False
+
+    td_rows = [
+        {"biz_hour": b10, "temp_device_id": "T_OK", "is_registered": True, "temp_raw": 21.5, "temp_clean": 21.5, "is_online_valid": True},
+        {"biz_hour": b11, "temp_device_id": "T_OK", "is_registered": True, "temp_raw": 21.6, "temp_clean": 21.6, "is_online_valid": True},
+        {"biz_hour": b10, "temp_device_id": "T_BAD", "is_registered": True, "temp_raw": 52.0, "temp_clean": 21.0, "is_online_valid": False},
+        {"biz_hour": b11, "temp_device_id": "T_BAD", "is_registered": True, "temp_raw": 21.0, "temp_clean": 21.0, "is_online_valid": True},
+    ]
+    pure_dids, total_reg = rqs._evaluate_temp_day_purity(td_rows)
+    assert pure_dids == {"T_OK"}
+    assert total_reg == 2

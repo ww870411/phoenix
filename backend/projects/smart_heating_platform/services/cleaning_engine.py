@@ -838,7 +838,7 @@ def clean_station_and_zones(
                     "fault_code": FAULT_HEAT_IMBALANCE,
                     "owner_party": OWNER_RESEARCH,
                     "raw_value_text": f"一网e11={e11_raw:.2f} GJ/h, 二网Σe12={zone_heat_sum:.2f} GJ/h (偏差 {heat_diff_pct:+.1f}%)",
-                    "clean_strategy": "阳面热量强制采用一次网 e11/totJ，隐藏失真二网热量 e12",
+                    "clean_strategy": "正式报表热量强制采用一次网主表底/瞬时热量，忽略失真二网热量",
                     "rule_desc": "一二网热量偏差 |(Σe12 - e11)/e11| > 20%",
                 })
         elif (e11_raw is None or e11_raw == 0.0) and zone_heat_sum > 0.2 and online:
@@ -922,8 +922,8 @@ def clean_temp_device(
             "fault_code": FAULT_SOFTWARE_DEFECT,
             "owner_party": OWNER_UNIVERSITY,
             "raw_value_text": f"未入台账终端 (wd1={temp_raw}℃, 站名={station_name_raw})",
-            "clean_strategy": "阳面统计严格剔除未入台账终端，阴面保留提醒核实",
-            "rule_desc": "/jumin/ 返回终端未在基础台账 2,097 户清单内",
+            "clean_strategy": "正式报表严格剔除未入台账终端，异常监测保留提醒核实",
+            "rule_desc": "居民室温接口返回终端未在基础台账 2,097 户清单内",
         })
 
     if upload_dt is None or (collected_at - upload_dt).total_seconds() > 7 * 86400:
@@ -937,7 +937,7 @@ def clean_temp_device(
             "fault_code": FAULT_COMM_OFFLINE,
             "owner_party": OWNER_RESEARCH,
             "raw_value_text": f"最后上传={raw_item.get('upload_time') or '空'}",
-            "clean_strategy": "从阳面室温均温与达标率中剔除僵尸掉线户",
+            "clean_strategy": "从正式报表室温均温与达标率中剔除僵尸掉线户",
             "rule_desc": "居民测温终端 upload_time 超过 7 天未更新",
         })
 
@@ -952,7 +952,7 @@ def clean_temp_device(
             "fault_code": FAULT_SENSOR_RANGE,
             "owner_party": OWNER_RESEARCH,
             "raw_value_text": f"室温={temp_raw}℃",
-            "clean_strategy": "从阳面均值剔除超限无效室温",
+            "clean_strategy": "从正式报表均值剔除超限无效室温",
             "rule_desc": "居民室温 <=5℃ 或 >40℃ 或为空",
         })
 
@@ -1029,8 +1029,8 @@ def clean_merchant_point(
             "fault_code": FAULT_SOFTWARE_DEFECT,
             "owner_party": OWNER_UNIVERSITY,
             "raw_value_text": f"未入台账商业户 (瞬时热量={heat_raw} GJ/h, 流量={flow_raw} t/h)",
-            "clean_strategy": "阳面商业小时报表剔除测试/未入账商户，阴面保留提醒核实",
-            "rule_desc": "/get_sh_data/ 返回商户未在标准 464 户基础台账内",
+            "clean_strategy": "正式商业小时报表剔除测试/未入账商户，异常监测保留提醒核实",
+            "rule_desc": "商业用户接口返回商户未在标准 464 户基础台账内",
         })
         return {
             "merchant_id": None,

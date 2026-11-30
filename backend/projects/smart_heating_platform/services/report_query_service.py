@@ -396,12 +396,455 @@ def _pack_agg_anomaly(note_list: Sequence[str]) -> Optional[Dict[str, Any]]:
     }
 
 
+VALID_REPORT_MODES: Tuple[str, ...] = ("clean", "raw", "pure_metric", "pure_entity")
+
+
+def _normalize_report_mode(mode: Optional[str]) -> str:
+    """统一归一化报告查询与导出口径（clean | raw | pure_metric | pure_entity）。"""
+    m = str(mode or "clean").strip().lower()
+    return m if m in VALID_REPORT_MODES else "clean"
+
+
+def _row_hour_key(row: Dict[str, Any]) -> Any:
+    bh = row.get("biz_hour")
+    if bh is not None:
+        return bh
+    return row.get("hr")
+
+
+def _evaluate_station_day_purity(
+    stations_meta: Sequence[Dict[str, Any]],
+    st_day_maps: Sequence[Dict[str, Any]],
+    broken_elec_notes: Optional[Dict[str, str]] = None,
+    broken_water_notes: Optional[Dict[str, str]] = None,
+    day_zero_heat_notes: Optional[Dict[str, str]] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """
+    评估选定日（或班次窗口）内每座换热站的逐指标纯净度与整站纯净度。
+
+    用户业务口径约束：
+    1. 缺建筑面积（covered_area 为空或 <= 0）在任何纯净模式下均整站剔除；
+    2. 已知热表固定倍率换算（STATION_METER_SCALE_FACTORS）视作正常表底差并保留；
+    3. 全天停运或持续离线站（全天无在线运行或全天流量/耗热均零）在任何纯净模式下均整站剔除；
+    4. 只要某指标在当日全网已采小时中任一小时发生缺数、离线、积分替代、跳变/越限/冻结死值，该指标即判为不纯净。
+    """
+    broken_elec = broken_elec_notes or {}
+    broken_water = broken_water_notes or {}
+    zero_heat = day_zero_heat_notes or {}
+
+    system_hours = {
+        _row_hour_key(r)
+        for r in st_day_maps
+        if _row_hour_key(r) is not None and str(r.get("value_source") or "") != "SOURCE_EMPTY"
+    }
+    rows_by_sid: Dict[str, List[Dict[str, Any]]] = {}
+    for r in st_day_maps:
+        sid = r.get("station_id")
+        if sid:
+            rows_by_sid.setdefault(str(sid), []).append(r)
+
+    result: Dict[str, Dict[str, Any]] = {}
+    for sm in stations_meta:
+        sid = str(sm["station_id"])
+        sname = str(sm.get("name") or sid)
+        area = _f(sm.get("covered_area"))
+        area_ok = area is not None and area > 0.0
+        srows = rows_by_sid.get(sid, [])
+
+        present_hours = {
+            _row_hour_key(r)
+            for r in srows
+            if _row_hour_key(r) is not None and str(r.get("value_source") or "") != "SOURCE_EMPTY"
+        }
+        all_hours_present = bool(system_hours) and system_hours.issubset(present_hours)
+
+        any_online = any(bool(r.get("online")) for r in srows)
+        all_zero_flow = bool(srows) and all((_f(r.get("e1_clean")) or 0.0) <= 0.05 for r in srows)
+        all_zero_heat = bool(srows) and all((_f(r.get("hour_heat_gj")) or 0.0) <= 0.01 for r in srows)
+        is_shutdown = (not srows) or (not any_online) or (all_zero_flow and all_zero_heat)
+
+        if not area_ok or is_shutdown:
+            result[sid] = {
+                "area_ok": area_ok,
+                "is_shutdown": is_shutdown,
+                "heat_ok": False,
+                "water_ok": False,
+                "elec_ok": False,
+                "flow_ok": False,
+                "temp_cond_ok": False,
+                "pres_ok": False,
+                "all_ok": False,
+            }
+            continue
+
+        heat_ok = all_hours_present and (sid not in zero_heat)
+        water_ok = all_hours_present and (sid not in broken_water)
+        elec_ok = all_hours_present and (sid not in broken_elec)
+        flow_ok = all_hours_present
+        temp_cond_ok = all_hours_present
+        pres_ok = all_hours_present
+        elec_day_sum = 0.0
+
+        for r in srows:
+            tags = {t.strip() for t in str(r.get("fault_tag") or "").split(",") if t.strip()}
+            val_src = str(r.get("value_source") or "")
+            is_online = bool(r.get("online"))
+            is_scale_only = _is_scale_only_heat_diff(r, sname)
+
+            # 1) 热耗指标：必须全部采用累计热表差值 METER_DIFF（保留已知倍率换算），无挂零/跳表/缺失/瞬热替代
+            if heat_ok:
+                h_src = str(r.get("hour_heat_source") or "")
+                hg_clean = _f(r.get("hour_heat_gj"))
+                hg_raw = _f(r.get("hour_heat_raw_gj"))
+                e11_raw = _f(r.get("e11_raw"))
+                e11_clean = _f(r.get("e11_clean"))
+                hr_heat_diff = _num_differs(hg_raw, hg_clean, tol=0.5) and not is_scale_only
+                e11_diff = _num_differs(e11_raw, e11_clean, tol=0.5)
+                bad_src = val_src in ("OFFLINE_PERMANENT", "SOURCE_EMPTY", "INTERP_TEMP_OFFLINE") or (
+                    val_src == "MASKED_PREV_HOLD" and not is_scale_only and e11_diff
+                )
+                if (
+                    (not is_online)
+                    or hg_clean is None
+                    or h_src != "METER_DIFF"
+                    or e11_clean is None
+                    or hr_heat_diff
+                    or e11_diff
+                    or bad_src
+                    or bool({"HEAT_METER_ZERO", "METER_JUMP", "HEAT_SPIKE", "COMM_OFFLINE"} & tags)
+                ):
+                    heat_ok = False
+
+            # 2) 补水指标：必须累计水表差值 METER_DIFF，无锯齿坏表/溢出/瞬时补水跳变纠偏
+            if water_ok:
+                hw = _f(r.get("hour_water_t"))
+                w_src = r.get("hour_water_source")
+                tot_w = _f(r.get("tot_water_f254"))
+                e14_diff = _num_differs(r.get("e14_raw"), r.get("e14_clean"), tol=0.5)
+                w_src_ok = (w_src == "METER_DIFF") if w_src not in (None, "") else (tot_w is not None)
+                if (
+                    hw is None
+                    or (not w_src_ok)
+                    or (tot_w is not None and tot_w >= 9.9e8)
+                    or e14_diff
+                ):
+                    water_ok = False
+
+            # 3) 电耗指标：必须累计电表差值 METER_DIFF 且非恒零冻结/溢出/锯齿坏表
+            if elec_ok:
+                he = _f(r.get("hour_elec_kwh"))
+                e_src = r.get("hour_elec_source")
+                tot_e = _f(r.get("tot_elec_f253"))
+                e_src_ok = (e_src == "METER_DIFF") if e_src not in (None, "") else (tot_e is not None)
+                if he is None or (not e_src_ok) or (tot_e is not None and tot_e >= 9.9e8):
+                    elec_ok = False
+                else:
+                    elec_day_sum += he
+
+            # 4) 一次网流量 / 供回温 / 供回压工况指标
+            bad_sensor_src = val_src in ("OFFLINE_PERMANENT", "SOURCE_EMPTY", "INTERP_TEMP_OFFLINE")
+            if flow_ok:
+                e1c = _f(r.get("e1_clean"))
+                if (
+                    (not is_online)
+                    or ("COMM_OFFLINE" in tags)
+                    or bad_sensor_src
+                    or e1c is None
+                    or _num_differs(r.get("e1_raw"), e1c, tol=0.5)
+                ):
+                    flow_ok = False
+
+            if temp_cond_ok:
+                e3c = _f(r.get("e3_clean"))
+                e4c = _f(r.get("e4_clean"))
+                if (
+                    (not is_online)
+                    or ("COMM_OFFLINE" in tags)
+                    or ("TEMP_INVERSION" in tags)
+                    or bad_sensor_src
+                    or e3c is None
+                    or e4c is None
+                    or _num_differs(r.get("e3_raw"), e3c, tol=0.5)
+                    or _num_differs(r.get("e4_raw"), e4c, tol=0.5)
+                ):
+                    temp_cond_ok = False
+
+            if pres_ok:
+                e7c = _f(r.get("e7_clean"))
+                e8c = _f(r.get("e8_clean"))
+                if (
+                    (not is_online)
+                    or ("COMM_OFFLINE" in tags)
+                    or bad_sensor_src
+                    or e7c is None
+                    or e8c is None
+                    or _num_differs(r.get("e7_raw"), e7c, tol=0.05)
+                    or _num_differs(r.get("e8_raw"), e8c, tol=0.05)
+                ):
+                    pres_ok = False
+
+        if elec_ok and elec_day_sum <= 0.0:
+            elec_ok = False
+
+        all_ok = area_ok and (not is_shutdown) and heat_ok and water_ok and elec_ok and flow_ok and temp_cond_ok and pres_ok
+        result[sid] = {
+            "area_ok": area_ok,
+            "is_shutdown": is_shutdown,
+            "heat_ok": heat_ok,
+            "water_ok": water_ok,
+            "elec_ok": elec_ok,
+            "flow_ok": flow_ok,
+            "temp_cond_ok": temp_cond_ok,
+            "pres_ok": pres_ok,
+            "all_ok": all_ok,
+        }
+    return result
+
+
+def _evaluate_upstream_day_purity(
+    up_day_rows: Sequence[Dict[str, Any]],
+) -> Dict[Tuple[str, str], Dict[str, bool]]:
+    """评估上游热源/首站/网口各测点当日各指标与整点纯净度。"""
+    system_hours = {
+        _row_hour_key(r)
+        for r in up_day_rows
+        if _row_hour_key(r) is not None and str(r.get("value_source") or "") != "SOURCE_EMPTY"
+    }
+    rows_by_uk: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    for r in up_day_rows:
+        uk = (str(r.get("data_zone") or ""), str(r.get("source_name") or ""))
+        rows_by_uk.setdefault(uk, []).append(r)
+
+    result: Dict[Tuple[str, str], Dict[str, bool]] = {}
+    for uk, urows in rows_by_uk.items():
+        present_hours = {
+            _row_hour_key(r)
+            for r in urows
+            if _row_hour_key(r) is not None and str(r.get("value_source") or "") != "SOURCE_EMPTY"
+        }
+        all_hours_present = bool(system_hours) and system_hours.issubset(present_hours)
+        temp_ok = all_hours_present
+        pres_ok = all_hours_present
+        flow_ok = all_hours_present
+        heat_ok = all_hours_present
+        comm_ok = all_hours_present
+
+        for r in urows:
+            val_src = str(r.get("value_source") or "")
+            tags = {t.strip() for t in str(r.get("fault_tag") or "").split(",") if t.strip()}
+            bad_src = val_src in ("SOURCE_EMPTY", "OFFLINE_PERMANENT", "INTERP_TEMP_OFFLINE")
+            if bad_src or ("COMM_OFFLINE" in tags):
+                comm_ok = False
+                temp_ok = pres_ok = flow_ok = heat_ok = False
+                break
+            if temp_ok and (_f(r.get("temp_clean")) is None or _num_differs(r.get("temp_raw"), r.get("temp_clean"), tol=0.5)):
+                temp_ok = False
+            if pres_ok and (_f(r.get("pressure_clean")) is None or _num_differs(r.get("pressure_raw"), r.get("pressure_clean"), tol=0.05)):
+                pres_ok = False
+            if flow_ok and (_f(r.get("flow_clean")) is None or _num_differs(r.get("flow_raw"), r.get("flow_clean"), tol=0.5)):
+                flow_ok = False
+            is_cum = "累计" in str(r.get("display_name") or r.get("source_name") or "")
+            if heat_ok:
+                hc = _f(r.get("heat_clean"))
+                hh = _f(r.get("hour_heat_gj"))
+                if (hc is None and hh is None) or (
+                    not is_cum and (
+                        _num_differs(r.get("heat_raw"), hc, tol=1.0)
+                        or _num_differs(r.get("hour_heat_raw_gj"), hh, tol=1.0)
+                    )
+                ):
+                    heat_ok = False
+
+        all_ok = comm_ok and temp_ok and pres_ok and flow_ok and heat_ok
+        result[uk] = {
+            "temp_ok": temp_ok,
+            "pres_ok": pres_ok,
+            "flow_ok": flow_ok,
+            "heat_ok": heat_ok,
+            "all_ok": all_ok,
+        }
+    return result
+
+
+def _evaluate_merchant_day_purity(
+    mc_day_rows: Sequence[Dict[str, Any]],
+) -> Dict[str, Dict[str, bool]]:
+    """评估商业用户（已入台账）当日各指标与整户纯净度。"""
+    system_hours = {
+        _row_hour_key(r)
+        for r in mc_day_rows
+        if _row_hour_key(r) is not None
+        and r.get("is_registered") is not False
+        and str(r.get("value_source") or "") != "SOURCE_EMPTY"
+    }
+    rows_by_mid: Dict[str, List[Dict[str, Any]]] = {}
+    for r in mc_day_rows:
+        if r.get("is_registered") is False:
+            continue
+        mid = r.get("merchant_id")
+        if mid:
+            rows_by_mid.setdefault(str(mid), []).append(r)
+
+    result: Dict[str, Dict[str, bool]] = {}
+    for mid, mrows in rows_by_mid.items():
+        present_hours = {
+            _row_hour_key(r)
+            for r in mrows
+            if _row_hour_key(r) is not None and str(r.get("value_source") or "") != "SOURCE_EMPTY"
+        }
+        all_hours_present = bool(system_hours) and system_hours.issubset(present_hours)
+        flow_ok = all_hours_present
+        heat_ok = all_hours_present
+        temp_ok = all_hours_present
+        pres_ok = all_hours_present
+        online_ok = all_hours_present
+
+        for r in mrows:
+            val_src = str(r.get("value_source") or "")
+            tags = {t.strip() for t in str(r.get("fault_tag") or "").split(",") if t.strip()}
+            is_on = True if r.get("online") is None else bool(r.get("online"))
+            bad_src = val_src in ("SOURCE_EMPTY", "OFFLINE_PERMANENT", "INTERP_TEMP_OFFLINE")
+            if (not is_on) or bad_src or ("COMM_OFFLINE" in tags):
+                online_ok = False
+                flow_ok = heat_ok = temp_ok = pres_ok = False
+                break
+            if flow_ok and (
+                _f(r.get("flow_clean")) is None
+                or _num_differs(r.get("flow_raw"), r.get("flow_clean"), tol=0.5)
+            ):
+                flow_ok = False
+            h_src = str(r.get("hour_heat_source") or "")
+            if heat_ok and (
+                _f(r.get("heat_clean")) is None
+                or _f(r.get("hour_heat_gj")) is None
+                or h_src in ("FALLBACK_INTEGRAL_15M", "MASKED_PREV_HOLD", "NONE", "SOURCE_EMPTY")
+                or _num_differs(r.get("heat_raw"), r.get("heat_clean"), tol=0.5)
+            ):
+                heat_ok = False
+            if temp_ok and (
+                _f(r.get("temp_sup_clean")) is None
+                or _f(r.get("temp_ret_clean")) is None
+                or _num_differs(r.get("temp_sup_raw"), r.get("temp_sup_clean"), tol=0.5)
+                or _num_differs(r.get("temp_ret_raw"), r.get("temp_ret_clean"), tol=0.5)
+            ):
+                temp_ok = False
+            if pres_ok and (
+                _f(r.get("pres_sup_clean")) is None
+                or _f(r.get("pres_ret_clean")) is None
+                or _num_differs(r.get("pres_sup_raw"), r.get("pres_sup_clean"), tol=0.05)
+                or _num_differs(r.get("pres_ret_raw"), r.get("pres_ret_clean"), tol=0.05)
+            ):
+                pres_ok = False
+
+        all_ok = online_ok and flow_ok and heat_ok and temp_ok and pres_ok
+        result[mid] = {
+            "flow_ok": flow_ok,
+            "heat_ok": heat_ok,
+            "temp_ok": temp_ok,
+            "pres_ok": pres_ok,
+            "all_ok": all_ok,
+        }
+    return result
+
+
+def _evaluate_temp_day_purity(
+    temp_day_rows: Sequence[Dict[str, Any]],
+) -> Tuple[set[str], int]:
+    """返回当日全量已采室温断面中始终合法纯净的测温终端 ID 集合。"""
+    system_hours = {
+        _row_hour_key(r)
+        for r in temp_day_rows
+        if _row_hour_key(r) is not None and bool(r.get("is_online_valid")) and r.get("is_registered") is not False
+    }
+    rows_by_did: Dict[str, List[Dict[str, Any]]] = {}
+    all_reg_dids: set[str] = set()
+    for r in temp_day_rows:
+        did = str(r.get("temp_device_id") or "")
+        if not did:
+            continue
+        if r.get("is_registered") is not False:
+            all_reg_dids.add(did)
+        rows_by_did.setdefault(did, []).append(r)
+
+    pure_dids: set[str] = set()
+    for did, drows in rows_by_did.items():
+        if system_hours and not system_hours.issubset({_row_hour_key(r) for r in drows if _row_hour_key(r) is not None}):
+            continue
+        ok = True
+        for r in drows:
+            tc = _f(r.get("temp_clean"))
+            tr = _f(r.get("temp_raw"))
+            if (
+                r.get("is_registered") is False
+                or (not bool(r.get("is_online_valid")))
+                or tc is None
+                or tc < 10.0
+                or tc > 35.0
+                or _num_differs(tr, tc, tol=0.1)
+            ):
+                ok = False
+                break
+        if ok:
+            pure_dids.add(did)
+    return pure_dids, len(all_reg_dids)
+
+
+def _apply_station_row_purity(
+    station_item: Dict[str, Any],
+    purity: Dict[str, Any],
+    mode: str,
+) -> Optional[Dict[str, Any]]:
+    """按纯净模式对单座换热站行记录执行指标掩码或整站剔除。"""
+    norm_mode = _normalize_report_mode(mode)
+    if norm_mode not in ("pure_metric", "pure_entity"):
+        return station_item
+    if norm_mode == "pure_entity":
+        return station_item if purity.get("all_ok") else None
+
+    if not purity.get("area_ok") or purity.get("is_shutdown"):
+        return None
+    if not (
+        purity.get("heat_ok")
+        or purity.get("water_ok")
+        or purity.get("elec_ok")
+        or purity.get("flow_ok")
+        or purity.get("temp_cond_ok")
+        or purity.get("pres_ok")
+    ):
+        return None
+
+    item = dict(station_item)
+    if not purity.get("heat_ok"):
+        item["hour_heat_gj"] = None
+        item["hour_heat_raw_gj"] = None
+        item["e11"] = None
+        item["heat_index_wm2"] = None
+    if not purity.get("water_ok"):
+        item["hour_water_t"] = None
+        item["e14"] = None
+    if not purity.get("elec_ok"):
+        item["hour_elec_kwh"] = None
+        item["elec_per_wan_kwh"] = None
+    if not purity.get("flow_ok"):
+        item["e1"] = None
+    if not purity.get("temp_cond_ok"):
+        item["e3"] = None
+        item["e4"] = None
+    if not purity.get("pres_ok"):
+        item["e7"] = None
+        item["e8"] = None
+    return item
+
+
 def _compute_weighted_temp_and_kpis(
     stations: List[Dict[str, Any]],
     temps_by_station: Dict[str, List[float]],
     mode: str,
 ) -> Dict[str, Any]:
     """按统一口径聚合一组换热站与居民室温的核心指标（用于全网及四大分组），并传递各指标受异常修正的影响标注。"""
+    norm_mode = _normalize_report_mode(mode)
+    is_pure_metric = norm_mode == "pure_metric"
+
     total_stations = len(stations)
     online_stations = sum(1 for s in stations if s.get("online"))
     area_m2 = sum((s.get("covered_area") or 0.0) for s in stations)
@@ -411,6 +854,10 @@ def _compute_weighted_temp_and_kpis(
     instant_load_gjh = 0.0
     hour_water_t = 0.0
     hour_elec_kwh = 0.0
+    heat_area_m2 = 0.0
+    load_area_m2 = 0.0
+    water_area_m2 = 0.0
+    elec_area_m2 = 0.0
     has_heat = False
     has_load = False
     has_water = False
@@ -440,6 +887,7 @@ def _compute_weighted_temp_and_kpis(
         if fn.get("e3_e4"):
             temp_anom_notes.append(fn["e3_e4"])
 
+        st_area = s.get("covered_area") or 0.0
         e1 = s.get("e1")
         e3 = s.get("e3")
         e4 = s.get("e4")
@@ -452,18 +900,23 @@ def _compute_weighted_temp_and_kpis(
 
         if hg is not None:
             hour_heat_gj += hg
+            heat_area_m2 += st_area
             has_heat = True
         if e11 is not None:
             instant_load_gjh += e11
+            load_area_m2 += st_area
             has_load = True
         if hw is not None:
             hour_water_t += hw
+            water_area_m2 += st_area
             has_water = True
         elif e14 is not None:
             hour_water_t += e14
+            water_area_m2 += st_area
             has_water = True
         if he is not None:
             hour_elec_kwh += he
+            elec_area_m2 += st_area
             has_elec = True
 
         w = e1 if (e1 is not None and e1 > 0.0) else 0.0
@@ -479,16 +932,21 @@ def _compute_weighted_temp_and_kpis(
         temp_vals.extend(temps_by_station.get(s["station_id"], []))
 
     area_wan = area_m2 / 10000.0 if area_m2 > 0 else 0.0
+    eff_load_area_m2 = load_area_m2 if is_pure_metric else area_m2
+    eff_heat_area_wan = (heat_area_m2 / 10000.0) if is_pure_metric else area_wan
+    eff_water_area_wan = (water_area_m2 / 10000.0) if is_pure_metric else area_wan
+    eff_elec_area_wan = (elec_area_m2 / 10000.0) if is_pure_metric else area_wan
+
     avg_sup = (sup_w_sum / sup_flow_sum) if sup_flow_sum > 0 else None
     avg_ret = (ret_w_sum / ret_flow_sum) if ret_flow_sum > 0 else None
     avg_diff = (avg_sup - avg_ret) if (avg_sup is not None and avg_ret is not None) else None
     avg_pres_ret = (sum(pres_ret_vals) / len(pres_ret_vals)) if pres_ret_vals else None
 
     # 1 GJ/h = 277,777.78 W
-    heat_index_wm2 = (instant_load_gjh * 277777.78 / area_m2) if (has_load and area_m2 > 0) else None
-    heat_per_wan = (hour_heat_gj / area_wan) if (has_heat and area_wan > 0) else None
-    water_per_wan = (hour_water_t / area_wan) if (has_water and area_wan > 0) else None
-    elec_per_wan = (hour_elec_kwh / area_wan) if (has_elec and area_wan > 0) else None
+    heat_index_wm2 = (instant_load_gjh * 277777.78 / eff_load_area_m2) if (has_load and eff_load_area_m2 > 0) else None
+    heat_per_wan = (hour_heat_gj / eff_heat_area_wan) if (has_heat and eff_heat_area_wan > 0) else None
+    water_per_wan = (hour_water_t / eff_water_area_wan) if (has_water and eff_water_area_wan > 0) else None
+    elec_per_wan = (hour_elec_kwh / eff_elec_area_wan) if (has_elec and eff_elec_area_wan > 0) else None
 
     avg_room_temp = (sum(temp_vals) / len(temp_vals)) if temp_vals else None
     pass_rate = (sum(1 for t in temp_vals if t >= 18.0) / len(temp_vals) * 100.0) if temp_vals else None
@@ -562,9 +1020,12 @@ def _build_trend_24h_from_rows(
     outdoor_24h: Dict[int, float],
     mode: str,
     temp_24h_map: Optional[Dict[int, Optional[float]]] = None,
+    purity_by_sid: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """根据一批站-小时记录聚合 24 小时柱形/折线趋势，并保留突发跳变标注。"""
-    use_raw = str(mode).lower() == "raw"
+    norm_mode = _normalize_report_mode(mode)
+    use_raw = norm_mode == "raw"
+    is_pure_mode = norm_mode in ("pure_metric", "pure_entity")
     st_day_counts = _count_station_day_anomalies(
         st_day_maps,
         lambda rm: rm.get("station_name") or rm.get("station_id"),
@@ -577,7 +1038,7 @@ def _build_trend_24h_from_rows(
             row_map,
             str(row_map.get("station_name") or sid),
             day_counts=st_day_counts.get(sid),
-            mode=mode,
+            mode=norm_mode,
         )
         hr_water = None if sid in broken_water_notes else _f(row_map["hour_water_t"])
         hr_elec = None if sid in broken_elec_notes else _f(row_map.get("hour_elec_kwh"))
@@ -585,7 +1046,7 @@ def _build_trend_24h_from_rows(
             fn["e14"] = f"{row_map.get('station_name') or sid}: {broken_water_notes[sid]}"
         if sid in broken_elec_notes:
             fn["hour_elec_kwh"] = f"{row_map.get('station_name') or sid}: {broken_elec_notes[sid]}"
-        day_bucket[int(row_map["hr"])].append({
+        item: Optional[Dict[str, Any]] = {
             "station_id": sid,
             "online": row_map["online"],
             "covered_area": _f(row_map["covered_area"]),
@@ -602,13 +1063,18 @@ def _build_trend_24h_from_rows(
             "hour_water_t": hr_water,
             "hour_elec_kwh": hr_elec,
             "field_notes": fn,
-        })
+        }
+        if is_pure_mode and purity_by_sid is not None:
+            item = _apply_station_row_purity(item, purity_by_sid.get(sid, {}), norm_mode)
+            if item is None:
+                continue
+        day_bucket[int(row_map["hr"])].append(item)
 
     trend_24h: List[Dict[str, Any]] = []
     temp_map = temp_24h_map or {}
     for h in range(24):
         items = day_bucket[h]
-        k = _compute_weighted_temp_and_kpis(items, {}, mode) if items else {}
+        k = _compute_weighted_temp_and_kpis(items, {}, norm_mode) if items else {}
         trend_24h.append({
             "hour": h,
             "label": f"{h:02d}:00",
@@ -656,10 +1122,12 @@ def _resolve_latest_available_biz_hour(
 
 
 def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode: str = "clean") -> Dict[str, Any]:
-    """构建【界面一：阳面逐小时精细化运行报告】全量数据载荷。"""
+    """构建【界面一：阳面逐小时精细化运行报告】全量数据载荷（支持 clean / raw / pure_metric / pure_entity）。"""
     ensure_smart_heating_fact_tables()
     now_e8 = datetime.now(EAST_8)
-    use_raw = str(mode).lower() == "raw"
+    norm_mode = _normalize_report_mode(mode)
+    use_raw = norm_mode == "raw"
+    is_pure_mode = norm_mode in ("pure_metric", "pure_entity")
 
     with engine.connect() as conn:
         if target_date_str is None and hour is None:
@@ -705,15 +1173,16 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
             ).fetchall()
         ]
 
-        # 2. 当天 24 小时全网趋势聚合 (供趋势折线图与时间轴状态条)
+        # 2. 当天 24 小时全网趋势聚合 (供趋势折线图、时间轴状态条及纯净模式全天检查)
         st_day_rows = conn.execute(
             text(
-                "SELECT EXTRACT(HOUR FROM (f.biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
+                "SELECT f.biz_hour, EXTRACT(HOUR FROM (f.biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
                 "f.station_id, hs.name AS station_name, f.online, f.e1_raw, f.e1_clean, f.e3_raw, f.e3_clean, "
                 "f.e4_raw, f.e4_clean, f.e7_raw, f.e7_clean, f.e8_raw, f.e8_clean, "
                 "f.e11_raw, f.e11_clean, f.e14_raw, f.e14_clean, "
-                "f.hour_heat_raw_gj, f.hour_heat_gj, f.hour_heat_source, f.hour_water_t, f.hour_elec_kwh, "
-                "f.tot_water_f254, f.tot_elec_f253, f.value_source, f.fault_tag, hs.covered_area "
+                "f.hour_heat_raw_gj, f.hour_heat_gj, f.hour_heat_source, f.hour_water_t, f.hour_water_source, "
+                "f.hour_elec_kwh, f.hour_elec_source, f.tot_water_f254, f.tot_elec_f253, f.value_source, "
+                "f.fault_tag, hs.covered_area "
                 "FROM smart_heating_platform.fact_station_hourly f "
                 "JOIN smart_heating_platform.dict_heating_station hs ON f.station_id = hs.station_id "
                 "WHERE f.biz_hour >= :ds AND f.biz_hour < :de"
@@ -721,17 +1190,33 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
             {"ds": day_start, "de": day_end},
         ).fetchall()
 
-        temp_day_rows = conn.execute(
-            text(
-                "SELECT EXTRACT(HOUR FROM (biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
-                "AVG(temp_clean) AS avg_temp, COUNT(*) AS cnt "
-                "FROM smart_heating_platform.fact_temp_hourly "
-                "WHERE biz_hour >= :ds AND biz_hour < :de AND is_online_valid IS TRUE "
-                "GROUP BY 1"
-            ),
-            {"ds": day_start, "de": day_end},
-        ).fetchall()
-        temp_24h_map = {int(r.hr): _round(_f(r.avg_temp), 2) for r in temp_day_rows}
+        temp_day_all_rows: List[Dict[str, Any]] = []
+        if is_pure_mode:
+            temp_day_all_rows = [
+                dict(r._mapping)
+                for r in conn.execute(
+                    text(
+                        "SELECT biz_hour, EXTRACT(HOUR FROM (biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
+                        "temp_device_id, station_id, is_registered, temp_raw, temp_clean, is_online_valid "
+                        "FROM smart_heating_platform.fact_temp_hourly "
+                        "WHERE biz_hour >= :ds AND biz_hour < :de"
+                    ),
+                    {"ds": day_start, "de": day_end},
+                ).fetchall()
+            ]
+            temp_24h_map = {}
+        else:
+            temp_day_rows = conn.execute(
+                text(
+                    "SELECT EXTRACT(HOUR FROM (biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
+                    "AVG(temp_clean) AS avg_temp, COUNT(*) AS cnt "
+                    "FROM smart_heating_platform.fact_temp_hourly "
+                    "WHERE biz_hour >= :ds AND biz_hour < :de AND is_online_valid IS TRUE "
+                    "GROUP BY 1"
+                ),
+                {"ds": day_start, "de": day_end},
+            ).fetchall()
+            temp_24h_map = {int(r.hr): _round(_f(r.avg_temp), 2) for r in temp_day_rows}
 
         # 3. 选中小时的站、上游、室温、运行日志（已停用二次网分区统计）
         st_hour_map = {
@@ -783,55 +1268,66 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
                 {"bh": biz_hour},
             ).fetchall()
         ]
-        # 统计当天上游与商业户各测点出现非单位折算越限的小时数，区分“突发跳变”与“全天长期坏表”
+        # 统计当天上游与商业户各测点全天记录，兼顾突发跳变统计与纯净模式全天核验
+        up_day_rows_raw = [
+            dict(r._mapping)
+            for r in conn.execute(
+                text(
+                    "SELECT biz_hour, data_zone, source_name, display_name, temp_raw, temp_clean, "
+                    "pressure_raw, pressure_clean, flow_raw, flow_clean, heat_raw, heat_clean, "
+                    "hour_heat_raw_gj, hour_heat_gj, value_source, fault_tag "
+                    "FROM smart_heating_platform.fact_upstream_hourly "
+                    "WHERE biz_hour >= :ds AND biz_hour < :de"
+                ),
+                {"ds": day_start, "de": day_end},
+            ).fetchall()
+        ]
         up_day_counts: Dict[Tuple[str, str], Dict[str, int]] = {}
-        for ur in conn.execute(
-            text(
-                "SELECT data_zone, source_name, display_name, temp_raw, temp_clean, pressure_raw, pressure_clean, "
-                "heat_raw, heat_clean, hour_heat_raw_gj, hour_heat_gj "
-                "FROM smart_heating_platform.fact_upstream_hourly "
-                "WHERE biz_hour >= :ds AND biz_hour < :de"
-            ),
-            {"ds": day_start, "de": day_end},
-        ).fetchall():
-            uk = (str(ur.data_zone), str(ur.source_name))
+        for ur in up_day_rows_raw:
+            uk = (str(ur["data_zone"]), str(ur["source_name"]))
             uc = up_day_counts.setdefault(uk, {"temp": 0, "pres": 0, "heat": 0})
-            if _num_differs(ur.temp_raw, ur.temp_clean, tol=0.5):
+            if _num_differs(ur.get("temp_raw"), ur.get("temp_clean"), tol=0.5):
                 uc["temp"] += 1
-            if _num_differs(ur.pressure_raw, ur.pressure_clean, tol=0.05):
+            if _num_differs(ur.get("pressure_raw"), ur.get("pressure_clean"), tol=0.05):
                 uc["pres"] += 1
-            if "累计" not in str(ur.display_name or ur.source_name or "") and (
-                _num_differs(ur.heat_raw, ur.heat_clean, tol=1.0)
-                or _num_differs(ur.hour_heat_raw_gj, ur.hour_heat_gj, tol=1.0)
+            if "累计" not in str(ur.get("display_name") or ur.get("source_name") or "") and (
+                _num_differs(ur.get("heat_raw"), ur.get("heat_clean"), tol=1.0)
+                or _num_differs(ur.get("hour_heat_raw_gj"), ur.get("hour_heat_gj"), tol=1.0)
             ):
                 uc["heat"] += 1
 
+        mc_day_rows_raw = [
+            dict(r._mapping)
+            for r in conn.execute(
+                text(
+                    "SELECT f.biz_hour, f.merchant_id, m.rdry, f.online, f.is_registered, "
+                    "f.flow_raw, f.flow_clean, f.temp_sup_raw, f.temp_sup_clean, "
+                    "f.temp_ret_raw, f.temp_ret_clean, f.pres_sup_raw, f.pres_sup_clean, "
+                    "f.pres_ret_raw, f.pres_ret_clean, f.heat_raw, f.heat_clean, "
+                    "f.hour_heat_gj, f.hour_heat_source, f.value_source, f.fault_tag "
+                    "FROM smart_heating_platform.fact_merchant_hourly f "
+                    "JOIN smart_heating_platform.dict_merchant m ON f.merchant_id = m.merchant_id "
+                    "WHERE f.biz_hour >= :ds AND f.biz_hour < :de AND f.is_registered IS TRUE"
+                ),
+                {"ds": day_start, "de": day_end},
+            ).fetchall()
+        ]
         mc_day_counts: Dict[str, Dict[str, int]] = {}
-        for mr in conn.execute(
-            text(
-                "SELECT f.merchant_id, m.rdry, f.flow_raw, f.flow_clean, f.temp_sup_raw, f.temp_sup_clean, "
-                "f.temp_ret_raw, f.temp_ret_clean, f.pres_sup_raw, f.pres_sup_clean, "
-                "f.pres_ret_raw, f.pres_ret_clean, f.heat_raw, f.heat_clean "
-                "FROM smart_heating_platform.fact_merchant_hourly f "
-                "JOIN smart_heating_platform.dict_merchant m ON f.merchant_id = m.merchant_id "
-                "WHERE f.biz_hour >= :ds AND f.biz_hour < :de AND f.is_registered IS TRUE"
-            ),
-            {"ds": day_start, "de": day_end},
-        ).fetchall():
-            if str(mr.rdry or "").strip() == "蒸汽":
+        for mr in mc_day_rows_raw:
+            if str(mr.get("rdry") or "").strip() == "蒸汽":
                 continue
-            mc = mc_day_counts.setdefault(mr.merchant_id, {"flow": 0, "temp": 0, "pres": 0, "heat": 0})
-            if _num_differs(mr.flow_raw, mr.flow_clean, tol=0.5):
+            mc = mc_day_counts.setdefault(mr["merchant_id"], {"flow": 0, "temp": 0, "pres": 0, "heat": 0})
+            if _num_differs(mr.get("flow_raw"), mr.get("flow_clean"), tol=0.5):
                 mc["flow"] += 1
-            if _num_differs(mr.temp_sup_raw, mr.temp_sup_clean, tol=0.5) or _num_differs(
-                mr.temp_ret_raw, mr.temp_ret_clean, tol=0.5
+            if _num_differs(mr.get("temp_sup_raw"), mr.get("temp_sup_clean"), tol=0.5) or _num_differs(
+                mr.get("temp_ret_raw"), mr.get("temp_ret_clean"), tol=0.5
             ):
                 mc["temp"] += 1
-            if _num_differs(mr.pres_sup_raw, mr.pres_sup_clean, tol=0.05) or _num_differs(
-                mr.pres_ret_raw, mr.pres_ret_clean, tol=0.05
+            if _num_differs(mr.get("pres_sup_raw"), mr.get("pres_sup_clean"), tol=0.05) or _num_differs(
+                mr.get("pres_ret_raw"), mr.get("pres_ret_clean"), tol=0.05
             ):
                 mc["pres"] += 1
-            if _num_differs(mr.heat_raw, mr.heat_clean, tol=0.5):
+            if _num_differs(mr.get("heat_raw"), mr.get("heat_clean"), tol=0.5):
                 mc["heat"] += 1
         last_run = conn.execute(
             text(
@@ -841,7 +1337,7 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
             )
         ).mappings().first()
 
-    # 构建全网 24h 趋势（与单主体 24h 趋势共用同一套聚合及突发跳变标注引擎）
+    # 构建全网 24h 趋势（与单主体 24h 趋势共用同一套聚合、纯净判定及突发跳变标注引擎）
     st_day_maps = [dict(r._mapping) for r in st_day_rows]
     st_day_counts = _count_station_day_anomalies(
         st_day_maps,
@@ -850,11 +1346,45 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
     st_area_by_id = {sm["station_id"]: _f(sm.get("covered_area")) for sm in stations_meta}
     broken_elec_notes, broken_water_notes = _detect_broken_meter_stations(st_day_maps, st_area_by_id)
     day_zero_heat_notes = _detect_zero_heat_station_days(st_day_maps, use_raw=use_raw)
+
+    station_purity: Dict[str, Dict[str, Any]] = {}
+    upstream_purity: Dict[Tuple[str, str], Dict[str, bool]] = {}
+    merchant_purity: Dict[str, Dict[str, bool]] = {}
+    pure_temp_dids: set[str] = set()
+    if is_pure_mode:
+        station_purity = _evaluate_station_day_purity(
+            stations_meta,
+            st_day_maps,
+            broken_elec_notes,
+            broken_water_notes,
+            day_zero_heat_notes,
+        )
+        upstream_purity = _evaluate_upstream_day_purity(up_day_rows_raw)
+        merchant_purity = _evaluate_merchant_day_purity(mc_day_rows_raw)
+        pure_temp_dids, _ = _evaluate_temp_day_purity(temp_day_all_rows)
+        temp_hr_buckets: Dict[int, List[float]] = {}
+        for tr in temp_day_all_rows:
+            did = str(tr.get("temp_device_id") or "")
+            if did not in pure_temp_dids:
+                continue
+            sid_t = str(tr.get("station_id") or "")
+            sp_t = station_purity.get(sid_t, {})
+            if norm_mode == "pure_entity":
+                if not sp_t.get("all_ok"):
+                    continue
+            elif sid_t and (not sp_t.get("area_ok") or sp_t.get("is_shutdown")):
+                continue
+            tv = _f(tr.get("temp_clean"))
+            if tv is not None:
+                temp_hr_buckets.setdefault(int(tr["hr"]), []).append(tv)
+        temp_24h_map = {h: _round(sum(vs) / len(vs), 2) for h, vs in temp_hr_buckets.items() if vs}
+
     trend_24h = _build_trend_24h_from_rows(
         st_day_maps,
         outdoor_24h,
-        mode,
+        norm_mode,
         temp_24h_map=temp_24h_map,
+        purity_by_sid=station_purity if is_pure_mode else None,
     )
 
     # 整理当前选中小时的居民室温统计与站级分桶
@@ -871,8 +1401,19 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
         if not t["is_online_valid"] or t["temp_clean"] is None:
             offline_invalid_excluded += 1
             continue
-        val = float(t["temp_clean"])
         st_id = t.get("station_id")
+        if is_pure_mode:
+            did = str(t.get("temp_device_id") or "")
+            sp_t = station_purity.get(str(st_id or ""), {})
+            station_allowed = (
+                bool(sp_t.get("all_ok"))
+                if norm_mode == "pure_entity"
+                else (not st_id or (bool(sp_t.get("area_ok")) and not bool(sp_t.get("is_shutdown"))))
+            )
+            if did not in pure_temp_dids or not station_allowed:
+                offline_invalid_excluded += 1
+                continue
+        val = float(t["temp_clean"])
         if st_id:
             temps_by_station.setdefault(st_id, []).append(val)
         if val < 18.0:
@@ -939,7 +1480,7 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
             field_notes.setdefault("hour_heat_gj", f"{sm['name']}: 在线零耗热异常（{hr_zero_msg or day_zero_msg}）")
         eff_fault_tag = ",".join(dict.fromkeys(raw_ftags)) or None
 
-        stations_full.append({
+        st_item: Optional[Dict[str, Any]] = {
             "station_id": st_id,
             "name": sm["name"],
             "center_id": sm["center_id"],
@@ -984,10 +1525,15 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
             "temp_valid_count": len(st_temps),
             "temp_pass_rate_pct": st_pass_pct,
             "zones": zones_by_station.get(st_id, []),
-        })
+        }
+        if is_pure_mode:
+            st_item = _apply_station_row_purity(st_item, station_purity.get(st_id, {}), norm_mode)
+            if st_item is None:
+                continue
+        stations_full.append(st_item)
 
     # 全网 KPI
-    overall_kpi = _compute_weighted_temp_and_kpis(stations_full, temps_by_station, mode)
+    overall_kpi = _compute_weighted_temp_and_kpis(stations_full, temps_by_station, norm_mode)
     overall_kpi["outdoor_temp"] = outdoor_24h.get(sel_hour)
 
     # 4 种维度聚合汇总
@@ -1000,7 +1546,7 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
             labels[k] = s[label_field]
         res = []
         for k, group_items in buckets.items():
-            agg = _compute_weighted_temp_and_kpis(group_items, temps_by_station, mode)
+            agg = _compute_weighted_temp_and_kpis(group_items, temps_by_station, norm_mode)
             res.append({"group_key": k, "group_name": labels[k], **agg})
         return sorted(res, key=lambda x: str(x["group_key"]))
 
@@ -1013,14 +1559,22 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
 
     upstream_points: List[Dict[str, Any]] = []
     for u in up_hour_rows:
+        uk = (str(u["data_zone"]), str(u["source_name"]))
+        up_p = upstream_purity.get(uk, {})
+        if is_pure_mode:
+            if norm_mode == "pure_entity":
+                if not up_p.get("all_ok"):
+                    continue
+            elif not (up_p.get("temp_ok") or up_p.get("pres_ok") or up_p.get("flow_ok") or up_p.get("heat_ok")):
+                continue
         u_notes: Dict[str, str] = {}
         u_name = str(u.get("display_name") or u.get("source_name") or "")
-        uc = up_day_counts.get((str(u["data_zone"]), str(u["source_name"])), {})
+        uc = up_day_counts.get(uk, {})
         if _num_differs(u.get("temp_raw"), u.get("temp_clean"), tol=0.5) and _is_burst_metric(
             u.get("temp_raw"), u.get("temp_clean"), uc.get("temp"), huge_diff=80.0
         ):
             u_notes["temp"] = _fmt_anom_pair(
-                u_name, "温度跳变", f"{_fmt_num(u.get('temp_raw'))}℃", f"{_fmt_num(u.get('temp_clean'))}℃", mode
+                u_name, "温度跳变", f"{_fmt_num(u.get('temp_raw'))}℃", f"{_fmt_num(u.get('temp_clean'))}℃", norm_mode
             )
         if _num_differs(u.get("pressure_raw"), u.get("pressure_clean"), tol=0.05) and _is_burst_metric(
             u.get("pressure_raw"), u.get("pressure_clean"), uc.get("pres"), huge_diff=5.0
@@ -1030,7 +1584,7 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
                 "压力跳变",
                 f"{_fmt_num(u.get('pressure_raw'), 3)} MPa",
                 f"{_fmt_num(u.get('pressure_clean'), 3)} MPa",
-                mode,
+                norm_mode,
             )
         if "累计" not in u_name and (
             _num_differs(u.get("heat_raw"), u.get("heat_clean"), tol=1.0)
@@ -1045,10 +1599,31 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
                 "热量跳变",
                 f"{_fmt_num(u.get('hour_heat_raw_gj') or u.get('heat_raw'))} GJ",
                 f"{_fmt_num(u.get('hour_heat_gj') if u.get('hour_heat_gj') is not None else u.get('heat_clean'))} GJ",
-                mode,
+                norm_mode,
             )
             u_notes["heat"] = h_txt
             u_notes["hour_heat_gj"] = h_txt
+
+        u_temp = _f(u.get("temp_raw") if use_raw else u.get("temp_clean"))
+        u_temp_raw = _f(u.get("temp_raw"))
+        u_pres = _f(u.get("pressure_raw") if use_raw else u.get("pressure_clean"))
+        u_flow = _f(u.get("flow_raw") if use_raw else u.get("flow_clean"))
+        u_heat = _f(u.get("heat_raw") if use_raw else u.get("heat_clean"))
+        u_hr_heat = _f(u.get("hour_heat_raw_gj") if (use_raw and u.get("hour_heat_raw_gj") is not None) else u.get("hour_heat_gj"))
+        u_hr_flow = _f(u.get("hour_flow_t"))
+        if norm_mode == "pure_metric":
+            if not up_p.get("temp_ok"):
+                u_temp = None
+                u_temp_raw = None
+            if not up_p.get("pres_ok"):
+                u_pres = None
+            if not up_p.get("flow_ok"):
+                u_flow = None
+                u_hr_flow = None
+            if not up_p.get("heat_ok"):
+                u_heat = None
+                u_hr_heat = None
+
         upstream_points.append({
             "point_id": u.get("point_id"),
             "data_zone": u["data_zone"],
@@ -1059,14 +1634,14 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
             "is_core_gk": u.get("is_core_gk"),
             "sample_count": u.get("sample_count", 0),
             "source_time": u["source_time"].strftime("%Y-%m-%d %H:%M:%S") if u.get("source_time") else None,
-            "temp": _f(u.get("temp_raw") if use_raw else u.get("temp_clean")),
-            "temp_raw": _f(u.get("temp_raw")),
-            "pressure": _f(u.get("pressure_raw") if use_raw else u.get("pressure_clean")),
-            "flow": _f(u.get("flow_raw") if use_raw else u.get("flow_clean")),
-            "heat": _f(u.get("heat_raw") if use_raw else u.get("heat_clean")),
-            "hour_heat_gj": _f(u.get("hour_heat_raw_gj") if (use_raw and u.get("hour_heat_raw_gj") is not None) else u.get("hour_heat_gj")),
+            "temp": u_temp,
+            "temp_raw": u_temp_raw,
+            "pressure": u_pres,
+            "flow": u_flow,
+            "heat": u_heat,
+            "hour_heat_gj": u_hr_heat,
             "hour_heat_raw_gj": _f(u.get("hour_heat_raw_gj")),
-            "hour_flow_t": _f(u.get("hour_flow_t")),
+            "hour_flow_t": u_hr_flow,
             "value_source": u.get("value_source"),
             "fault_tag": u.get("fault_tag"),
             "field_notes": u_notes,
@@ -1107,7 +1682,16 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
     mc_heat_anom_notes: List[str] = []
 
     for mm in merchants_meta:
-        mf = mc_by_id.get(mm["merchant_id"]) or {}
+        mid = mm["merchant_id"]
+        mc_p = merchant_purity.get(mid, {})
+        if is_pure_mode:
+            if norm_mode == "pure_entity":
+                if not mc_p.get("all_ok"):
+                    continue
+            elif not (mc_p.get("flow_ok") or mc_p.get("heat_ok") or mc_p.get("temp_ok") or mc_p.get("pres_ok")):
+                continue
+
+        mf = mc_by_id.get(mid) or {}
         is_online = bool(mf.get("online")) if mf else False
         flow_val = _f(mf.get("flow_raw") if use_raw else mf.get("flow_clean"))
         temp_sup = _f(mf.get("temp_sup_raw") if use_raw else mf.get("temp_sup_clean"))
@@ -1118,16 +1702,30 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
         hr_heat = _f(mf.get("hour_heat_gj"))
         hr_flow = _f(mf.get("hour_flow_t"))
 
+        if norm_mode == "pure_metric":
+            if not mc_p.get("flow_ok"):
+                flow_val = None
+                hr_flow = None
+            if not mc_p.get("heat_ok"):
+                heat_inst = None
+                hr_heat = None
+            if not mc_p.get("temp_ok"):
+                temp_sup = None
+                temp_ret = None
+            if not mc_p.get("pres_ok"):
+                pres_sup = None
+                pres_ret = None
+
         m_notes: Dict[str, str] = {}
         is_steam_mc = str(mm.get("rdry") or "").strip() == "蒸汽"
         if mf and not is_steam_mc:
             mn = mm["name"]
-            mc = mc_day_counts.get(mm["merchant_id"], {})
+            mc = mc_day_counts.get(mid, {})
             if _num_differs(mf.get("flow_raw"), mf.get("flow_clean"), tol=0.5) and _is_burst_metric(
                 mf.get("flow_raw"), mf.get("flow_clean"), mc.get("flow"), huge_diff=50.0
             ):
                 m_notes["flow"] = _fmt_anom_pair(
-                    mn, "流量跳变", f"{_fmt_num(mf.get('flow_raw'))} t/h", f"{_fmt_num(mf.get('flow_clean'))} t/h", mode
+                    mn, "流量跳变", f"{_fmt_num(mf.get('flow_raw'))} t/h", f"{_fmt_num(mf.get('flow_clean'))} t/h", norm_mode
                 )
             if (
                 _num_differs(mf.get("temp_sup_raw"), mf.get("temp_sup_clean"), tol=0.5)
@@ -1138,7 +1736,7 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
                     "供回温跳变",
                     f"{_fmt_num(mf.get('temp_sup_raw'))}/{_fmt_num(mf.get('temp_ret_raw'))}℃",
                     f"{_fmt_num(mf.get('temp_sup_clean'))}/{_fmt_num(mf.get('temp_ret_clean'))}℃",
-                    mode,
+                    norm_mode,
                 )
             if (
                 _num_differs(mf.get("pres_sup_raw"), mf.get("pres_sup_clean"), tol=0.05)
@@ -1149,7 +1747,7 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
                     "压力跳变",
                     f"{_fmt_num(mf.get('pres_sup_raw'), 3)}/{_fmt_num(mf.get('pres_ret_raw'), 3)} MPa",
                     f"{_fmt_num(mf.get('pres_sup_clean'), 3)}/{_fmt_num(mf.get('pres_ret_clean'), 3)} MPa",
-                    mode,
+                    norm_mode,
                 )
             if _num_differs(mf.get("heat_raw"), mf.get("heat_clean"), tol=0.5) and _is_burst_metric(
                 mf.get("heat_raw"), mf.get("heat_clean"), mc.get("heat")
@@ -1159,7 +1757,7 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
                     "热量跳变",
                     f"{_fmt_num(mf.get('heat_raw'))} GJ/h",
                     f"{_fmt_num(mf.get('heat_clean'))} GJ/h",
-                    mode,
+                    norm_mode,
                 )
                 m_notes["heat"] = h_m_note
                 m_notes["hour_heat_gj"] = h_m_note
@@ -1178,7 +1776,7 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
             mc_has_flow = True
 
         merchants_full.append({
-            "merchant_id": mm["merchant_id"],
+            "merchant_id": mid,
             "name": mm["name"],
             "rdfz": mm["rdfz"],
             "rdry": mm["rdry"],
@@ -1208,12 +1806,32 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
 
     merchants_full.sort(key=lambda x: (x["hour_heat_gj"] if x["hour_heat_gj"] is not None else -1.0), reverse=True)
 
+    purity_summary = None
+    if is_pure_mode:
+        purity_summary = {
+            "mode": norm_mode,
+            "station_total": len(stations_meta),
+            "station_included": len(stations_full),
+            "station_excluded_area": sum(1 for sp in station_purity.values() if not sp.get("area_ok")),
+            "station_excluded_shutdown": sum(1 for sp in station_purity.values() if sp.get("area_ok") and sp.get("is_shutdown")),
+            "station_heat_valid": sum(1 for s in stations_full if s.get("hour_heat_gj") is not None),
+            "station_water_valid": sum(1 for s in stations_full if s.get("hour_water_t") is not None),
+            "station_elec_valid": sum(1 for s in stations_full if s.get("hour_elec_kwh") is not None),
+            "station_cond_valid": sum(1 for s in stations_full if s.get("e3") is not None and s.get("e4") is not None),
+            "merchant_total": len(merchants_meta),
+            "merchant_included": len(merchants_full),
+            "upstream_total": len(up_hour_rows),
+            "upstream_included": len(upstream_points),
+            "temp_valid": sum(room_dist.values()),
+        }
+
     return {
         "meta": {
             "date": target_d.isoformat(),
             "hour": sel_hour,
             "biz_hour_label": f"{target_d.isoformat()} {sel_hour:02d}:00",
-            "mode": "raw" if use_raw else "clean",
+            "mode": norm_mode,
+            "purity_summary": purity_summary,
             "station_records_count": len(st_hour_map),
             "merchant_records_count": len(mc_by_id),
             "last_run": {
@@ -1231,11 +1849,11 @@ def get_hourly_report(target_date_str: Optional[str], hour: Optional[int], mode:
         "stations": stations_full,
         "merchants": merchants_full,
         "merchant_summary": {
-            "total_merchants": len(merchants_meta),
+            "total_merchants": len(merchants_full) if is_pure_mode else len(merchants_meta),
             "online_merchants": mc_online_count,
             "active_heat_merchants": mc_active_heat_count,
             "unregistered_excluded": unregistered_merchants_excluded,
-            "total_instant_heat_gjh": _round(mc_total_instant_heat, 2) if mc_by_id else None,
+            "total_instant_heat_gjh": _round(mc_total_instant_heat, 2) if (merchants_full if is_pure_mode else mc_by_id) else None,
             "total_hour_heat_gj": _round(mc_total_hour_heat, 2) if mc_has_heat else None,
             "total_hour_flow_t": _round(mc_total_hour_flow, 2) if mc_has_flow else None,
             "heat_anomaly": _pack_agg_anomaly(mc_heat_anom_notes),
@@ -1808,6 +2426,9 @@ def get_entity_trend_24h(
 ) -> Dict[str, Any]:
     """查询指定主体（服务中心 / 主干热网 / 支线热网 / 单个换热站）当日 24 小时柱形与曲线数据。"""
     ensure_smart_heating_fact_tables()
+    norm_mode = _normalize_report_mode(mode)
+    use_raw = norm_mode == "raw"
+    is_pure_mode = norm_mode in ("pure_metric", "pure_entity")
     target_d = date.fromisoformat(target_date_str)
     day_start = datetime(target_d.year, target_d.month, target_d.day, 0, 0, 0, tzinfo=EAST_8)
     day_end = day_start + timedelta(days=1)
@@ -1845,22 +2466,24 @@ def get_entity_trend_24h(
             if row_name:
                 entity_name = str(row_name)
 
-        station_count = int(
-            conn.execute(
-                text(f"SELECT COUNT(*) FROM smart_heating_platform.dict_heating_station hs WHERE {where_clause}"),
+        stations_scope_meta = [
+            dict(r._mapping)
+            for r in conn.execute(
+                text(f"SELECT hs.station_id, hs.name, hs.covered_area FROM smart_heating_platform.dict_heating_station hs WHERE {where_clause}"),
                 {"k": filter_param},
-            ).scalar()
-            or 0
-        )
+            ).fetchall()
+        ]
+        station_count = len(stations_scope_meta)
 
         st_day_rows = conn.execute(
             text(
-                "SELECT EXTRACT(HOUR FROM (f.biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
+                "SELECT f.biz_hour, EXTRACT(HOUR FROM (f.biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
                 "f.station_id, hs.name AS station_name, f.online, f.e1_raw, f.e1_clean, f.e3_raw, f.e3_clean, "
                 "f.e4_raw, f.e4_clean, f.e7_raw, f.e7_clean, f.e8_raw, f.e8_clean, "
                 "f.e11_raw, f.e11_clean, f.e14_raw, f.e14_clean, "
-                "f.hour_heat_raw_gj, f.hour_heat_gj, f.hour_heat_source, f.hour_water_t, f.hour_elec_kwh, "
-                "f.tot_water_f254, f.tot_elec_f253, f.value_source, f.fault_tag, hs.covered_area "
+                "f.hour_heat_raw_gj, f.hour_heat_gj, f.hour_heat_source, f.hour_water_t, f.hour_water_source, "
+                "f.hour_elec_kwh, f.hour_elec_source, f.tot_water_f254, f.tot_elec_f253, f.value_source, "
+                "f.fault_tag, hs.covered_area "
                 "FROM smart_heating_platform.fact_station_hourly f "
                 "JOIN smart_heating_platform.dict_heating_station hs ON f.station_id = hs.station_id "
                 f"WHERE f.biz_hour >= :ds AND f.biz_hour < :de AND {where_clause}"
@@ -1869,10 +2492,40 @@ def get_entity_trend_24h(
         ).fetchall()
 
     st_day_maps = [dict(r._mapping) for r in st_day_rows]
-    trend_24h = _build_trend_24h_from_rows(st_day_maps, outdoor_24h, mode)
+    purity_by_sid: Optional[Dict[str, Dict[str, Any]]] = None
+    if is_pure_mode:
+        st_area_map = {sm["station_id"]: _f(sm.get("covered_area")) for sm in stations_scope_meta}
+        broken_e, broken_w = _detect_broken_meter_stations(st_day_maps, st_area_map)
+        zero_h = _detect_zero_heat_station_days(st_day_maps, use_raw=use_raw)
+        purity_by_sid = _evaluate_station_day_purity(
+            stations_scope_meta, st_day_maps, broken_e, broken_w, zero_h
+        )
+        if norm_mode == "pure_entity":
+            station_count = sum(1 for sp in purity_by_sid.values() if sp.get("all_ok"))
+        else:
+            station_count = sum(
+                1
+                for sp in purity_by_sid.values()
+                if sp.get("area_ok")
+                and not sp.get("is_shutdown")
+                and (
+                    sp.get("heat_ok")
+                    or sp.get("water_ok")
+                    or sp.get("elec_ok")
+                    or sp.get("flow_ok")
+                    or sp.get("temp_cond_ok")
+                    or sp.get("pres_ok")
+                )
+            )
+    trend_24h = _build_trend_24h_from_rows(
+        st_day_maps,
+        outdoor_24h,
+        norm_mode,
+        purity_by_sid=purity_by_sid,
+    )
     return {
         "date": target_d.isoformat(),
-        "mode": "raw" if str(mode).lower() == "raw" else "clean",
+        "mode": norm_mode,
         "scope": norm_scope,
         "scope_label": scope_labels[norm_scope],
         "key": str(key),
@@ -1882,80 +2535,149 @@ def get_entity_trend_24h(
     }
 
 
-def get_upstream_point_24h(target_date_str: str, data_zone: str, source_name: str) -> List[Dict[str, Any]]:
+def get_upstream_point_24h(
+    target_date_str: str,
+    data_zone: str,
+    source_name: str,
+    mode: str = "clean",
+) -> List[Dict[str, Any]]:
     """查询单个上游测点当日 24 小时温/压/流/热趋势。"""
+    norm_mode = _normalize_report_mode(mode)
+    use_raw = norm_mode == "raw"
     target_d = date.fromisoformat(target_date_str)
     day_start = datetime(target_d.year, target_d.month, target_d.day, 0, 0, 0, tzinfo=EAST_8)
     day_end = day_start + timedelta(days=1)
     with engine.connect() as conn:
-        rows = conn.execute(
-            text(
-                "SELECT EXTRACT(HOUR FROM (biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
-                "temp_clean, pressure_clean, flow_clean, heat_clean, hour_heat_raw_gj, hour_heat_gj, value_source "
-                "FROM smart_heating_platform.fact_upstream_hourly "
-                "WHERE biz_hour >= :ds AND biz_hour < :de AND data_zone = :dz AND source_name = :sn "
-                "ORDER BY biz_hour ASC"
-            ),
-            {"ds": day_start, "de": day_end, "dz": data_zone, "sn": source_name},
-        ).fetchall()
-    return [
-        {
-            "hour": int(r.hr),
-            "label": f"{int(r.hr):02d}:00",
-            "temp": _f(r.temp_clean),
-            "pressure": _f(r.pressure_clean),
-            "flow": _f(r.flow_clean),
-            "heat": _f(r.heat_clean),
-            "hour_heat_raw_gj": _f(r.hour_heat_raw_gj),
-            "hour_heat_gj": _f(r.hour_heat_gj),
-            "value_source": r.value_source,
-        }
-        for r in rows
-    ]
+        rows = [
+            dict(r._mapping)
+            for r in conn.execute(
+                text(
+                    "SELECT biz_hour, EXTRACT(HOUR FROM (biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
+                    "data_zone, source_name, display_name, temp_raw, temp_clean, pressure_raw, pressure_clean, "
+                    "flow_raw, flow_clean, heat_raw, heat_clean, hour_heat_raw_gj, hour_heat_gj, "
+                    "value_source, fault_tag "
+                    "FROM smart_heating_platform.fact_upstream_hourly "
+                    "WHERE biz_hour >= :ds AND biz_hour < :de AND data_zone = :dz AND source_name = :sn "
+                    "ORDER BY biz_hour ASC"
+                ),
+                {"ds": day_start, "de": day_end, "dz": data_zone, "sn": source_name},
+            ).fetchall()
+        ]
+    up_p: Dict[str, bool] = {}
+    if norm_mode in ("pure_metric", "pure_entity") and rows:
+        up_p = _evaluate_upstream_day_purity(rows).get((str(data_zone), str(source_name)), {})
+        if norm_mode == "pure_entity" and not up_p.get("all_ok"):
+            return []
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        t_val = _f(r.get("temp_raw") if use_raw else r.get("temp_clean"))
+        p_val = _f(r.get("pressure_raw") if use_raw else r.get("pressure_clean"))
+        f_val = _f(r.get("flow_raw") if use_raw else r.get("flow_clean"))
+        h_val = _f(r.get("heat_raw") if use_raw else r.get("heat_clean"))
+        hh_val = _f(r.get("hour_heat_raw_gj") if (use_raw and r.get("hour_heat_raw_gj") is not None) else r.get("hour_heat_gj"))
+        if norm_mode == "pure_metric":
+            if not up_p.get("temp_ok"):
+                t_val = None
+            if not up_p.get("pres_ok"):
+                p_val = None
+            if not up_p.get("flow_ok"):
+                f_val = None
+            if not up_p.get("heat_ok"):
+                h_val = None
+                hh_val = None
+        out.append({
+            "hour": int(r["hr"]),
+            "label": f"{int(r['hr']):02d}:00",
+            "temp": t_val,
+            "pressure": p_val,
+            "flow": f_val,
+            "heat": h_val,
+            "hour_heat_raw_gj": _f(r.get("hour_heat_raw_gj")),
+            "hour_heat_gj": hh_val,
+            "value_source": r.get("value_source"),
+        })
+    return out
 
 
 def get_merchant_point_24h(target_date_str: str, merchant_id: str, mode: str = "clean") -> List[Dict[str, Any]]:
     """查询单个商业用户当日 24 小时供回温、流量、阀位与积分耗热趋势。"""
+    norm_mode = _normalize_report_mode(mode)
     target_d = date.fromisoformat(target_date_str)
     day_start = datetime(target_d.year, target_d.month, target_d.day, 0, 0, 0, tzinfo=EAST_8)
     day_end = day_start + timedelta(days=1)
-    use_raw = str(mode).lower() == "raw"
+    use_raw = norm_mode == "raw"
     with engine.connect() as conn:
-        rows = conn.execute(
-            text(
-                "SELECT EXTRACT(HOUR FROM (biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
-                "flow_raw, flow_clean, temp_sup_raw, temp_sup_clean, temp_ret_raw, temp_ret_clean, "
-                "pres_sup_raw, pres_sup_clean, heat_raw, heat_clean, valve_open, valve_set, "
-                "hour_heat_gj, hour_flow_t, value_source "
-                "FROM smart_heating_platform.fact_merchant_hourly "
-                "WHERE biz_hour >= :ds AND biz_hour < :de AND merchant_id = :mid "
-                "ORDER BY biz_hour ASC"
-            ),
-            {"ds": day_start, "de": day_end, "mid": merchant_id},
-        ).fetchall()
-    return [
-        {
-            "hour": int(r.hr),
-            "label": f"{int(r.hr):02d}:00",
-            "flow": _f(r.flow_raw if use_raw else r.flow_clean),
-            "temp_sup": _f(r.temp_sup_raw if use_raw else r.temp_sup_clean),
-            "temp_ret": _f(r.temp_ret_raw if use_raw else r.temp_ret_clean),
-            "pressure": _f(r.pres_sup_raw if use_raw else r.pres_sup_clean),
-            "heat": _f(r.heat_raw if use_raw else r.heat_clean),
-            "valve_open": _f(r.valve_open),
-            "valve_set": _f(r.valve_set),
-            "hour_heat_gj": _f(r.hour_heat_gj),
-            "hour_flow_t": _f(r.hour_flow_t),
-            "value_source": r.value_source,
-        }
-        for r in rows
-    ]
+        rows = [
+            dict(r._mapping)
+            for r in conn.execute(
+                text(
+                    "SELECT biz_hour, EXTRACT(HOUR FROM (biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
+                    "merchant_id, online, is_registered, flow_raw, flow_clean, temp_sup_raw, temp_sup_clean, "
+                    "temp_ret_raw, temp_ret_clean, pres_sup_raw, pres_sup_clean, pres_ret_raw, pres_ret_clean, "
+                    "heat_raw, heat_clean, valve_open, valve_set, hour_heat_gj, hour_heat_source, "
+                    "hour_flow_t, value_source, fault_tag "
+                    "FROM smart_heating_platform.fact_merchant_hourly "
+                    "WHERE biz_hour >= :ds AND biz_hour < :de AND merchant_id = :mid "
+                    "ORDER BY biz_hour ASC"
+                ),
+                {"ds": day_start, "de": day_end, "mid": merchant_id},
+            ).fetchall()
+        ]
+    mc_p: Dict[str, bool] = {}
+    if norm_mode in ("pure_metric", "pure_entity") and rows:
+        mc_p = _evaluate_merchant_day_purity(rows).get(str(merchant_id), {})
+        if norm_mode == "pure_entity" and not mc_p.get("all_ok"):
+            return []
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        f_val = _f(r.get("flow_raw") if use_raw else r.get("flow_clean"))
+        ts_val = _f(r.get("temp_sup_raw") if use_raw else r.get("temp_sup_clean"))
+        tr_val = _f(r.get("temp_ret_raw") if use_raw else r.get("temp_ret_clean"))
+        p_val = _f(r.get("pres_sup_raw") if use_raw else r.get("pres_sup_clean"))
+        h_val = _f(r.get("heat_raw") if use_raw else r.get("heat_clean"))
+        hh_val = _f(r.get("hour_heat_gj"))
+        hf_val = _f(r.get("hour_flow_t"))
+        if norm_mode == "pure_metric":
+            if not mc_p.get("flow_ok"):
+                f_val = None
+                hf_val = None
+            if not mc_p.get("heat_ok"):
+                h_val = None
+                hh_val = None
+            if not mc_p.get("temp_ok"):
+                ts_val = None
+                tr_val = None
+            if not mc_p.get("pres_ok"):
+                p_val = None
+        out.append({
+            "hour": int(r["hr"]),
+            "label": f"{int(r['hr']):02d}:00",
+            "flow": f_val,
+            "temp_sup": ts_val,
+            "temp_ret": tr_val,
+            "pressure": p_val,
+            "heat": h_val,
+            "valve_open": _f(r.get("valve_open")),
+            "valve_set": _f(r.get("valve_set")),
+            "hour_heat_gj": hh_val,
+            "hour_flow_t": hf_val,
+            "value_source": r.get("value_source"),
+        })
+    return out
 
 
-def get_station_temp_devices(target_date_str: str, hour: int, station_id: str) -> List[Dict[str, Any]]:
+def get_station_temp_devices(
+    target_date_str: str,
+    hour: int,
+    station_id: str,
+    mode: str = "clean",
+) -> List[Dict[str, Any]]:
     """下钻查看某座换热站下属居民室温终端单户明细及现场备注。"""
+    norm_mode = _normalize_report_mode(mode)
     target_d = date.fromisoformat(target_date_str)
     biz_hour = datetime(target_d.year, target_d.month, target_d.day, int(hour), 0, 0, tzinfo=EAST_8)
+    day_start = datetime(target_d.year, target_d.month, target_d.day, 0, 0, 0, tzinfo=EAST_8)
+    day_end = day_start + timedelta(days=1)
     with engine.connect() as conn:
         rows = conn.execute(
             text(
@@ -1967,6 +2689,20 @@ def get_station_temp_devices(target_date_str: str, hour: int, station_id: str) -
             ),
             {"bh": biz_hour, "sid": station_id},
         ).fetchall()
+        pure_dids: Optional[set[str]] = None
+        if norm_mode in ("pure_metric", "pure_entity"):
+            day_temp_rows = [
+                dict(r._mapping)
+                for r in conn.execute(
+                    text(
+                        "SELECT biz_hour, temp_device_id, is_registered, temp_raw, temp_clean, is_online_valid "
+                        "FROM smart_heating_platform.fact_temp_hourly "
+                        "WHERE biz_hour >= :ds AND biz_hour < :de AND station_id = :sid"
+                    ),
+                    {"ds": day_start, "de": day_end, "sid": station_id},
+                ).fetchall()
+            ]
+            pure_dids, _ = _evaluate_temp_day_purity(day_temp_rows)
     return [
         {
             "temp_device_id": r.temp_device_id,
@@ -1981,6 +2717,7 @@ def get_station_temp_devices(target_date_str: str, hour: int, station_id: str) -
             "fault_tag": r.fault_tag,
         }
         for r in rows
+        if pure_dids is None or str(r.temp_device_id) in pure_dids
     ]
 
 
@@ -1991,12 +2728,13 @@ def get_daily_report(
     *,
     mode: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """构建【界面二：每日生产精算日报与手工日报双轨核对】载荷（支持修正后 clean / 原始口径 raw 切换）。"""
+    """构建【界面二：每日生产精算日报与手工日报双轨核对】载荷（支持 clean / raw / pure_metric / pure_entity 切换）。"""
     now_e8 = datetime.now(EAST_8)
     target_d = date.fromisoformat(target_date_str) if target_date_str else (now_e8.date() - timedelta(days=1))
     period = "shift" if str(period_mode).lower() == "shift" else "natural"
-    effective_mode = str(mode if mode is not None else data_mode).lower()
+    effective_mode = _normalize_report_mode(mode if mode is not None else data_mode)
     use_raw = effective_mode == "raw"
+    is_pure_mode = effective_mode in ("pure_metric", "pure_entity")
 
     if period == "shift":
         win_end = datetime(target_d.year, target_d.month, target_d.day, 8, 0, 0, tzinfo=EAST_8)
@@ -2026,8 +2764,8 @@ def get_daily_report(
             text(
                 "SELECT biz_hour, station_id, online, e1_raw, e1_clean, e3_raw, e3_clean, e4_raw, e4_clean, "
                 "e7_raw, e7_clean, e8_raw, e8_clean, e11_raw, e11_clean, e14_raw, e14_clean, "
-                "tot_j, hour_heat_raw_gj, hour_heat_gj, hour_heat_source, hour_flow_t, hour_water_t, hour_elec_kwh, "
-                "tot_water_f254, tot_elec_f253, value_source, fault_tag "
+                "tot_j, hour_heat_raw_gj, hour_heat_gj, hour_heat_source, hour_flow_t, hour_water_t, hour_water_source, "
+                "hour_elec_kwh, hour_elec_source, tot_water_f254, tot_elec_f253, value_source, fault_tag "
                 "FROM smart_heating_platform.fact_station_hourly "
                 "WHERE biz_hour >= :ws AND biz_hour < :we ORDER BY station_id, biz_hour ASC"
             ),
@@ -2046,17 +2784,34 @@ def get_daily_report(
         end_row_stations = {r.station_id for r in end_meter_rows}
         end_tot_j_map = {r.station_id: _f(r.tot_j) for r in end_meter_rows if r.tot_j is not None}
 
-        temp_rows = conn.execute(
-            text(
-                "SELECT hs.center_id, AVG(t.temp_clean) AS avg_temp "
-                "FROM smart_heating_platform.fact_temp_hourly t "
-                "JOIN smart_heating_platform.dict_heating_station hs ON t.station_id = hs.station_id "
-                "WHERE t.biz_hour >= :ws AND t.biz_hour < :we AND t.is_online_valid IS TRUE "
-                "GROUP BY hs.center_id"
-            ),
-            {"ws": win_start, "we": win_end},
-        ).fetchall()
-        center_temp_map = {int(r.center_id): _round(_f(r.avg_temp), 2) for r in temp_rows}
+        temp_win_rows: List[Dict[str, Any]] = []
+        center_temp_map: Dict[int, Optional[float]] = {}
+        if is_pure_mode:
+            temp_win_rows = [
+                dict(r._mapping)
+                for r in conn.execute(
+                    text(
+                        "SELECT t.biz_hour, t.temp_device_id, t.station_id, hs.center_id, "
+                        "t.is_registered, t.temp_raw, t.temp_clean, t.is_online_valid "
+                        "FROM smart_heating_platform.fact_temp_hourly t "
+                        "JOIN smart_heating_platform.dict_heating_station hs ON t.station_id = hs.station_id "
+                        "WHERE t.biz_hour >= :ws AND t.biz_hour < :we"
+                    ),
+                    {"ws": win_start, "we": win_end},
+                ).fetchall()
+            ]
+        else:
+            temp_rows = conn.execute(
+                text(
+                    "SELECT hs.center_id, AVG(t.temp_clean) AS avg_temp "
+                    "FROM smart_heating_platform.fact_temp_hourly t "
+                    "JOIN smart_heating_platform.dict_heating_station hs ON t.station_id = hs.station_id "
+                    "WHERE t.biz_hour >= :ws AND t.biz_hour < :we AND t.is_online_valid IS TRUE "
+                    "GROUP BY hs.center_id"
+                ),
+                {"ws": win_start, "we": win_end},
+            ).fetchall()
+            center_temp_map = {int(r.center_id): _round(_f(r.avg_temp), 2) for r in temp_rows}
 
         # 读取 Phoenix 手工生产日报 (public.daily_basic_data)
         manual_rows = conn.execute(
@@ -2085,6 +2840,22 @@ def get_daily_report(
                 {"biz_date": target_d},
             ).fetchall()
         ]
+        mc_win_rows: List[Dict[str, Any]] = []
+        if is_pure_mode:
+            mc_win_rows = [
+                dict(r._mapping)
+                for r in conn.execute(
+                    text(
+                        "SELECT biz_hour, merchant_id, online, is_registered, flow_raw, flow_clean, "
+                        "temp_sup_raw, temp_sup_clean, temp_ret_raw, temp_ret_clean, "
+                        "pres_sup_raw, pres_sup_clean, pres_ret_raw, pres_ret_clean, "
+                        "heat_raw, heat_clean, hour_heat_gj, hour_heat_source, value_source, fault_tag "
+                        "FROM smart_heating_platform.fact_merchant_hourly "
+                        "WHERE biz_hour >= :ws AND biz_hour < :we AND is_registered IS TRUE"
+                    ),
+                    {"ws": win_start, "we": win_end},
+                ).fetchall()
+            ]
 
     # 按站汇总 24 小时（累计指标初始为 None，读到有效小时值时再累加，避免无读数误显 0）
     st_agg: Dict[str, Dict[str, Any]] = {}
@@ -2122,6 +2893,33 @@ def get_daily_report(
     st_area_by_id = {sid: _f(sm.get("covered_area")) for sid, sm in stations_meta.items()}
     broken_elec_notes, broken_water_notes = _detect_broken_meter_stations(hourly_row_maps, st_area_by_id)
     day_zero_heat_notes = _detect_zero_heat_station_days(hourly_row_maps, use_raw=use_raw)
+
+    daily_station_purity: Dict[str, Dict[str, Any]] = {}
+    if is_pure_mode:
+        daily_station_purity = _evaluate_station_day_purity(
+            list(stations_meta.values()),
+            hourly_row_maps,
+            broken_elec_notes,
+            broken_water_notes,
+            day_zero_heat_notes,
+        )
+        pure_win_dids, _ = _evaluate_temp_day_purity(temp_win_rows)
+        c_temp_buckets: Dict[int, List[float]] = {}
+        for tr in temp_win_rows:
+            did = str(tr.get("temp_device_id") or "")
+            if did not in pure_win_dids:
+                continue
+            sid_t = str(tr.get("station_id") or "")
+            sp_t = daily_station_purity.get(sid_t, {})
+            if effective_mode == "pure_entity":
+                if not sp_t.get("all_ok"):
+                    continue
+            elif not sp_t.get("area_ok") or sp_t.get("is_shutdown"):
+                continue
+            tv = _f(tr.get("temp_clean"))
+            if tv is not None and tr.get("center_id") is not None:
+                c_temp_buckets.setdefault(int(tr["center_id"]), []).append(tv)
+        center_temp_map = {cid: _round(sum(vs) / len(vs), 2) for cid, vs in c_temp_buckets.items() if vs}
 
     for r, row_map in zip(hourly_rows, hourly_row_maps):
         st = st_agg.get(r.station_id)
@@ -2186,15 +2984,50 @@ def get_daily_report(
 
     station_daily: List[Dict[str, Any]] = []
     for st in st_agg.values():
+        sid = st["station_id"]
+        sp = daily_station_purity.get(sid, {})
+        if is_pure_mode:
+            if effective_mode == "pure_entity":
+                if not sp.get("all_ok"):
+                    continue
+            elif (
+                not sp.get("area_ok")
+                or sp.get("is_shutdown")
+                or not (sp.get("heat_ok") or sp.get("water_ok") or sp.get("elec_ok") or sp.get("flow_ok") or sp.get("temp_cond_ok"))
+            ):
+                continue
+
         area = st["covered_area"]
         area_wan = area / 10000.0 if (area and area > 0) else 0.0
+        start_tot_j_val = st["start_tot_j"]
         end_tot_j_val = st["end_tot_j"] if st["end_tot_j"] is not None else st["last_meter_end_tot_j"]
-        heat_per_wan = _round(st["day_heat_gj"] / area_wan, 2) if (area_wan > 0 and st["day_heat_gj"] is not None) else None
+        day_heat_val = st["day_heat_gj"]
+        day_flow_val = st["day_flow_t"]
+        day_water_val = st["day_water_t"]
+        day_elec_val = st["day_elec_kwh"]
+        sup_avg_val = _round(st["sup_w_sum"] / st["flow_w_sum"], 2) if st["flow_w_sum"] > 0 else None
+        ret_avg_val = _round(st["ret_w_sum"] / st["flow_w_sum"], 2) if st["flow_w_sum"] > 0 else None
+        if effective_mode == "pure_metric":
+            if not sp.get("heat_ok"):
+                day_heat_val = None
+                start_tot_j_val = None
+                end_tot_j_val = None
+            if not sp.get("water_ok"):
+                day_water_val = None
+            if not sp.get("elec_ok"):
+                day_elec_val = None
+            if not sp.get("flow_ok"):
+                day_flow_val = None
+            if not sp.get("temp_cond_ok"):
+                sup_avg_val = None
+                ret_avg_val = None
+
+        heat_per_wan = _round(day_heat_val / area_wan, 2) if (area_wan > 0 and day_heat_val is not None) else None
         st_anoms: Dict[str, Dict[str, Any]] = {}
-        h_pack = _pack_agg_anomaly(st["heat_anom_notes"])
-        w_pack = _pack_agg_anomaly(st["water_anom_notes"])
-        e_pack = _pack_agg_anomaly(st["elec_anom_notes"])
-        t_pack = _pack_agg_anomaly(st["temp_anom_notes"])
+        h_pack = _pack_agg_anomaly(st["heat_anom_notes"]) if (not is_pure_mode or sp.get("heat_ok")) else None
+        w_pack = _pack_agg_anomaly(st["water_anom_notes"]) if (not is_pure_mode or sp.get("water_ok")) else None
+        e_pack = _pack_agg_anomaly(st["elec_anom_notes"]) if (not is_pure_mode or sp.get("elec_ok")) else None
+        t_pack = _pack_agg_anomaly(st["temp_anom_notes"]) if (not is_pure_mode or sp.get("temp_cond_ok")) else None
         if h_pack:
             st_anoms["day_heat_gj"] = h_pack
             st_anoms["heat_per_wan_gj"] = h_pack
@@ -2206,7 +3039,7 @@ def get_daily_report(
             st_anoms["avg_sup_temp"] = t_pack
             st_anoms["avg_ret_temp"] = t_pack
         station_daily.append({
-            "station_id": st["station_id"],
+            "station_id": sid,
             "name": st["name"],
             "center_id": st["center_id"],
             "center_name": st["center_name"],
@@ -2214,15 +3047,15 @@ def get_daily_report(
             "covered_area": area,
             "hours_count": st["hours_count"],
             "meter_diff_hours": st["meter_diff_hours"],
-            "start_tot_j": _round(st["start_tot_j"], 2),
+            "start_tot_j": _round(start_tot_j_val, 2),
             "end_tot_j": _round(end_tot_j_val, 2),
-            "day_heat_gj": _round(st["day_heat_gj"], 2),
+            "day_heat_gj": _round(day_heat_val, 2),
             "heat_per_wan_gj": heat_per_wan,
-            "day_flow_t": _round(st["day_flow_t"], 2),
-            "day_water_t": _round(st["day_water_t"], 2),
-            "day_elec_kwh": _round(st["day_elec_kwh"], 2),
-            "avg_sup_temp": _round(st["sup_w_sum"] / st["flow_w_sum"], 2) if st["flow_w_sum"] > 0 else None,
-            "avg_ret_temp": _round(st["ret_w_sum"] / st["flow_w_sum"], 2) if st["flow_w_sum"] > 0 else None,
+            "day_flow_t": _round(day_flow_val, 2),
+            "day_water_t": _round(day_water_val, 2),
+            "day_elec_kwh": _round(day_elec_val, 2),
+            "avg_sup_temp": sup_avg_val,
+            "avg_ret_temp": ret_avg_val,
             "anomalies": st_anoms,
         })
     station_daily.sort(key=lambda x: (x["heat_per_wan_gj"] if x["heat_per_wan_gj"] is not None else -1.0), reverse=True)
@@ -2254,6 +3087,7 @@ def get_daily_report(
     tot_man_water = 0.0
     tot_man_elec = 0.0
     tot_area = 0.0
+    tot_heat_area = 0.0
     has_man_heat = False
     has_man_water = False
     has_man_elec = False
@@ -2266,6 +3100,11 @@ def get_daily_report(
         cid = c["center_id"]
         c_sts = [s for s in station_daily if s["center_id"] == cid]
         c_area = sum((s["covered_area"] or 0.0) for s in c_sts)
+        c_heat_area = (
+            sum((s["covered_area"] or 0.0) for s in c_sts if s["day_heat_gj"] is not None)
+            if effective_mode == "pure_metric"
+            else c_area
+        )
         sys_heat = sum((s["day_heat_gj"] or 0.0) for s in c_sts)
         sys_water = sum((s["day_water_t"] or 0.0) for s in c_sts)
         sys_elec = sum((s["day_elec_kwh"] or 0.0) for s in c_sts)
@@ -2318,6 +3157,7 @@ def get_daily_report(
             c_anoms["elec_diff_pct"] = ce_pack
 
         tot_area += c_area
+        tot_heat_area += c_heat_area
         tot_sys_heat += sys_heat
         tot_sys_water += sys_water
         tot_sys_elec += sys_elec
@@ -2336,7 +3176,7 @@ def get_daily_report(
             "center_name": c["name"],
             "covered_area_wan": _round(c_area / 10000.0, 2),
             "sys_heat_gj": _round(sys_heat, 2) if hourly_rows else None,
-            "heat_per_wan_gj": _round(sys_heat / (c_area / 10000.0), 2) if (hourly_rows and c_area > 0) else None,
+            "heat_per_wan_gj": _round(sys_heat / (c_heat_area / 10000.0), 2) if (hourly_rows and c_heat_area > 0) else None,
             "man_heat_gj": _round(man_heat, 2),
             "heat_diff_gj": _round(diff_heat, 2),
             "heat_diff_pct": _round(diff_pct, 2),
@@ -2397,11 +3237,13 @@ def get_daily_report(
     except Exception:
         snap_interval = 5
 
+    mc_win_purity = _evaluate_merchant_day_purity(mc_win_rows) if (is_pure_mode and mc_win_rows) else {}
     merchant_items: List[Dict[str, Any]] = []
     mc_valid_count = 0
     mc_missing_count = 0
     mc_rollback_count = 0
     for m in merchant_rows:
+        mid = str(m["merchant_id"])
         cons = _f(m.get("daily_consumption"))
         unit_heat = _f(m.get("daily_unit_heat"))
         payload = m.get("raw_payload") if isinstance(m.get("raw_payload"), dict) else {}
@@ -2411,23 +3253,34 @@ def get_daily_report(
             calc_status = "VALID"
             status_label = "正常"
             status_note = ""
-            mc_valid_count += 1
         elif m.get("fact_id") is None:
             calc_status = "MISSING_RECORD"
             status_label = "缺日耗记录"
             status_note = "源站商业日报接口(/getall_bb_shrb/)未返回该户记录"
-            mc_missing_count += 1
         elif tot_curr is not None and tot_prev is not None and tot_curr < tot_prev:
             calc_status = "METER_ROLLBACK"
             status_label = "表读数倒走"
             status_note = f"止表底({_fmt_num(tot_curr)}) < 起表底({_fmt_num(tot_prev)})，无法计算日耗"
             unit_heat = None
-            mc_rollback_count += 1
         else:
             calc_status = "MISSING_RECORD"
             status_label = "缺日耗记录"
             status_note = "源站日报起止表底缺失，无法计算"
             unit_heat = None
+
+        if is_pure_mode:
+            if calc_status != "VALID":
+                continue
+            if mc_win_rows:
+                mp = mc_win_purity.get(mid, {})
+                if not mp.get("all_ok" if effective_mode == "pure_entity" else "heat_ok"):
+                    continue
+
+        if calc_status == "VALID":
+            mc_valid_count += 1
+        elif calc_status == "METER_ROLLBACK":
+            mc_rollback_count += 1
+        else:
             mc_missing_count += 1
 
         merchant_items.append({
@@ -2445,11 +3298,30 @@ def get_daily_report(
             "status_note": status_note,
         })
 
+    purity_summary = None
+    if is_pure_mode:
+        purity_summary = {
+            "mode": effective_mode,
+            "station_total": len(stations_meta),
+            "station_included": len(station_daily),
+            "station_excluded_area": sum(1 for sp in daily_station_purity.values() if not sp.get("area_ok")),
+            "station_excluded_shutdown": sum(
+                1 for sp in daily_station_purity.values() if sp.get("area_ok") and sp.get("is_shutdown")
+            ),
+            "station_heat_valid": sum(1 for s in station_daily if s.get("day_heat_gj") is not None),
+            "station_water_valid": sum(1 for s in station_daily if s.get("day_water_t") is not None),
+            "station_elec_valid": sum(1 for s in station_daily if s.get("day_elec_kwh") is not None),
+            "merchant_total": len(merchant_rows),
+            "merchant_included": len(merchant_items),
+        }
+
+    eff_tot_heat_area = tot_heat_area if effective_mode == "pure_metric" else tot_area
     return {
         "meta": {
             "date": target_d.isoformat(),
             "period_mode": period,
-            "mode": "raw" if use_raw else "clean",
+            "mode": effective_mode,
+            "purity_summary": purity_summary,
             "snapshot_interval_minutes": snap_interval,
             "window_start": win_start.strftime("%Y-%m-%d %H:%M"),
             "window_end": win_end.strftime("%Y-%m-%d %H:%M"),
@@ -2457,7 +3329,7 @@ def get_daily_report(
         },
         "kpis": {
             "day_heat_gj": _round(tot_sys_heat, 2) if hourly_rows else None,
-            "day_heat_per_wan": _round(tot_sys_heat / (tot_area / 10000.0), 2) if (hourly_rows and tot_area > 0) else None,
+            "day_heat_per_wan": _round(tot_sys_heat / (eff_tot_heat_area / 10000.0), 2) if (hourly_rows and eff_tot_heat_area > 0) else None,
             "day_water_t": _round(tot_sys_water, 2) if hourly_rows else None,
             "manual_total_water_t": _round(ref_man_water, 2),
             "water_diff_t": _round(water_diff_tot, 2),
@@ -2583,21 +3455,34 @@ def build_hourly_export_payload(
     key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """为《逐小时统计》Excel 准备当天 24 小时全量横表矩阵、全天突发跳变记录与选中小时明细。"""
-    report = get_hourly_report(target_date_str=target_date_str, hour=hour, mode=mode)
+    norm_mode = _normalize_report_mode(mode)
+    report = get_hourly_report(target_date_str=target_date_str, hour=hour, mode=norm_mode)
     target_d = date.fromisoformat(report["meta"]["date"])
-    use_raw = str(mode).lower() == "raw"
+    use_raw = norm_mode == "raw"
+    is_pure_mode = norm_mode in ("pure_metric", "pure_entity")
     day_start = datetime(target_d.year, target_d.month, target_d.day, 0, 0, 0, tzinfo=EAST_8)
     day_end = day_start + timedelta(days=1)
 
     with engine.connect() as conn:
+        stations_meta_all = [
+            dict(r._mapping)
+            for r in conn.execute(
+                text(
+                    "SELECT hs.station_id, hs.name, hs.center_id, hs.rdfz, hs.covered_area "
+                    "FROM smart_heating_platform.dict_heating_station hs"
+                )
+            ).fetchall()
+        ]
         st_day_rows = conn.execute(
             text(
-                "SELECT EXTRACT(HOUR FROM (f.biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
+                "SELECT f.biz_hour, EXTRACT(HOUR FROM (f.biz_hour AT TIME ZONE 'Asia/Shanghai'))::INT AS hr, "
                 "f.station_id, hs.name AS station_name, hs.center_id, sc.name AS center_name, "
-                "hs.rdfz, hs.branch_network_id, bn.name AS branch_name, hs.covered_area, "
+                "hs.rdfz, hs.branch_network_id, bn.name AS branch_name, hs.covered_area, f.online, "
                 "f.e1_raw, f.e1_clean, f.e3_raw, f.e3_clean, f.e4_raw, f.e4_clean, "
                 "f.e7_raw, f.e7_clean, f.e8_raw, f.e8_clean, f.e11_raw, f.e11_clean, "
-                "f.e14_raw, f.e14_clean, f.hour_heat_raw_gj, f.hour_heat_gj, f.value_source, f.fault_tag "
+                "f.e14_raw, f.e14_clean, f.hour_heat_raw_gj, f.hour_heat_gj, f.hour_heat_source, "
+                "f.hour_water_t, f.hour_water_source, f.hour_elec_kwh, f.hour_elec_source, "
+                "f.tot_water_f254, f.tot_elec_f253, f.value_source, f.fault_tag "
                 "FROM smart_heating_platform.fact_station_hourly f "
                 "JOIN smart_heating_platform.dict_heating_station hs ON f.station_id = hs.station_id "
                 "JOIN smart_heating_platform.dict_service_center sc ON hs.center_id = sc.center_id "
@@ -2636,6 +3521,12 @@ def build_hourly_export_payload(
         st_day_maps,
         lambda rm: rm.get("station_name") or rm.get("station_id"),
     )
+    export_purity: Dict[str, Dict[str, Any]] = {}
+    if is_pure_mode:
+        st_areas = {s["station_id"]: _f(s.get("covered_area")) for s in stations_meta_all}
+        b_e, b_w = _detect_broken_meter_stations(st_day_maps, st_areas)
+        z_h = _detect_zero_heat_station_days(st_day_maps, use_raw=use_raw)
+        export_purity = _evaluate_station_day_purity(stations_meta_all, st_day_maps, b_e, b_w, z_h)
 
     station_hour_heats: Dict[str, List[Optional[float]]] = {}
     station_hour_notes: Dict[str, Dict[int, str]] = {}
@@ -2655,6 +3546,13 @@ def build_hourly_export_payload(
 
     for rm in st_day_maps:
         sid = rm["station_id"]
+        if is_pure_mode:
+            sp = export_purity.get(sid, {})
+            if norm_mode == "pure_entity":
+                if not sp.get("all_ok"):
+                    continue
+            elif not sp.get("heat_ok"):
+                continue
         sname = str(rm.get("station_name") or sid)
         cid = int(rm["center_id"])
         rdfz = str(rm.get("rdfz") or "未分配")
@@ -2668,7 +3566,7 @@ def build_hourly_export_payload(
             rm,
             sname,
             day_counts=st_day_counts.get(sid),
-            mode=mode,
+            mode=norm_mode,
         )
 
         st_arr = station_hour_heats.setdefault(sid, [None] * 24)
@@ -3172,11 +4070,13 @@ def build_daily_export_payload(
     max_days: int = 31,
 ) -> Dict[str, Any]:
     """为《每日运行报告》Excel 准备选定日起止（最长近 31 天 / 2026-11-01 起）的多日逐日趋势、对账矩阵与选定日明细。"""
-    report = get_daily_report(target_date_str=target_date_str, period_mode=period_mode, mode=mode)
+    effective_req_mode = _normalize_report_mode(mode)
+    report = get_daily_report(target_date_str=target_date_str, period_mode=period_mode, mode=effective_req_mode)
     target_d = date.fromisoformat(report["meta"]["date"])
     period = report["meta"]["period_mode"]
-    effective_mode = report["meta"].get("mode", "clean")
+    effective_mode = _normalize_report_mode(report["meta"].get("mode", effective_req_mode))
     use_raw = effective_mode == "raw"
+    is_pure_mode = effective_mode in ("pure_metric", "pure_entity")
 
     season_start = date(2026, 11, 1)
     win_start_d = max(season_start, target_d - timedelta(days=max(0, int(max_days) - 1)))
@@ -3215,13 +4115,14 @@ def build_daily_export_payload(
         }
         hourly_rows = conn.execute(
             text(
-                "SELECT biz_hour, station_id, e1_raw, e1_clean, e3_raw, e3_clean, e4_raw, e4_clean, "
+                "SELECT biz_hour, station_id, online, e1_raw, e1_clean, e3_raw, e3_clean, e4_raw, e4_clean, "
                 "e7_raw, e7_clean, e8_raw, e8_clean, e11_raw, e11_clean, e14_raw, e14_clean, "
-                "hour_heat_raw_gj, hour_heat_gj, hour_water_t, hour_elec_kwh, tot_water_f254, tot_elec_f253, value_source, fault_tag "
+                "hour_heat_raw_gj, hour_heat_gj, hour_heat_source, hour_water_t, hour_water_source, "
+                "hour_elec_kwh, hour_elec_source, tot_water_f254, tot_elec_f253, value_source, fault_tag "
                 "FROM smart_heating_platform.fact_station_hourly "
                 "WHERE biz_hour >= :ws AND biz_hour < :we"
             ),
-            {"ws": win_start_ts, "de": win_end_ts, "we": win_end_ts},
+            {"ws": win_start_ts, "we": win_end_ts},
         ).fetchall()
         manual_rows = conn.execute(
             text(
@@ -3309,6 +4210,23 @@ def build_daily_export_payload(
             d_rows,
             {sid: _f(sm.get("covered_area")) for sid, sm in stations_meta.items()},
         )
+        day_purity: Dict[str, Dict[str, Any]] = {}
+        day_heat_area_wan = tot_area_wan
+        if is_pure_mode:
+            zero_h_day = _detect_zero_heat_station_days(d_rows, use_raw=use_raw)
+            day_purity = _evaluate_station_day_purity(
+                list(stations_meta.values()),
+                d_rows,
+                broken_e_day,
+                broken_w_day,
+                zero_h_day,
+            )
+            day_heat_area_wan = sum(
+                (_f(sm.get("covered_area")) or 0.0)
+                for sid, sm in stations_meta.items()
+                if day_purity.get(sid, {}).get("all_ok" if effective_mode == "pure_entity" else "heat_ok")
+            ) / 10000.0
+
         d_sys_heat = 0.0
         d_sys_water = 0.0
         d_sys_elec = 0.0
@@ -3328,6 +4246,20 @@ def build_daily_export_payload(
             eff_h = _f(rm["hour_heat_raw_gj"] if (use_raw and rm.get("hour_heat_raw_gj") is not None) else rm.get("hour_heat_gj"))
             eff_w = None if sid in broken_w_day else _f(rm.get("hour_water_t"))
             eff_e = None if sid in broken_e_day else _f(rm.get("hour_elec_kwh"))
+            if is_pure_mode:
+                sp = day_purity.get(sid, {})
+                if effective_mode == "pure_entity":
+                    if not sp.get("all_ok"):
+                        continue
+                else:
+                    if not sp.get("area_ok") or sp.get("is_shutdown"):
+                        continue
+                    if not sp.get("heat_ok"):
+                        eff_h = None
+                    if not sp.get("water_ok"):
+                        eff_w = None
+                    if not sp.get("elec_ok"):
+                        eff_e = None
             if eff_h is not None:
                 d_sys_heat += eff_h
                 c_heat_acc[cid] = c_heat_acc.get(cid, 0.0) + eff_h
@@ -3338,7 +4270,7 @@ def build_daily_export_payload(
                 d_sys_elec += eff_e
 
             fn = _build_station_hour_anomalies(rm, sm["name"], day_counts=day_counts.get(sid), mode=effective_mode)
-            if fn.get("hour_heat_gj"):
+            if eff_h is not None and fn.get("hour_heat_gj"):
                 hr_txt = rm["biz_hour"].astimezone(EAST_8).strftime("%H:00") if rm["biz_hour"].tzinfo else rm["biz_hour"].strftime("%H:00")
                 note_item = f"{hr_txt} {fn['hour_heat_gj']}"
                 c_notes_acc.setdefault(cid, []).append(note_item)
@@ -3398,7 +4330,7 @@ def build_daily_export_payload(
             "man_heat_gj": _round(ref_man_h, 2),
             "heat_diff_gj": _round(diff_h, 2),
             "heat_diff_pct": _round(diff_pct, 2),
-            "heat_per_wan_gj": _round(d_sys_heat / tot_area_wan, 2) if (has_d and tot_area_wan > 0) else None,
+            "heat_per_wan_gj": _round(d_sys_heat / day_heat_area_wan, 2) if (has_d and day_heat_area_wan > 0) else None,
             "sys_water_t": round(d_sys_water, 2) if has_d else None,
             "man_water_t": _round(ref_man_w, 2),
             "water_diff_t": _round(diff_w, 2),
@@ -4024,14 +4956,14 @@ def get_collection_coverage_diagnostics(target_date_str: Optional[str] = None) -
             if h_int_hrs > 0:
                 heat_stats["partial_fallback"] += 1
             heat_status = "OK"
-            heat_note = f"累计表正常 {h_diff_hrs}h" + (f"（已按台账 {scale_rule[1]}）" if scale_rule else "") + (f"，另 {h_int_hrs}h 降级积分" if h_int_hrs else "")
+            heat_note = f"累计表正常 {h_diff_hrs}h" + (f"（已按台账 {scale_rule[1]}）" if scale_rule else "") + (f"，另 {h_int_hrs}h 瞬时积分补全" if h_int_hrs else "")
             if has_hourly_zero_heat:
                 heat_note += "；部分时段存在有温差/流量但耗热量挂零异常"
         elif h_int_hrs > 0 and h_int_sum > 0.01:
             heat_stats["missing_cum_total"] += 1
             heat_stats["fallback_integral"] += 1
             heat_status = "FALLBACK_INT"
-            heat_note = f"无有效累计热量表底，已用瞬时热量 f222 积分兜底 {h_int_hrs}h"
+            heat_note = f"无有效累计热量表底，已改用瞬时热量积分补齐 {h_int_hrs}h"
         elif zero_day_note or h_diff_hrs > 0 or h_int_hrs > 0:
             heat_stats["missing_cum_total"] += 1
             heat_stats["both_missing"] += 1
@@ -4061,26 +4993,26 @@ def get_collection_coverage_diagnostics(target_date_str: Optional[str] = None) -
             if w_partial_fallback:
                 anomaly_summary["water_partial_fallback"] += 1
             water_status = "OK"
-            water_note = f"累计水表 f254 正常 {w_diff_hrs}h" + (f"，另 {w_int_hrs}h 用瞬时估算" if w_partial_fallback else "")
+            water_note = f"累计补水表正常 {w_diff_hrs}h" + (f"，另 {w_int_hrs}h 用瞬时补水估算" if w_partial_fallback else "")
         elif w_int_hrs > 0:
             water_stats["missing_cum_total"] += 1
             water_stats["fallback_integral"] += 1
             if w_int_sum > 0.01:
                 water_stats["fallback_nonzero"] += 1
                 w_nonzero_fallback = True
-                water_note = f"缺 f254 累计表，已用瞬时 f209 积分补全 {w_int_hrs}h（共 {_round(w_int_sum, 1)} t）"
+                water_note = f"缺累计补水表，已用瞬时补水流量积分补全 {w_int_hrs}h（共 {_round(w_int_sum, 1)} t）"
             else:
                 water_stats["fallback_zero"] += 1
                 w_zero_fallback = True
-                water_note = f"缺 f254 累计表，瞬时 f209 积分 {w_int_hrs}h 数据始终为 0"
+                water_note = f"缺累计补水表，瞬时补水流量积分 {w_int_hrs}h 读数始终为 0"
             water_status = "FALLBACK_INT"
         else:
             water_stats["missing_cum_total"] += 1
             water_stats["both_missing"] += 1
             water_status = "BOTH_MISSING"
-            water_note = broken_water_notes.get(sid) or "累计水表 f254 与瞬时 f209 均无有效数据"
+            water_note = broken_water_notes.get(sid) or "累计补水表与瞬时补水流量均无有效数据"
 
-        # 1c. 耗电量：f253 走字 / 未传 / 恒0 / 冻结十亿 / 锯齿隔离
+        # 1c. 耗电量：累计电表走字 / 未传 / 恒0 / 冻结溢出 / 锯齿隔离
         f253_vals = [_f(r.get("tot_elec_f253")) for r in srows if _f(r.get("tot_elec_f253")) is not None]
         e_broken = sid in broken_elec_notes
         e_val_hrs = 0 if e_broken else sum(1 for r in srows if _f(r.get("hour_elec_kwh")) is not None)
@@ -4090,29 +5022,29 @@ def get_collection_coverage_diagnostics(target_date_str: Optional[str] = None) -
             elec_stats["meter_ok"] += 1
             elec_stats["ok_area_wan"] = round(elec_stats["ok_area_wan"] + area_wan, 2)
             elec_status = "OK"
-            elec_note = f"累计电表 f253 正常 {e_val_hrs}h（{_round(e_sum, 1)} kWh）" + ("；部分时段表底跳变" if e_partial_jump else "")
+            elec_note = f"累计电表正常 {e_val_hrs}h（{_round(e_sum, 1)} kWh）" + ("；部分时段表底跳变" if e_partial_jump else "")
         else:
             elec_stats["missing_total"] += 1
             if e_broken or ("METER_JUMP" in tags_set and f253_vals):
                 elec_stats["f253_broken_isolated"] += 1
                 elec_status = "BROKEN_ISOLATED"
-                elec_note = broken_elec_notes.get(sid) or "电表 f253 发生倒走/异常跳变，已清洗置空"
+                elec_note = broken_elec_notes.get(sid) or "累计电表发生倒走或异常跳变，已屏蔽置空"
             elif not f253_vals:
                 elec_stats["f253_none"] += 1
                 elec_status = "F253_NONE"
-                elec_note = "源站未上传电表字段 f253（全天为空，且无瞬时电功率字段）"
+                elec_note = "源站未上传累计电表（全天为空，且无瞬时电功率可补）"
             elif max(f253_vals) == 0.0 and min(f253_vals) == 0.0:
                 elec_stats["f253_const_zero"] += 1
                 elec_status = "F253_CONST_ZERO"
-                elec_note = "源站电表 f253 全天数据始终为 0.0"
+                elec_note = "源站累计电表全天读数始终为 0.0"
             else:
                 elec_stats["f253_frozen_or_overflow"] += 1
                 elec_status = "F253_FROZEN_OR_OVERFLOW"
                 sample_v = f253_vals[0]
                 elec_note = (
-                    "源站电表 f253 数值溢出（10亿哨兵值）"
+                    "源站累计电表数值异常溢出"
                     if sample_v >= 9.9e8
-                    else f"源站电表 f253 全天冻结不走字（读数={_fmt_num(sample_v, 1)}）"
+                    else f"源站累计电表全天冻结不走字（读数={_fmt_num(sample_v, 1)}）"
                 )
 
         # 按业务维度去重统计“数据异常的站有 xx 站”
@@ -4167,6 +5099,19 @@ def get_collection_coverage_diagnostics(target_date_str: Optional[str] = None) -
     mc_daily_stats = {"has_data": len(mc_daily_rows) > 0, "total": len(merchants_meta), "valid_count": 0, "missing_record_count": 0, "rollback_count": 0}
     anomaly_merchants: List[Dict[str, Any]] = []
 
+    diag_fault_labels = {
+        "SENSOR_OUT_OF_RANGE": "传感越限",
+        "COMM_OFFLINE": "通讯离线/滞后",
+        "HEAT_IMBALANCE": "热平衡失真",
+        "TEMP_INVERSION": "供回水倒挂",
+        "METER_JUMP": "表底跳变",
+        "SOFTWARE_DEFECT": "接口/台账缺陷",
+        "HEAT_METER_ZERO": "热表挂零",
+    }
+
+    def _fmt_fault_tags(tag_set: set[str]) -> str:
+        return "、".join(diag_fault_labels.get(t, t) for t in sorted(tag_set))
+
     for mc in merchants_meta:
         mid = mc["merchant_id"]
         h_list = mc_hr_by_id.get(mid, [])
@@ -4179,7 +5124,7 @@ def get_collection_coverage_diagnostics(target_date_str: Optional[str] = None) -
         if h_val:
             mc_hourly_stats["valid_count"] += 1
             h_status = "OK"
-            h_note = f"小时积分正常（{len(h_val)}h）" + (f"；曾触发清洗:{','.join(sorted(h_faults))}" if h_faults else "")
+            h_note = f"小时积分正常（{len(h_val)}h）" + (f"；曾触发清洗：{_fmt_fault_tags(h_faults)}" if h_faults else "")
         elif h_list and not h_online:
             mc_hourly_stats["missing_count"] += 1
             mc_hourly_stats["offline_count"] += 1
@@ -4197,7 +5142,7 @@ def get_collection_coverage_diagnostics(target_date_str: Optional[str] = None) -
         elif d_rec is None:
             mc_daily_stats["missing_record_count"] += 1
             d_status = "MISSING_RECORD"
-            d_note = "源站商业日报(/getall_bb_shrb/)未返回该户"
+            d_note = "源站商业日报接口未返回该户"
         elif _f(d_rec.get("daily_consumption")) is not None:
             mc_daily_stats["valid_count"] += 1
             d_status = "OK"
@@ -4261,7 +5206,7 @@ def get_collection_coverage_diagnostics(target_date_str: Optional[str] = None) -
                     "status_type": "MISSING_IN_SOURCE",
                     "temp_raw": None,
                     "upload_time": None,
-                    "note": "未配置有效 Cookie 或源站 /jumin/ 未返回该在册户" if temp_target_bh is None else "最新 /jumin/ 快照未返回该台账终端",
+                    "note": "采集登录失效或源站未返回该在册户" if temp_target_bh is None else "最新室温快照未返回该台账终端",
                 })
         elif sr.get("is_online_valid") is True:
             temp_stats["valid_count"] += 1
@@ -4292,7 +5237,7 @@ def get_collection_coverage_diagnostics(target_date_str: Optional[str] = None) -
             "status_type": "UNREGISTERED",
             "temp_raw": _f(ur.get("temp_raw")),
             "upload_time": ur["upload_time"].astimezone(EAST_8).strftime("%Y-%m-%d %H:%M") if ur.get("upload_time") else None,
-            "note": "源站新增但未录入标准台账（阳面已剔除）",
+            "note": "源站新增但未录入标准台账（正式报表已剔除）",
         })
 
     # ---- 4. 上游热源/网口取数诊断 ----
@@ -4321,7 +5266,7 @@ def get_collection_coverage_diagnostics(target_date_str: Optional[str] = None) -
                     "data_zone": pt["data_zone"],
                     "is_core_gk": is_core,
                     "status": "FAULT",
-                    "note": f"有效采集 {ok_hrs}h，曾触发清洗:{','.join(sorted(fault_tags))}",
+                    "note": f"有效采集 {ok_hrs}h，曾触发清洗：{_fmt_fault_tags(fault_tags)}",
                 })
         else:
             upstream_stats["missing_count"] += 1
@@ -4334,7 +5279,7 @@ def get_collection_coverage_diagnostics(target_date_str: Optional[str] = None) -
                 "data_zone": pt["data_zone"],
                 "is_core_gk": is_core,
                 "status": "MISSING",
-                "note": "当日全天源站无有效热/流读数（SOURCE_EMPTY 或未返回）",
+                "note": "当日全天源站无有效热量与流量读数（空传或未返回）",
             })
 
     return {

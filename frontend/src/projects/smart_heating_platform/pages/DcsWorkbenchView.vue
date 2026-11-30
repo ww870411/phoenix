@@ -48,6 +48,22 @@
             </button>
             <button
               type="button"
+              :class="['dcs-btn', { 'is-pure-metric': mode === 'pure_metric' }]"
+              title="剔除缺面积及全天停运站；仅保留当日全天任一小时均无异常的单项指标"
+              @click="switchMode('pure_metric')"
+            >
+              纯净·按指标
+            </button>
+            <button
+              type="button"
+              :class="['dcs-btn', { 'is-pure-entity': mode === 'pure_entity' }]"
+              title="绝对纯净模式：仅保留当日全天所有指标均完全正常的整站/整户"
+              @click="switchMode('pure_entity')"
+            >
+              绝对纯净
+            </button>
+            <button
+              type="button"
               :class="['dcs-btn', { 'is-raw': mode === 'raw' }]"
               title="切换至未清洗原始传感器值，直观观察原始故障报警"
               @click="switchMode('raw')"
@@ -62,6 +78,18 @@
           </button>
         </div>
       </header>
+
+      <div v-if="mode === 'pure_metric' || mode === 'pure_entity'" class="dcs-purity-banner dcs-panel">
+        <span>
+          <template v-if="mode === 'pure_metric'">
+            💎 <strong>纯净模式（按指标）</strong>：已过滤缺面积/全天停运站，仅保留当日全天无异常的单项指标 — 纳入换热站 <strong>{{ meta.purity_summary?.station_included ?? 0 }}/{{ meta.purity_summary?.station_total ?? 242 }}</strong>（热 {{ meta.purity_summary?.station_heat_valid ?? 0 }} · 水 {{ meta.purity_summary?.station_water_valid ?? 0 }} · 电 {{ meta.purity_summary?.station_elec_valid ?? 0 }}）、商业户 <strong>{{ meta.purity_summary?.merchant_included ?? 0 }}/{{ meta.purity_summary?.merchant_total ?? 464 }}</strong>、上游 <strong>{{ meta.purity_summary?.upstream_included ?? 0 }}/{{ meta.purity_summary?.upstream_total ?? 0 }}</strong>。
+          </template>
+          <template v-else>
+            💠 <strong>绝对纯净模式（整主体）</strong>：仅纳入全指标当日全天均无异常的主体 — 全指标纯净站 <strong>{{ meta.purity_summary?.station_included ?? 0 }}/{{ meta.purity_summary?.station_total ?? 242 }}</strong>、商业户 <strong>{{ meta.purity_summary?.merchant_included ?? 0 }}/{{ meta.purity_summary?.merchant_total ?? 464 }}</strong>、上游 <strong>{{ meta.purity_summary?.upstream_included ?? 0 }}/{{ meta.purity_summary?.upstream_total ?? 0 }}</strong>。
+          </template>
+        </span>
+        <button type="button" class="dcs-btn-xs" @click="switchMode('clean')">恢复净化工艺值</button>
+      </div>
 
       <!-- ISA-18.2 常驻报警横幅 (Alarm Banner) -->
       <section class="dcs-alarm-banner dcs-panel" aria-label="实时异常报警横幅">
@@ -1141,7 +1169,7 @@ async function openUpstreamFaceplate(u) {
   fpTrendLoading.value = true
   try {
     const dateStr = selectedDate.value || meta.value?.date || todayLocalIso()
-    const res = await fetchUpstreamTrend24h({ date: dateStr, data_zone: u.data_zone, source_name: u.source_name })
+    const res = await fetchUpstreamTrend24h({ date: dateStr, data_zone: u.data_zone, source_name: u.source_name, mode: mode.value })
     fpTrendRows.value = res?.data || []
   } catch {
     fpTrendRows.value = []
@@ -1183,6 +1211,7 @@ async function loadFpTempDevices() {
       date: selectedDate.value || meta.value?.date,
       hour: selectedHour.value,
       station_id: selectedTarget.value.id,
+      mode: mode.value,
     })
     fpTempDevices.value = res?.data || []
     fpTempsLoaded.value = true
@@ -1212,14 +1241,27 @@ async function loadReport() {
       await nextTick()
       if (selectedTarget.value?.kind === 'station') {
         const refreshed = stationsWithMeta.value.find((x) => x.station_id === selectedTarget.value.id)
-        if (refreshed) openStationFaceplate(refreshed)
+        if (refreshed) {
+          openStationFaceplate(refreshed)
+        } else {
+          selectedTarget.value = null
+        }
       } else if (selectedTarget.value?.kind === 'upstream') {
         const refreshed = upstreamWithMeta.value.find((x) => `${x.data_zone}:${x.source_name}` === selectedTarget.value.id)
-        if (refreshed) openUpstreamFaceplate(refreshed)
+        if (refreshed) {
+          openUpstreamFaceplate(refreshed)
+        } else {
+          selectedTarget.value = null
+        }
       } else if (selectedTarget.value?.kind === 'merchant') {
         const refreshed = merchantsWithMeta.value.find((x) => x.merchant_id === selectedTarget.value.id)
-        if (refreshed) openMerchantFaceplate(refreshed)
-      } else if (stationsWithMeta.value.length) {
+        if (refreshed) {
+          openMerchantFaceplate(refreshed)
+        } else {
+          selectedTarget.value = null
+        }
+      }
+      if (!selectedTarget.value && stationsWithMeta.value.length) {
         const firstSt = stationsWithMeta.value.find((s) => s.online && s._severity === 'normal')
           || stationsWithMeta.value[0]
         if (firstSt) openStationFaceplate(firstSt)
@@ -1408,7 +1450,10 @@ onBeforeUnmount(() => {
 .dcs-btn-xs { padding: 3px 8px; font-size: 11px; }
 .dcs-btn:hover:not(:disabled), .dcs-btn-sq:hover:not(:disabled), .dcs-btn-xs:hover:not(:disabled) { background: #cfd8e3; }
 .dcs-btn.is-active, .dcs-btn-xs.is-active { background: #2b4c6f; border-color: #1e3a5f; color: #ffffff; }
+.dcs-btn.is-pure-metric { background: #0d9488; border-color: #0f766e; color: #ffffff; }
+.dcs-btn.is-pure-entity { background: #0f766e; border-color: #115e59; color: #ffffff; }
 .dcs-btn.is-raw { background: #b91c1c; border-color: #7f1d1d; color: #ffffff; }
+.dcs-purity-banner { padding: 7px 12px; background: #e6f4f1; border-color: #99d5cb; color: #0f524a; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 
 .dcs-select, .dcs-select-sm, .dcs-input-full {
   border: 1px solid #96a4b5;

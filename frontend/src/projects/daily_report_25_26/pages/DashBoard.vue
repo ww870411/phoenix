@@ -844,6 +844,15 @@
         />
       </section>
 
+      <!-- 主城区供热联合评价双图（置于热网耗水量下方、供暖单耗对比上方，占整行） -->
+      <section class="dashboard-grid__item dashboard-grid__item--joint-eval">
+        <JointEvaluationDashboardCard
+          ref="jointEvalCardRef"
+          :project-key="projectKey"
+          :biz-date="pushDateValue || dashboardData.meta.pushDate"
+        />
+      </section>
+
       <section class="dashboard-grid__item dashboard-grid__item--unit-toggle">
         <div class="unit-phase-toggle" role="group" aria-label="供暖单耗展示范围">
           <span class="unit-phase-toggle__label">展示范围：</span>
@@ -1016,6 +1025,7 @@ import { storeToRefs } from 'pinia'
 import DashboardCacheManager from '../components/DashboardCacheManager.vue'
 import MonthlyCoalProgressCard from '../components/MonthlyCoalProgressCard.vue'
 import NetworkWaterDumbbellCard from '../components/NetworkWaterDumbbellCard.vue'
+import JointEvaluationDashboardCard from '../components/JointEvaluationDashboardCard.vue'
 import {
   cancelCachePublishJob,
   disableDashboardCache,
@@ -5026,6 +5036,7 @@ const injectPdfSafeSummaryIcons = (clonedDocument) => {
 }
 
 const networkWaterCardRef = ref(null)
+const jointEvalCardRef = ref(null)
 const isExportingPdf = ref(false)
 const EXPORT_STANDARD_WIDTH = 1800
 
@@ -5064,9 +5075,12 @@ const downloadPDF = async () => {
     document.body.classList.add('body--export-pdf-locked')
     await nextTick()
 
-    // 显式触发热网耗水量图表按 1800px 宽屏双栏Option进行精确重绘
+    // 显式触发热网耗水量图表与联合评价双图按 1800px 宽屏双栏Option进行精确重绘
     if (networkWaterCardRef.value?.renderBothCharts) {
       networkWaterCardRef.value.renderBothCharts()
+    }
+    if (jointEvalCardRef.value?.renderAllCharts) {
+      jointEvalCardRef.value.renderAllCharts()
     }
 
     // 3. 驱动页面上所有 ECharts 图表按 1800px 桌面宽度重新计算与重绘
@@ -5167,6 +5181,9 @@ const downloadPDF = async () => {
     await nextTick()
     if (networkWaterCardRef.value?.renderBothCharts) {
       networkWaterCardRef.value.renderBothCharts()
+    }
+    if (jointEvalCardRef.value?.renderAllCharts) {
+      jointEvalCardRef.value.renderAllCharts()
     }
     // 再次触发 resize，使界面图表平滑恢复适配当前设备的真实屏幕尺寸
     window.dispatchEvent(new Event('resize'))
@@ -7370,6 +7387,10 @@ watch(
     grid-column: 1 / -1;
   }
 
+  .dashboard-grid__item--joint-eval {
+    grid-column: 1 / -1;
+  }
+
   .dashboard-grid__item--complaint {
     grid-column: span 8;
     min-height: 360px;
@@ -8450,9 +8471,12 @@ watch(
 
 /* 2. 主页面 1800px 宽屏版式强制锁定（手机、平板及电脑使用统一导出布局） */
 .dashboard-page.dashboard-page--export-standard {
+  display: flex !important;
+  flex-direction: column !important;
   width: 1800px !important;
   min-width: 1800px !important;
   max-width: 1800px !important;
+  height: auto !important;
   padding: 32px !important;
   box-sizing: border-box !important;
   margin: 0 auto !important;
@@ -8535,6 +8559,10 @@ watch(
 }
 
 .dashboard-page--export-standard .dashboard-grid__item--water {
+  grid-column: 1 / -1 !important;
+}
+
+.dashboard-page--export-standard .dashboard-grid__item--joint-eval {
   grid-column: 1 / -1 !important;
 }
 

@@ -1,5 +1,139 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-11-30 新增「纯净模式（按指标）」与「绝对纯净模式（整主体）」双统计口径 (`report_query_service.py`, `reports.py`, `HourlyReportView.vue`, `DcsWorkbenchView.vue`, `DailyReportView.vue`)
+- **缘由与背景**：在保持运行驾驶舱固定展示 `clean` 口径及精简功能卡片顺序之后，用户希望在**逐小时运行报告**、**DCS 工艺监控台**及**每日运行报告**（含 24h 曲线与 Excel 导出）中增加两档更严格的纯净统计口径：仅纳入当日全天各小时指标完全无异常、不依赖积分补全且无跳变的主体，同步过滤无面积与全天停运站，并保留已知热表固定倍率换算。
+- **改动清单**：
+  - **`backend/projects/smart_heating_platform/services/report_query_service.py`**：
+    1. 定义四口径规范化 `VALID_REPORT_MODES`（`clean` / `raw` / `pure_metric` / `pure_entity`）及 `_normalize_report_mode()`。
+    2. 新增全天逐小时纯洁性评估器 `_evaluate_station_day_purity()`、`_evaluate_upstream_day_purity()`、`_evaluate_merchant_day_purity()`、`_evaluate_temp_day_purity()` 及 `_apply_station_row_purity()`：
+       - **无面积与停运站点一律剔除**：`covered_area <= 0/None` 或全天离线/全零停运站在 `pure_metric` 与 `pure_entity` 中全部剔除；
+       - **倍率修正保留**：允许 `STATION_METER_SCALE_FACTORS` 固定倍率折算的热耗与伴生状态标记通过纯洁性检查；
+       - **指标级 vs 整主体级**：`pure_metric` 按换热站热耗/补水/电耗/流量/温压及上游/商业户各指标独立保留或置空，且在 `_compute_weighted_temp_and_kpis()`、`get_daily_report()` 及导出载荷中使用各自指标实际有效站点的面积作为单耗与热指标分母；`pure_entity` 则在任意指标出现问题时整站/整户剔除；同步生成 `meta.purity_summary` 统计摘要。
+    3. 全链路接入 `get_hourly_report()`、`_build_trend_24h_from_rows()`、`get_entity_trend_24h()`、`get_upstream_point_24h()`、`get_merchant_point_24h()`、`get_station_temp_devices()`、`get_daily_report()`、`build_hourly_export_payload()` 与 `build_daily_export_payload()`。
+  - **`backend/projects/smart_heating_platform/api/reports.py`**：为 `/hourly`、`/hourly/entity-trend`、`/hourly/upstream-trend`、`/hourly/merchant-trend`、`/hourly/station-temps`、`/hourly/export`、`/daily`、`/daily/export` 透传 `mode` 参数并同步导出文件名口径标签（`_MODE_FILE_LABELS`）。
+  - **`frontend/src/projects/smart_heating_platform/pages/{HourlyReportView.vue, DcsWorkbenchView.vue, DailyReportView.vue}`**：升级顶栏口径切换控件为「修正后 / 纯净·按指标 / 绝对纯净 / 原始数据」四选一，新增对应横幅展示 `meta.purity_summary` 纳入站户明细，穿透传递下钻与 Excel 导出口径，并在 DCS 切换导致当前焦点被剔除时自动重选可用测点。
+  - **`backend/projects/smart_heating_platform/tests/test_cleaning_and_apis.py`**：新增 `test_pure_modes_station_and_entity_filtering_and_kpi_alignment` 与 `test_pure_modes_upstream_merchant_and_temp_filtering` 单元测试。
+- **验证结果**：`$env:PYTHONPATH='backend'; python -m pytest backend/projects/smart_heating_platform/tests -v`（**25 passed** in `9.60s`）、`npm --prefix frontend run build`（**✓ built in 21.31s，0 错误**）。
+
+## 2026-11-30 重构「当日取数与过滤/拦截诊断」页签视觉排版与信息主次结构 (`FaultAuditView.vue`)
+- **缘由与背景**：此前 `FaultAuditView.vue` 中 `activeTab === 'coverage'`（「当日取数与过滤/拦截诊断」）采用 `diag-grid` 配多行横向换行胶囊（`.pill-group` / `.stat-pill`），颜色分散、换行参差且宽窄卡片留白不均，主次层级不清晰。本次重构为「换热站主矩阵 + 三小主体并排次级卡片」的对称信息框架，在不改动后端接口及既有过滤/跳转逻辑的前提下全面提升可读性与检索效率。
+- **改动清单**：
+  - **`frontend/src/projects/smart_heating_platform/pages/FaultAuditView.vue`**：
+    1. 将原醒目黄色提示卡精简为紧凑单条的口径说明栏（`.diag-note-bar` + `.diag-note-tag`）。
+    2. 升级核心主板块 **换热站诊断卡（`.diag-station-card`）**：顶部聚合基础运行标记（`.diag-base-tags`），中部采用对称三栏矩阵（`.st-metrics-cols`：`🔥 供热量` | `💧 补水量` | `⚡ 耗电量`），每列统一采用「占比比例条（`.st-col-bar`）+ 加粗二元核心对比块（`.st-col-primary` / `.pri-box`）+ 齐平对齐的可点击树形明细行（`.st-col-tree` / `.tree-row`）」三级架构。
+    3. 升级次级板块 **`.diag-others-grid`**：将「🏬 商业用户」「🌡️ 居民室温终端」「⚡ 上游热源 / 网口」规整为三列等宽并排卡片，复用同套「比例条 + 主对比卡 + 明细树」语法，并绑定 `.is-focused` 高亮当前选中的诊断主体，保留全部既有 `jumpStationFilter` / `jumpMerchantFilter` / `jumpTempFilter` / `jumpUpstreamFilter` / `jumpEntityTab` 点击下钻行为与响应式断点折叠规则。
+- **影响面与回滚**：仅涉及 `FaultAuditView.vue` 的 `coverage` 页签模板及 `<style scoped>` 样式调整，无接口或数据结构变更，可随时单文件回退。
+- **验证结果**：`npm --prefix frontend run build`（**✓ built in 19.96s，0 错误**，产生产物 `FaultAuditView-BG3ReyIl.css` 与 `FaultAuditView-BBkKcLeb.js`）。
+
+## 2026-11-30 清理并统一「异常数据监测 (`fault_audit`)」前后端业务表述与枚举展示 (`FaultAuditView.vue`, `faults.py`, `cleaning_engine.py`, `report_query_service.py`)
+- **缘由与背景**：此前 `/fault_audit` 页面及其接口/工单记录中仍混杂“阳面/阴面”黑话、表计内部字段代号（`f221`/`f222`/`f253`/`f254`/`f209`）、采集接口路径（`/jumin/`、`/get_sh_data/`、`/gk_get_data/`、`/getall_bb_shrb/`）、未翻译英文故障/主体枚举（`STATION`、`COMM_OFFLINE`、`SOURCE_EMPTY`），存在“6 大类”与“7 类”不一致，且诊断标签“源头缺损/降级”与 `cleaning_pipeline` 页的「过滤/拦截」口径不统一。本次全面梳理清理为统一通俗的业务中文表述。
+- **改动清单**：
+  - **`backend/projects/smart_heating_platform/api/faults.py`**：替换接口文档及鉴权提示中的「阴面」表述，新增 `ENTITY_TYPE_LABELS` 与 `_humanize_ticket_text()`，让历史工单及导出 Excel 中的「阳面/阴面/内部接口路径」及主体类型统一输出为「正式报表 / 异常监测 / 换热站 / 商业用户 / 上游测点 / 居民室温」。
+  - **`backend/projects/smart_heating_platform/services/cleaning_engine.py`**：将后续新生成异常工单中的 `clean_strategy` 与 `rule_desc` 文案由「阳面/阴面」及接口路径调整为「正式报表 / 异常监测 / 居民室温接口 / 商业用户接口」。
+  - **`backend/projects/smart_heating_platform/services/report_query_service.py`**：清理 `get_collection_coverage_diagnostics()` 诊断说明中的 `f222`/`f254`/`f209`/`f253` 字段名、`Cookie`/`10亿哨兵值`/`SOURCE_EMPTY`/`阳面已剔除`/`降级积分` 与英文 `fault_tag` 代码（新增中文映射 `_fmt_fault_tags`）。
+  - **`frontend/src/projects/smart_heating_platform/pages/FaultAuditView.vue`**：将标签与页内表述对齐 `cleaning_pipeline`（`📊 当日取数与过滤/拦截诊断` + `{{ totalSourceGapCount }} 项过滤/拦截`，将「降级/补救/缺损」改为「过滤/拦截/补全」），清理表计代号与内部路径，修正「非核心/字典点」为「常规测点」，统一「6 大类」图表标题为「7 大类数据质量异常分布」，并为工单列表补充中文主体类型映射 `entityTypeLabel()`。
+- **验证结果**：`$env:PYTHONPATH='backend'; python -m pytest backend/projects/smart_heating_platform/tests -v`（**23 passed** in `8.44s`）、`npm --prefix frontend run build`（**✓ built in 20.72s，0 错误**）。
+
+## 2026-11-30 新增「全天严查（任一小时出错即计）」全天统计口径 (`cleaning.py`, `cleaning_audit_service.py`, `CleaningPipelineView.vue`)
+- **缘由与背景**：此前全天汇总默认按“全天是否彻底无有效数”扣除，导致部分只在个别小时短暂抽风的站点在全天扣减数上反而小于单小时；用户期望新增「只要当天任意小时出现过一次问题就先在 L0/L2 扣除，若出错小时均被 G 层算法补全则仍由 G 层加回 R 层」的严查口径，并直接集成在时段选择下拉框中。
+- **改动清单**：
+  - **`backend/projects/smart_heating_platform/api/cleaning.py`**：`GET /cleaning/pipeline` 新增查询参数 `day_mode`（`net | strict`，默认 `net`，非法值返回 400）。
+  - **`backend/projects/smart_heating_platform/services/cleaning_audit_service.py`**：`get_cleaning_pipeline_overview()` 及 `_build_station_pipeline()`、`_build_merchant_pipeline()`、`_build_upstream_pipeline()`、`_build_temp_pipeline()` 全部支持 `day_mode="strict"`；当 `hour=None` 且 `day_mode="strict"` 时，四大主体均按「全天任意小时触发空传/缺表/挂零/跳变/越限/掉线即在 L0/L2 先扣除」计算，并检验出错小时是否全部在 G 层通过瞬时积分或 6 小时前值顶替成功救回后加回（电表与居民室温严禁补算故保持扣除），同步保持每层指标快照与 `before - deducted + gained == remaining` 守恒一致。
+  - **`frontend/src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：将时段选择器合并升级为 `selectedPeriod` 下拉框，提供「全天汇总（最终出数）」、「全天严查（任一小时出错即计）」及 24 个单小时切片切换。
+  - **`backend/projects/smart_heating_platform/tests/test_cleaning_and_apis.py`**：补充 `day_mode="strict"` 全量守恒、L0/L2 先扣与 G 层加回及 400 参数校验断言。
+- **验证结果**：`$env:PYTHONPATH='backend'; python -m pytest backend/projects/smart_heating_platform/tests -v`（**23 passed** in `9.39s`）、`npm --prefix frontend run build`（**✓ built in 22.20s，0 错误**）。
+
+## 2026-11-30 移除居民室温无实际增益意义的 G 层，收敛为五层流转 (`cleaning_audit_service.py`, `CleaningPipelineView.vue`)
+- **缘由与背景**：居民室温考核红线要求绝不对未上报、僵尸户或超限室温进行前值顶替与算法插值（恒为 `+0`），因此原先为结构对齐而保留的 `G 增益层` 卡片容易令使用者困惑。本次只针对居民室温剔除该空转层，收敛为 `S → L0 → L1 → L2 → R` 五层；换热站、商业用户、热源与网口因确有积分/顶替补全仍保留六层中的 `G 增益层`。
+- **改动清单**：
+  - **`backend/projects/smart_heating_platform/services/cleaning_audit_service.py`**：在 `_build_temp_pipeline()` 中移除 `stage_id="gain"` 阶段、`gain` 逐层快照与 `td_no_interpolation` 空规则卡片，并将「严禁前值顶替与算法插值」口径整合说明至结果层 `R`。
+  - **`frontend/src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：新增 `hasGainStage` 与 `stageCountLabel`，看板标题随主体实际层数动态显示「五层/六层数据流转漏斗」，并在不含 `G` 层的主体视图自动隐藏顶部 `G 增益(+)` 图例点。
+  - **`backend/projects/smart_heating_platform/tests/test_cleaning_and_apis.py`**：调整 `test_cleaning_pipeline_overview_and_api` 分别校验 `station`/`merchant`/`upstream` 六层结构与 `temp_device` 五层结构。
+- **验证结果**：`$env:PYTHONPATH='backend'; python -m pytest backend/projects/smart_heating_platform/tests -v`（**23 passed**）、`npm --prefix frontend run build`（**✓ built in 26.14s，0 错误**）。
+
+## 2026-11-30 优化「数据清洗与过滤/拦截透视」横向六层排版、消除串行与对齐指标行 (`CleaningPipelineView.vue`)
+- **缘由与背景**：保持用户偏好的横向六层（`S → L0 → L1 → L2 → G → R`）递进视觉，并解决此前因容器偏窄、卡片头部高度不一致及长标签折行引起的「串行/错位」观感问题。
+- **改动清单**：
+  - **`frontend/src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：
+    - **放宽横排容器与精简连接箭头**：将 `.shp-main` 扩宽至 `min(1580px, calc(100vw - 32px))`、单卡最小宽度 `194px` 并收窄 `.flow-arrow` 至 `14px`，保证常规宽屏下六层平稳横排不局促；
+    - **全列三段齐平防串行**：固定 `.stage-head` 高度与单行标题+副标题（省略号防折行，悬停查看全称），锁定 `.tracker-row` 单行 `30px` 高不折行，使「热量 / 耗电量 / 补水量 / 温压」在 6 张卡片间形成水平直线齐平；统一 `.rule-pill` 最小高度与两行截断对齐，弱化 `0` 次触发待命徽标与冗余渐变底纹，保留原有分色职责顶部色条与所有点击下钻交互；
+    - **下钻明细表内嵌滚动（`.table-wrap`）**：为下方记录明细表设置 `max-height: min(52vh, 460px); overflow: auto;`，启用 `.data-table thead th` 吸顶表头与行悬停高亮，并将 `.truncate-tip` 截断提示移至滚动框外，避免几百条明细将页面撑得过长。
+- **验证结果**：`npm --prefix frontend run build`（**✓ built in 19.74s，0 错误**）。
+
+## 2026-11-30 为每层卡片内各指标结果数字补充独立可点击状态明细下钻 (`cleaning_audit_service.py`, `CleaningPipelineView.vue`)
+- **缘由与背景**：用户希望不仅能点击 `S/L0/L1/L2/G/R` 卡片或规则胶囊，还希望**每一层内的每一行指标数字**都能直接点击，下钻查看「这一层发挥作用之后，该指标在全部主体上目前是什么结果」。
+- **改动清单**：
+  - **`backend/projects/smart_heating_platform/services/cleaning_audit_service.py`**：新增 `_build_metric_stage_inspectors()`，扩充 `_make_stage_inspector()` 支持动态列标题（`col_raw_title`、`col_clean_title`），并在 `_build_funnel_stages()` 中为每个阶段的每个 `metric_tracker` 指标挂载 `inspector`；已覆盖换热站、商业用户、上游测点与居民室温全部 4 类主体、6 个阶段及全部核心指标，且每张明细表自动将本层发生拦截/纠偏/清洗/增益的主体置顶展示。
+  - **`frontend/src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：将 `.tracker-row` 改造为可点击按钮（增加悬停高光、选中态蓝框与 `›` 指示符），新增 `selectMetric(stage, mt)` 阻止事件冒泡直接切换下钻详情面板，并让表格列头随 `col_raw_title` / `col_clean_title` 自适应显示「进入本层前状态 / 原值」与「经本层作用后结果」。
+  - **`backend/projects/smart_heating_platform/tests/test_cleaning_and_apis.py`**：增加逐层全指标 `m["inspector"]` 非空与样本完整性断言。
+- **验证结果**：`pytest backend/projects/smart_heating_platform/tests -v`（**23 passed**）、真实库 `2026-11-30` 逐层指标快照验证通过、`npm --prefix frontend run build`（**✓ built in 24.30s，0 错误**）。
+
+## 2026-11-30 将数据清洗流水线拆解为「S → L0(红·拦截) → L1/L2(蓝·过滤清洗) → G(青·增益补全+) → R(绿·结果)」六层纯正模型 (`cleaning_audit_service.py`, `CleaningPipelineView.vue`)
+- **缘由与背景**：此前无累计表底但改用瞬时积分的补全逻辑混在拦截层与清洗层中，需要用户心算差值；且对比 `fault_audit` 排查出换热站瞬时热正常补齐（`INTEGRAL_15M`）、商业用户次日日结表底倒走校验（`fact_merchant_daily`）及局部 `SOURCE_EMPTY` 存在展示盲区。本次严格遵循“一层只干一件事”，将所有算法补全独立拆出为 **G 增益层（`+`）**。
+- **改动清单**：
+  - **`backend/projects/smart_heating_platform/services/cleaning_audit_service.py`**：
+    - `_build_funnel_stages()` 新增 `gain_map` 支持，实现全流程守恒算式 `before - deducted + gained == remaining`；
+    - **换热站（242 座）**：`L0` 干净拦截全部缺表底/未传/死数站点（热 `-11` 含全空 `7` + 缺热表 `4`、电 `-121`、水 `-147`、温压 `-6`）；`L1` 负责倍率换算；`L2` 隔离挂零/跳表/传感坏点（热 `-31` 至 `200`、电 `-5` 至 `116`、全时段顶替温压 `-10` 至 `226`）；**`G` 增益层**通过瞬时热量 `f222` 补全（`+4`，另局部跳变补 `2`）、瞬时补水 `f209` 补全（`+132`）与温压前 6 小时顶替（`+10`，另局部顶替 `6`）加回可用站数，电表因无瞬时功率字段记 `+0`，最终精确收敛至 `R`（热 `204`、电 `116`、水 `227`、温压 `236`）；
+    - **商业用户（464 户） / 上游测点（82 点） / 居民室温（2,097 户）**：同步重构为六层模型；商业用户补齐 `fact_merchant_daily` 次日日结缺失/倒走回退规则（`mc_daily_meter_anomaly`）与局部 `SOURCE_EMPTY` 拦截；居民室温在 `G` 层明确展示「严禁前值顶替与算法插值（`+0`）」。
+  - **`frontend/src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：顶部图例新增 `G 增益层（青 · +）`；卡片内新增 `.role-gain` 青色视觉样式与 `.tk-delta-gain` 加号徽标展示每项指标的净增数（`+4`、`+132` 等）。
+  - **`backend/projects/smart_heating_platform/tests/test_cleaning_and_apis.py`**：升级 `test_cleaning_pipeline_overview_and_api` 断言全部主体 6 层结构、`before - deducted + gained == remaining` 守恒及 `G` 层增益规则计数。
+- **验证结果**：`pytest backend/projects/smart_heating_platform/tests -v`（**23 passed**）、真实库 `2026-11-30` 全指标闭环核验通过、`npm --prefix frontend run build`（**✓ built in 24.15s，0 错误**）。
+
+## 2026-11-30 为「数据源层 S」和「结果层 R」补充可点击下钻的接入/出数记录明细 (`cleaning_audit_service.py`, `CleaningPipelineView.vue`)
+- **缘由与背景**：此前仅 `L0` 拦截层与 `L1`/`L2` 过滤层具备下钻明细，点击 `S 数据源层` 与 `R 结果层` 无法切换下方详情列表，用户无法直观对比单个站/户/测点“接入时原样”与“清洗后最终出数”。
+- **改动清单**：
+  - **`backend/projects/smart_heating_platform/services/cleaning_audit_service.py`**：新增 `_make_stage_inspector()` 与 `MAX_STAGE_VIEW_SAMPLES = 500`，在 `_build_funnel_stages()` 中透传 `stage_inspector`，为四大主体的 `S`（数据源接入快照）和 `R`（清洗后最终出数明细）生成结构化列表（242 座换热站、464 户商业用户、82 个上游测点全量可搜；2,097 户居民室温预览前 500 条）。
+  - **`frontend/src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：在无 `rules` 但含 `stage_inspector` 的阶段卡片内渲染明细入口按钮；升级 `selectStage()` 使点击 `S`/`R` 卡片或按钮均切换下方详情表，同步适配状态徽章、说明标签与动态截取条数提示。
+  - **`backend/projects/smart_heating_platform/tests/test_cleaning_and_apis.py`**：增加四大主体 `S`/`R` `stage_inspector` 完整性断言。
+- **验证结果**：`pytest backend/projects/smart_heating_platform/tests -v`（**23 passed**）、真实库 `2026-11-30` 明细核验通过、`npm --prefix frontend run build`（**✓ built in 19.91s，0 错误**）。
+
+## 2026-11-30 将「数据清洗与过滤/拦截透视」升级为 S → L0(红·拦截) → L1/L2(蓝·过滤) → R(绿·结果) 指标守恒漏斗 (`cleaning_audit_service.py`, `CleaningPipelineView.vue`)
+- **缘由与背景**：用户希望在可视化链路中把**数据源层 `S`**、**拦截层 `L0`（红色）**、**过滤层 `L1` / `L2`（蓝色）**与**结果层 `R`（绿色）**明确分开展示，并从数据源开始逐层写出各核心指标的剩余数量（如换热站从 242 座起步，热量、耗电量、补水量、温压工况每一层还剩多少，直到结果层 R 剩余多少），做到“不重不漏、严丝合缝”。
+- **改动清单**：
+  - **`backend/projects/smart_heating_platform/services/cleaning_audit_service.py`**：
+    - 抽离通用递推构图器 `_build_funnel_stages(metric_specs, stage_defs)`，为四大主体统一输出 5 阶段流水线（`S 数据源层[slate] → L0 拦截层[red] → L1 口径过滤层[blue] → L2 清洗过滤层[blue] → R 结果层[emerald]`）与逐层守恒 `metric_tracker`（严格满足 `before - deducted == remaining`）；
+    - **换热站（242 座）**：L0 新增热量源头缺数（`st_missing_heat_source`）与温压全程空缺（`st_missing_tp_source`），与 L2 在线挂零（`st_zero_heat`）及跳表电/水表（`st_broken_water_elec`）彻底互斥去重（使 2026-11-30 全天精确收口为：`热量 242 → 235 (-7) → 235 (换算3) → 204 (-31, 积分补6) → R 204`；`耗电量 242 → 121 (-121) → 121 → 116 (-5) → R 116`；`补水量 242 → 227 (-15, 瞬时补132) → 227 → 227 → R 227`；`温压工况 242 → 236 (-6) → 236 → 236 (顶替16) → R 236`，完全对齐 `fault_audit`）；
+    - **商业用户（464 户） / 上游测点（82 点） / 居民室温（2,097 户）**：同步拆分为 5 层守恒漏斗；顺带修正上游 `_build_upstream_pipeline()` 误将纯压力/流量点位计作缺数的判断条件（补齐 `pressure_clean` / `flow_clean` 校验）。
+  - **`frontend/src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：增加顶部角色色块图例（S 灰 / L0 红 / L1~L2 蓝 / R 绿）、卡片按 `role` 渲染对应主色框与徽标（移除固定 `L` 前缀直显 `S`/`L0`/`L1`/`L2`/`R`）、并在每张卡片内置 `.tracker-list` 指标逐层流转卡（展示本层 `-deducted` 扣除、修正/顶替/补全数量及本层后剩余数）。
+  - **`backend/projects/smart_heating_platform/tests/test_cleaning_and_apis.py`**：升级 `test_cleaning_pipeline_overview_and_api` 断言 5 阶段结构、红蓝绿配色角色及全部指标每层守恒关系。
+- **验证结果与影响面**：
+  - `pytest backend/projects/smart_heating_platform/tests -v`：**23 passed（0 错误）**；
+  - 真实库 `2026-11-30` 校核通过（换热站 R = 204/116/227/236，商业 R = 462/463，上游 R = 82，室温 R = 2050）；
+  - `npm --prefix frontend run build`：**✓ built in 24.60s（0 错误）**；仅改动清洗透视服务与前端页面，不改变既有落库采集与报表算术。
+
+## 2026-11-30 为智慧供热平台新增「🔬 数据清洗与过滤透视」可视化流水线页面卡片 (`cleaning_audit_service.py`, `cleaning.py`, `CleaningPipelineView.vue`)
+- **缘由与背景**：智慧供热平台（`smart_heating_platform`）因源站原始数据存在量纲混乱、断路极值、表底跳变、锯齿倒走及测试户混入等问题，清洗与过滤规则分散在采集引擎与报表汇总层，时间一长难以直观回忆各层到底拦了什么、改了哪些主体。本次在 `/projects/smart_heating_platform/pages` 尾部追加独立新卡片，用通俗业务语言与“纯正 4 步、每层单责”的可视化管道流呈现全链路。
+- **改动清单**：
+  - **`backend/projects/smart_heating_platform/services/cleaning_audit_service.py`（新增）**：实现 `get_cleaning_pipeline_overview(target_date_str, hour)`，将**换热站（242 座） / 商业用户（464 户） / 热源与网口（上游） / 居民室温（2,097 户）**四大主体统一收口为纯粹 4 步「过滤/拦截」流水线（`源站取数与缺数拦截 → 口径纠偏与准入 → 坏表/坏值拦截与补救 → 清洗后正式报表`）。L0 新增四大主体无有效值/未上报/死数拦截规则（`st_missing_elec_source`、`st_missing_water_cum`、`mc_source_missing_or_offline`、`up_source_missing`、`td_source_missing`），与 L2 跳变屏蔽严格互斥去重（使换热站缺电表总数 `121+5=126` 精确对齐 `fault_audit` 52.1% 缺失率）；同时剥离非清洗类节点、合并坏值拦截与前 6 小时正常值顶替，全部过滤规则标题采用客观异常/缺数原因表述并通俗化展示处置动作（`_humanize_source()`），兼容居民室温 48h 滚动清理后从永久工单还原拦截证据。
+  - **`backend/projects/smart_heating_platform/api/cleaning.py`（新增）& `api/router.py`**：新增仅限 `Global_admin` 的 `GET /api/v1/projects/smart_heating_platform/cleaning/pipeline`（支持 `date` 与可选单小时 `hour`）。
+  - **`frontend/src/projects/smart_heating_platform/services/api.js` & `pages/CleaningPipelineView.vue`（新增）**：新增 `fetchCleaningPipeline()` 及独立页面，支持日期/单小时切换、四大主体切换、清洗前后总账对比条、横向（移动端纵向）分层流水线流程图（标签与角标统一直接展示纯数字）、以及点击任意规则胶囊下钻查看大白话规则说明与关键词过滤对照明细表。
+  - **`frontend/src/router/index.js`、`backend_data/shared/项目列表.json` & `backend_data/shared/auth/permissions/smart_heating_platform.json`**：注册 `/projects/smart_heating_platform/pages/cleaning_pipeline` 路由与 `Global_admin` 权限，并在项目功能大厅尾部追加「🔬 数据清洗与过滤/拦截透视」卡片。
+  - **`backend/projects/smart_heating_platform/tests/test_cleaning_and_apis.py`**：新增 `test_cleaning_pipeline_overview_and_api` 覆盖四大主体统一 4 层结构、L0 缺数未放行统计、剥离非清洗规则断言、电表跳变不串台、倍率/降级/蒸汽折算/未入账剔除与权限校验。
+- **验证结果与影响面**：
+  - `pytest backend/projects/smart_heating_platform/tests -v`（含 `backend` 加入 `PYTHONPATH`）：**23 passed（0 错误）**；
+  - `npm --prefix frontend run build`：**✓ built in 19.39s（0 错误）**；
+  - 仅增量新增只读透视接口与独立页面卡片，不影响既有采集调度、报表计算与原页面结构。
+
+## 2026-11-30 修复手机窄屏模式导出 PDF 时「主城区供热联合评价」双图错位问题 (`JointEvaluationDashboardCard.vue`, `jointEvaluationCharts.js`, `DashBoard.vue`)
+- **缘由**：排查发现 Vue 3 `<style scoped>` 编译器会将 `:global(.dashboard-page--export-standard) .joint-eval-*` 后代选择器剥离为单独的 `.dashboard-page--export-standard`，导致：① 导出的 `.joint-eval-charts-grid` 在窄屏视口下无法进入双栏并排（且 `.quadrant-canvas` / `.trend-canvas` 仍维持手机高度，但 JS 因检测到导出标记按桌面子图坐标渲染）；② `.dashboard-page--export-standard` 根容器被反向注入 `height: 498px !important` 等规则；③ 导出时 ECharts 450ms–550ms 入场动画尚未完成即被 `html2canvas` 截图。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/components/JointEvaluationDashboardCard.vue`：将导出锁屏样式移至独立非 scoped `<style>` 块并显式设置 `minmax(0, 1fr) auto minmax(0, 1fr)` 与 `box-sizing: border-box`；在导出态下关闭图表动画（`animation: false`），直接从容器 `clientWidth`/`clientHeight` 读取实时尺寸重绘，并在 `handleResize()` 中补充 `lastRenderedMobile` 跨端阈值校验；
+  - `frontend/src/projects/daily_report_25_26/utils/jointEvaluationCharts.js`：`buildQuadrantChartOption()` 与 `buildTrendChartOption()` 新增 `animation` 参数支持零动画即时渲染；
+  - `frontend/src/projects/daily_report_25_26/pages/DashBoard.vue`：在 `.dashboard-page.dashboard-page--export-standard` 中显式锁定 `display: flex !important; flex-direction: column !important; height: auto !important;`，隔绝任何子组件全局样式干扰；
+  - `frontend/src/projects/daily_report_25_26/tests/jointEvaluationCharts.test.mjs`：新增 `compileStyle` 选择器完整性断言与 `animation: false` 单测；前端全量相关单测与 `npm run build` 均通过，并已核验 `dist/assets/DashBoard-*.css` 产物选择器完整。
+- **影响面**：修复移动端及任意窄屏窗口下导出标准 1800px PDF 时联合评价双图高度、列宽与坐标系错位问题，桌面端展示及原页面交互不变。
+
+## 2026-11-30 在数据看板「耗水量对比」下方新增整行「主城区供热联合评价」双图联动卡片 (`dashboard.py`, `joint_evaluation.py`, `JointEvaluationDashboardCard.vue`, `jointEvaluationCharts.js`, `DashBoard.vue`)
+- **缘由**：用户希望在数据看板 (`DashBoard.vue`) 的“各单位热网耗水量对比情况”下方占据一整行放置 `/projects/daily_report_25_26/pages/joint_evaluation` 默认展示的两张图（四象限演进轨迹图 + 耗热量对照与投诉强度联动走势图），仅保留双图悬停/点击联动，默认近 7 日点位、跟随看板业务日期、非测算期回退显示最近有效日期、无权限限制。
+- **改动点**：
+  - `backend/projects/daily_report_25_26/services/joint_evaluation.py`：新增 `resolve_nearest_valid_eval_date()`（将 4.1–11.4 非测算期回退至当年 3 月 31 日）与 `build_joint_evaluation_for_dashboard()`（固定 `mode="single"`、`period_days=1`、`period_count=7` 并附带 `requested_date`、`effective_date`、`fell_back_to_nearest` 字段）；
+  - `backend/projects/daily_report_25_26/api/dashboard.py`：在 `public_router` 下新增无权限校验的 `GET /dashboard/joint_evaluation` 接口（`backend/projects/daily_report_25_26/tests/test_joint_evaluation.py` 8/8 通过）；
+  - `frontend/src/projects/daily_report_25_26/utils/jointEvaluationCharts.js`（新增）& `pages/JointEvaluationView.vue`：抽离 `buildTrajectoryPoints()`、`buildQuadrantChartOption()`、`buildTrendChartOption()` 等共享图表构建器，消除双端重复代码并保证默认视觉样式完全一致；
+  - `frontend/src/projects/daily_report_25_26/services/api.js` & `components/JointEvaluationDashboardCard.vue`（新增）：新增 `getDashboardJointEvaluation()` 与精简整行双图组件，移除多余设置开关与交互控件，仅保留悬停/点击双图联动与 `AbortController` 竞态隔离，并适配 `1800px` PDF 导出重绘；
+  - `frontend/src/projects/daily_report_25_26/pages/DashBoard.vue`：在 `.dashboard-grid__item--water` 下方挂载 `.dashboard-grid__item--joint-eval`（桌面端与 PDF 导出锁定态均占整行 `1 / -1`），绑定 `:biz-date="pushDateValue || dashboardData.meta.pushDate"` 并在 `downloadPDF()` 中调用 `jointEvalCardRef.renderAllCharts()`；
+  - `frontend/src/projects/daily_report_25_26/tests/jointEvaluationCharts.test.mjs`（新增）：完成图表构建器与组件 SFC 编译校验，同时 `jointEvaluationGrouping.test.mjs`、`networkWaterDumbbell.test.mjs` 与 `npm run build` 均通过。
+- **影响面**：仅增量扩展数据看板展示区块与 `public_router` 接口，原 `/joint-evaluation` 页面及既有权限校验、历史测试与看板缓存链路均保持不变。
+
 ## 2026-11-29 为「生产运行汇报 (`period_report`)」数据导出新增当月累计完成值与月度计划对标统计 (`period_report_export.py`, `PeriodReportView.vue`)
 - **缘由**：用户在 `/projects/daily_report_25_26/pages/period_report` 使用“导出数据 (XLSX)”时（如导出 11.22–11.28），需要同步列出各主体口径、各指标自月初至统计结束日（如 11.1–11.28）的当月累计完成值，并与对应月度计划值及时间进度进行对比分析。
 - **改动点**：

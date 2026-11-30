@@ -75,7 +75,7 @@ def api_dashboard_overview(
 def api_hourly_report(
     date: Optional[str] = Query(None, description="日期 YYYY-MM-DD"),
     hour: Optional[int] = Query(None, ge=0, le=23, description="小时 0~23"),
-    mode: str = Query("clean", description="数据口径: clean | raw"),
+    mode: str = Query("clean", description="数据口径: clean | raw | pure_metric | pure_entity"),
     session: AuthSession = Depends(get_current_session),
 ):
     _require_admin(session)
@@ -88,7 +88,7 @@ def api_entity_trend(
     date: str = Query(..., description="日期 YYYY-MM-DD"),
     scope: str = Query(..., description="by_center | by_rdfz | by_branch | station"),
     key: str = Query(..., description="主体键值或 station_id"),
-    mode: str = Query("clean", description="数据口径: clean | raw"),
+    mode: str = Query("clean", description="数据口径: clean | raw | pure_metric | pure_entity"),
     session: AuthSession = Depends(get_current_session),
 ):
     _require_admin(session)
@@ -104,10 +104,11 @@ def api_upstream_trend(
     date: str = Query(..., description="日期 YYYY-MM-DD"),
     data_zone: str = Query(..., description="后端内存数据区"),
     source_name: str = Query(..., description="源系统采集名称"),
+    mode: str = Query("clean", description="数据口径: clean | raw | pure_metric | pure_entity"),
     session: AuthSession = Depends(get_current_session),
 ):
     _require_admin(session)
-    rows = get_upstream_point_24h(date, data_zone, source_name)
+    rows = get_upstream_point_24h(date, data_zone, source_name, mode=mode)
     return {"ok": True, "data": rows}
 
 
@@ -115,7 +116,7 @@ def api_upstream_trend(
 def api_merchant_trend(
     date: str = Query(..., description="日期 YYYY-MM-DD"),
     merchant_id: str = Query(..., description="商业用户主键ID"),
-    mode: str = Query("clean", description="数据口径: clean | raw"),
+    mode: str = Query("clean", description="数据口径: clean | raw | pure_metric | pure_entity"),
     session: AuthSession = Depends(get_current_session),
 ):
     _require_admin(session)
@@ -128,18 +129,27 @@ def api_station_temps(
     date: str = Query(..., description="日期 YYYY-MM-DD"),
     hour: int = Query(..., ge=0, le=23, description="小时 0~23"),
     station_id: str = Query(..., description="换热站主键ID"),
+    mode: str = Query("clean", description="数据口径: clean | raw | pure_metric | pure_entity"),
     session: AuthSession = Depends(get_current_session),
 ):
     _require_admin(session)
-    rows = get_station_temp_devices(date, hour, station_id)
+    rows = get_station_temp_devices(date, hour, station_id, mode=mode)
     return {"ok": True, "data": rows}
+
+
+_MODE_FILE_LABELS = {
+    "clean": "修正后",
+    "raw": "原始数据",
+    "pure_metric": "纯净模式_按指标",
+    "pure_entity": "绝对纯净模式",
+}
 
 
 @router.get("/hourly/export", summary="导出当日24小时逐时统计与断面明细 Excel")
 def api_export_hourly(
     date: Optional[str] = Query(None),
     hour: Optional[int] = Query(None, ge=0, le=23),
-    mode: str = Query("clean"),
+    mode: str = Query("clean", description="数据口径: clean | raw | pure_metric | pure_entity"),
     scope: Optional[str] = Query(None, description="可选当前选中主体维度: by_center | by_rdfz | by_branch | station"),
     key: Optional[str] = Query(None, description="可选当前选中主体键值"),
     session: AuthSession = Depends(get_current_session),
@@ -148,7 +158,7 @@ def api_export_hourly(
     export_ctx = build_hourly_export_payload(target_date_str=date, hour=hour, mode=mode, scope=scope, key=key)
     report_data = export_ctx["report"]
     excel_bytes = build_hourly_excel(report_data, export_ctx=export_ctx)
-    mode_tag = "原始数据" if report_data["meta"].get("mode") == "raw" else "修正后"
+    mode_tag = _MODE_FILE_LABELS.get(report_data["meta"].get("mode") or "clean", "修正后")
     filename = f"逐小时统计报告_{report_data['meta']['date']}_{mode_tag}_{report_data['meta']['hour']:02d}时断面.xlsx"
     encoded = quote(filename)
     return Response(
@@ -162,7 +172,7 @@ def api_export_hourly(
 def api_daily_report(
     date: Optional[str] = Query(None, description="日期 YYYY-MM-DD"),
     period_mode: str = Query("natural", description="natural (00:00~24:00) | shift (08:00~08:00)"),
-    mode: str = Query("clean", description="数据口径: clean | raw"),
+    mode: str = Query("clean", description="数据口径: clean | raw | pure_metric | pure_entity"),
     session: AuthSession = Depends(get_current_session),
 ):
     _require_admin(session)
@@ -174,7 +184,7 @@ def api_daily_report(
 def api_export_daily(
     date: Optional[str] = Query(None),
     period_mode: str = Query("natural"),
-    mode: str = Query("clean", description="数据口径: clean | raw"),
+    mode: str = Query("clean", description="数据口径: clean | raw | pure_metric | pure_entity"),
     session: AuthSession = Depends(get_current_session),
 ):
     _require_admin(session)
@@ -182,7 +192,8 @@ def api_export_daily(
     report_data = export_ctx["report"]
     excel_bytes = build_daily_excel(report_data, export_ctx=export_ctx)
     period_tag = "生产班次" if report_data["meta"].get("period_mode") == "shift" else "自然日"
-    mode_tag = "_原始数据" if report_data["meta"].get("mode") == "raw" else ""
+    eff_m = report_data["meta"].get("mode") or "clean"
+    mode_tag = f"_{_MODE_FILE_LABELS[eff_m]}" if eff_m != "clean" and eff_m in _MODE_FILE_LABELS else ""
     filename = f"每日运行统计报告_{report_data['meta']['date']}_{period_tag}{mode_tag}.xlsx"
     encoded = quote(filename)
     return Response(

@@ -10,7 +10,8 @@
         "fault_audit",
         "dict_center",
         "algorithm_guide",
-        "settings"
+        "settings",
+        "cleaning_pipeline"
       ],
       "sheet_rules": {},
       "units_access": [

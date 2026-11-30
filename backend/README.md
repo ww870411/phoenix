@@ -1,3 +1,35 @@
+## 2026-11-30 新增报告与导出四口径体系「纯净模式(pure_metric) / 绝对纯净(pure_entity)」 (`report_query_service.py`, `reports.py`)
+- **`projects/smart_heating_platform/services/report_query_service.py` & `api/reports.py`**：在既有 `clean`/`raw` 基础上扩展 `pure_metric`（纯净模式·按指标）与 `pure_entity`（绝对纯净模式·整主体）；新增 `_evaluate_station_day_purity()`、`_evaluate_upstream_day_purity()`、`_evaluate_merchant_day_purity()`、`_evaluate_temp_day_purity()`，严格落实“缺面积与全天停运站一律剔除、热表固定倍率保留、任一小时出问题即剔除该指标/整站、按指标对齐单耗面积分母”，并贯通逐小时报告、24h 下钻曲线、每日报告与双 Excel 导出及 `meta.purity_summary`（`test_cleaning_and_apis.py` 25/25 通过）。
+
+## 2026-11-30 清理「异常数据监测 (`faults.py`, `cleaning_engine.py`, `report_query_service.py`)」业务表述与历史工单脱敏翻译
+- **`projects/smart_heating_platform/api/faults.py` & `services/cleaning_engine.py` & `services/report_query_service.py`**：清除 `阳面`/`阴面` 内部黑话、`f221`/`f222`/`f253`/`f254`/`f209` 字段名、内部接口路径与 `COMM_OFFLINE`/`SOURCE_EMPTY` 英文枚举（并将「降级积分」同步对齐为「瞬时积分补全」）；新增 `ENTITY_TYPE_LABELS`、`_humanize_ticket_text()` 及 `_fmt_fault_tags()` 兼容清洗历史工单及导出清单（`test_cleaning_and_apis.py` 23/23 通过）。
+
+## 2026-11-30 新增清洗透视接口全天严查口径 day_mode=strict (`cleaning.py`, `cleaning_audit_service.py`)
+- **`projects/smart_heating_platform/api/cleaning.py` & `services/cleaning_audit_service.py`**：`GET /cleaning/pipeline` 与 `get_cleaning_pipeline_overview()` 新增 `day_mode="net|strict"`；在 `strict` 严查模式下，全天任意 1 小时出现缺失、挂零、跳变或越限即先在 `L0`/`L2` 扣除，若全部问题小时均已通过 `G` 层瞬时积分或 6 小时前值顶替补全则在 `G` 层加回 `R` 层，同步保持四大主体全流程守恒与逐层快照一致（`test_cleaning_and_apis.py` 23/23 通过）。
+
+## 2026-11-30 移除居民室温冗余 G 层 (`cleaning_audit_service.py`)
+- **`projects/smart_heating_platform/services/cleaning_audit_service.py`**：`_build_temp_pipeline()` 移除无实际补算意义的 `gain` 阶段与 `td_no_interpolation` 规则，居民室温收敛为 `S → L0 → L1 → L2 → R` 五层并将严禁顶替与插值口径整合到结果层 `R` 说明；`station`/`merchant`/`upstream` 维持六层（`test_cleaning_and_apis.py` 23/23 通过）。
+
+## 2026-11-30 为每层各指标挂载状态明细快照接口字段 (`cleaning_audit_service.py`)
+- **`projects/smart_heating_platform/services/cleaning_audit_service.py`**：新增 `_build_metric_stage_inspectors()` 为四大主体全部 6 层的每一项 `metric_tracker` 指标挂载专属可检索状态快照 `inspector`（本层变动主体自动置顶，动态透传列头 `col_raw_title` / `col_clean_title`）；`test_cleaning_and_apis.py` 23/23 通过。
+
+## 2026-11-30 将清洗透视服务重构为「S → L0 → L1 → L2 → G(增益+) → R」六层纯正分工模型 (`cleaning_audit_service.py`)
+- **`projects/smart_heating_platform/services/cleaning_audit_service.py`**：`_build_funnel_stages()` 新增 `gain_map`（守恒算式 `before - deducted + gained == remaining`）；将“无表底先拦截（`L0`） / 坏表剔除隔离（`L2`） / 瞬时积分与前 6 小时顶替恢复（`G`）”彻底拆解为独立层级，同时补齐换热站 `INTEGRAL_15M` 补全清单、商业用户 `fact_merchant_daily` 日结倒走/缺失规则（`mc_daily_meter_anomaly`）与 `SOURCE_EMPTY` 捕获；`test_cleaning_and_apis.py` 全套 `23/23` 通过。
+
+## 2026-11-30 为 S(数据源层) 和 R(结果层) 补充全量可查明细 (`cleaning_audit_service.py`)
+- **`projects/smart_heating_platform/services/cleaning_audit_service.py`**：新增 `_make_stage_inspector()` 与 `MAX_STAGE_VIEW_SAMPLES = 500`，为四大主体的 `S` 与 `R` 阶段生成 `stage_inspector` 主体接入快照与清洗后最终出数账单明细（`23/23` 测试通过）。
+
+## 2026-11-30 升级「数据清洗与过滤/拦截透视」接口为 S → L0(红) → L1/L2(蓝) → R(绿) 五层漏斗与逐层指标守恒 (`cleaning_audit_service.py`)
+- **`projects/smart_heating_platform/services/cleaning_audit_service.py`**：引入 `_build_funnel_stages()` 通用漏斗构建器，将四大主体统一输出 5 层（`S 数据源层` → `L0 拦截层(red)` → `L1 口径过滤层(blue)` → `L2 清洗过滤层(blue)` → `R 结果层(emerald)`）与逐层守恒 `metric_tracker`；换热站 L0 补充 `st_missing_heat_source` 与 `st_missing_tp_source` 并与 L2 坏表/挂零严格互斥，上游测点检查补齐 `pressure_clean`/`flow_clean`；`test_cleaning_and_apis.py` 补充 5 阶段守恒断言（23/23 通过）。
+
+## 2026-11-30 新增智慧供热平台「数据清洗与过滤透视」接口 (`cleaning_audit_service.py`, `cleaning.py`)
+- **`projects/smart_heating_platform/services/cleaning_audit_service.py`（新增）**：实现 `get_cleaning_pipeline_overview()`，将四大主体统一为纯粹 4 步「过滤/拦截」流水线（`源站取数与缺数拦截 → 口径纠偏与准入 → 坏表/坏值拦截与补救 → 清洗后正式报表`），在 L0 显性纳入源头缺数/未传/死数未放行清单且与 L2 跳变屏蔽严格互斥（使换热站电/水表缺失数精确对齐 `fault_audit`），全部过滤项标题采用客观原因表述并通俗化展示处置动作（`_humanize_source()`），输出 `原始值 -> 清洗后` 对照样本及清洗前后总量对比（居民室温超过 48h 保留期自动从 `fact_fault_ticket` 还原拦截证据）。
+- **`projects/smart_heating_platform/api/cleaning.py`（新增）& `api/router.py`**：新增 `GET /cleaning/pipeline`（仅限 `Global_admin`，支持 `date` 与可选 `hour`），并在 `test_cleaning_and_apis.py` 中补充 `test_cleaning_pipeline_overview_and_api`（全套 23/23 通过）。
+
+## 2026-11-30 新增无权限限制的数据看板主城区供热联合评价双图接口 (`dashboard.py`, `joint_evaluation.py`)
+- **`projects/daily_report_25_26/services/joint_evaluation.py`**：新增 `resolve_nearest_valid_eval_date()`（对 4 月 1 日至 11 月 4 日等测算期外日期回退至当年 3 月 31 日）与 `build_joint_evaluation_for_dashboard()`（默认 `mode="single"`、`period_count=7`，附带 `requested_date`、`effective_date` 与 `fell_back_to_nearest`）。
+- **`projects/daily_report_25_26/api/dashboard.py` & `tests/test_joint_evaluation.py`**：在 `public_router` 下新增 `GET /dashboard/joint_evaluation`（免项目权限校验，支持 `show_date` 与 `period_count`），并补充日期回退与公开接口单测（8/8 通过）。
+
 ## 2026-11-29 为周期运行汇报 XLSX 导出新增当月累计与月度计划对标 (`period_report_export.py`, `period_report.py`)
 - **`projects/daily_report_25_26/services/period_report_export.py`**：
   - 新增 `list_covered_months()`、`compute_monthly_cumulative_data()`、`_calc_plan_comparison()` 与 `_style_metric_row()`，提取统计区间覆盖各自然月自月初至截止日（`月初 ~ min(end, 月末)`）的 10 家主体 × 29 项指标当月累计实际值、同期累计值、月度计划值及气温基准；

@@ -1,3 +1,47 @@
+## 2026-11-30 逐小时/DCS/每日运行报告升级四口径切换「纯净·按指标 / 绝对纯净」 (`HourlyReportView.vue`, `DcsWorkbenchView.vue`, `DailyReportView.vue`)
+- **`src/projects/smart_heating_platform/pages/{HourlyReportView.vue, DcsWorkbenchView.vue, DailyReportView.vue}`**：顶栏口径切换器由二态升级为「修正后 / 纯净·按指标 / 绝对纯净 / 原始数据」四态切换；切换至纯净口径时展示 `.pure-mode-banner`（`.dcs-purity-banner`）实时反馈 `meta.purity_summary` 纳入站点/商业户/上游/室温计数及剔除概况，并将 `mode` 同步透传至上游/商户/室温下钻抽屉与 Excel 导出（`npm run build` 21.31s 通过）。
+
+## 2026-11-30 重构「异常数据监测 (`FaultAuditView.vue`)」当日取数与过滤/拦截诊断页签排版结构
+- **`src/projects/smart_heating_platform/pages/FaultAuditView.vue`**：将 `coverage` 页签由“宽窄错落卡片 + 自动换行胶囊堆”重构为清晰的二级结构——顶部紧凑口径栏（`.diag-note-bar`）+ 全宽主板块「换热站 3 列对称矩阵（`.diag-station-card` / `.st-metrics-cols`：供热量、补水量、耗电量）」+ 下方三列等宽次级卡片（`.diag-others-grid`：商业用户、居民室温、上游热源/网口，支持 `.is-focused` 主体联动高亮）。每列/每卡统一遵循「占比条 `.st-col-bar` → 正常/异常主对比块 `.st-col-primary` → 对齐可点击下钻树 `.st-col-tree`」的三层视觉文法，保留全部现有筛选键与下钻联动（`npm run build` 19.96s 通过）。
+
+## 2026-11-30 优化「异常数据监测 (`FaultAuditView.vue`)」业务文案并与清洗页「过滤/拦截」口径对齐
+- **`src/projects/smart_heating_platform/pages/FaultAuditView.vue`**：将标签及页内「源头缺损 / 降级 / 补救」统一对齐 `CleaningPipelineView.vue` 的「过滤 / 拦截 / 补全」体系（`📊 当日取数与过滤/拦截诊断` + `{{ totalSourceGapCount }} 项过滤/拦截`），清理 `f221`/`f222`/`f253`/`f254`/`f209`、内部接口路径、`Cookie`、`十亿`、`字典点` 等开发术语，修正柱图标题为「7 大类数据质量异常分布」，并为异常工单明细补充中文主体类别映射 `entityTypeLabel()`（`npm run build` 20.72s 通过）。
+
+## 2026-11-30 时段下拉新增「全天严查（任一小时出错即计）」模式 (`CleaningPipelineView.vue`)
+- **`src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：升级顶栏时段选择器 `selectedPeriod`，在保留「全天汇总（最终出数）」与 24 个单小时断面基础上新增「全天严查（任一小时出错即计）」（传 `day_mode=strict`），支持一键对比全天最终保底口径与严查口径差异（`npm run build` 22.20s 通过）。
+
+## 2026-11-30 居民室温视图动态隐藏 G 增益图例与五层标题适配 (`CleaningPipelineView.vue`)
+- **`src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：新增 `hasGainStage` 与 `stageCountLabel` 计算属性，随主体后端返回阶段数动态显示「五层 / 六层数据流转漏斗」，在居民室温视图自动隐藏顶部 `G 增益(+)` 图例（`npm run build` 26.14s 通过）。
+
+## 2026-11-30 优化「数据清洗与过滤/拦截透视」横向六层排版、防串行对齐与明细表定高滚动 (`CleaningPipelineView.vue`)
+- **`src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：保留 `S → L0 → L1 → L2 → G → R` 横向六层卡片流向与分色风格，放宽主容器至 `min(1580px, calc(100vw - 32px))`；固定 `.stage-head` 高度并采用单行 `.tracker-row`（`30px` 高不折行）使 6 列同名指标在横向上齐平对照；为下钻明细表 `.table-wrap` 增加 `max-height: min(52vh, 460px)` 内部滚动条与吸顶表头（`.data-table thead th` sticky），规整 `.rule-pill` 与弱化未触发 `0` 项徽标（`npm run build` 19.74s 通过）。
+
+## 2026-11-30 支持点击任意层级内的指标数字查看该层作用后的详细结果 (`CleaningPipelineView.vue`)
+- **`src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：升级 `.tracker-row` 为可点击交互按钮并新增 `selectMetric()`，点击任意阶段卡片内任意指标行即下钻展示「经该层作用后该指标全量主体结果」，同步适配自适应列头（`npm run build` 24.30s 通过）。
+
+## 2026-11-30 清洗流水线升级为六层模型并新增青色「G 增益层」及加号增益徽标 (`CleaningPipelineView.vue`)
+- **`src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：新增 `G 增益层（青 · +）` 图例与 `.role-gain` / `.tk-delta-gain` 青色卡片及 `+N` 加号指标流转徽标，实现“红拦 `-` / 蓝洗 / 青加 `+` / 绿出数”六层横向对齐展示（`npm run build` 24.15s 通过）。
+
+## 2026-11-30 支持点击数据源层 S 与结果层 R 展示对应接入/出数记录 (`CleaningPipelineView.vue`)
+- **`src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：扩展 `selectStage()` 与阶段卡片明细入口，点击 `S` 数据源层或 `R` 结果层时在下方表格切换展示源站原始接入快照与清洗后最终出数明细，支持关键词搜索全部主体（`npm run build` 19.91s 通过）。
+
+## 2026-11-30 升级「数据清洗与过滤/拦截透视」页面为 S → L0(红) → L1/L2(蓝) → R(绿) 分色指标漏斗 (`CleaningPipelineView.vue`)
+- **`src/projects/smart_heating_platform/pages/CleaningPipelineView.vue`**：升级流水线节点模板与样式，严格以灰（`S` 数据源）、红（`L0` 拦截层）、蓝（`L1`/`L2` 过滤层）、绿（`R` 结果层）区分各层职责与图例；在每张阶段卡片内渲染 `metric_tracker` 逐层指标剩余账本，展示各指标从原始总数出发在每层扣除/补救后的剩余数及最终 `R` 层可用数（`npm run build` 24.60s 通过）。
+
+## 2026-11-30 新增智慧供热平台「🔬 数据清洗与过滤/拦截透视」页面与尾部卡片 (`CleaningPipelineView.vue`)
+- **`src/projects/smart_heating_platform/services/api.js` & `pages/CleaningPipelineView.vue`（新增）**：新增 `fetchCleaningPipeline()` 与可视化「过滤/拦截」链路页面，采用通俗业务语言展示按日/单小时及四大主体（换热站、商业用户、热源/网口、居民室温）从源站缺数未放行到坏表坏值拦截的 4 步链路、清洗前后总账对比条（规则胶囊与 Tab 角标均以纯数字展示）及点击任意规则下钻核对真实改动与未放行名单。
+- **`src/router/index.js`**：注册 `/projects/smart_heating_platform/pages/cleaning_pipeline` 路由；大厅卡片注册于 `backend_data/shared/项目列表.json` 尾部（`npm run build` 0 错误，built in 19.39s）。
+
+## 2026-11-30 修复手机窄屏模式导出看板 PDF 时联合评价双图错位问题 (`JointEvaluationDashboardCard.vue`, `jointEvaluationCharts.js`, `DashBoard.vue`)
+- **`src/projects/daily_report_25_26/components/JointEvaluationDashboardCard.vue`**：移除 `<style scoped>` 中会被 `@vue/compiler-sfc` 剥离后代选择器的 `:global(.dashboard-page--export-standard) .joint-eval-*` 写法，迁移至独立非 scoped `<style>` 块；导出态下关闭动画并按 DOM 实时宽高重绘，`handleResize()` 新增 `lastRenderedMobile` 跨端检测，并补齐 `box-sizing: border-box`。
+- **`src/projects/daily_report_25_26/utils/jointEvaluationCharts.js`**：为 `buildQuadrantChartOption()` 与 `buildTrendChartOption()` 新增 `animation` 选项以支持 PDF 导出即时无动画渲染。
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：`.dashboard-page.dashboard-page--export-standard` 补充显式 `display: flex !important; flex-direction: column !important; height: auto !important;` 保护根容器排版（相关单测及 `npm run build` 全部通过）。
+
+## 2026-11-30 在数据看板「耗水量对比」下方新增整行「主城区供热联合评价」双图联动卡片 (`DashBoard.vue`, `JointEvaluationDashboardCard.vue`, `jointEvaluationCharts.js`)
+- **`src/projects/daily_report_25_26/utils/jointEvaluationCharts.js`（新增）& `pages/JointEvaluationView.vue`**：抽离 `buildTrajectoryPoints()`、`buildQuadrantChartOption()`、`buildTrendChartOption()`、`computeTrajectoryTimeMeta()` 与 `computeTrajectoryTempMeta()` 为跨组件共享图表构建器，原联合评价页面与看板复用同一默认视觉与口径配置。
+- **`src/projects/daily_report_25_26/services/api.js` & `components/JointEvaluationDashboardCard.vue`（新增）**：新增 `getDashboardJointEvaluation()`（调用公开接口 `/dashboard/joint_evaluation`）；新卡片按默认近 7 日轨迹并排渲染“四象限联合评价演进轨迹”与“耗热量对照与投诉强度联动走势”，不附加多余切换控件，仅保留悬停/点击双图联动、非测算期回退标识、响应式调整及 PDF 导出重绘方法 `renderAllCharts()`。
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：在 `.dashboard-grid__item--water` 下方新增占满整行（`grid-column: 1 / -1`）的 `.dashboard-grid__item--joint-eval`，绑定 `:biz-date="pushDateValue || dashboardData.meta.pushDate"` 并接入 `downloadPDF()` 标准宽屏重绘（`npm run build` 与相关单测全部通过）。
+
 ## 2026-11-29 同步更新「生产运行汇报 (`PeriodReportView.vue`)」XLSX 导出 6 Sheet 结构说明
 - **`src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：更新控制台「导出数据 (XLSX)」及导出配置弹窗的报表结构说明，同步呈现 Sheet 1 新增的当月累计实际值/月计划完成率/偏差与新增 Sheet 6《当月累计与月计划对标》（`npm run build` 构建通过）。
 

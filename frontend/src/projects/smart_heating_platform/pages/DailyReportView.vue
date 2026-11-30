@@ -30,7 +30,23 @@
               title="默认展示突发异常已修正后日报数据"
               @click="switchMode('clean')"
             >
-              修正后数据
+              修正后
+            </button>
+            <button
+              type="button"
+              :class="['mode-btn', { 'pure-metric-active': mode === 'pure_metric' }]"
+              title="剔除缺面积及全天停运站；仅纳入当日任一小时均无异常的单项指标（如热耗异常但电耗正常，仅保留电耗），倍率修正予以保留"
+              @click="switchMode('pure_metric')"
+            >
+              纯净·按指标
+            </button>
+            <button
+              type="button"
+              :class="['mode-btn', { 'pure-entity-active': mode === 'pure_entity' }]"
+              title="绝对纯净模式：仅当该主体当日全天所有指标均完全无任何问题，才整站/整户纳入显示与统计"
+              @click="switchMode('pure_entity')"
+            >
+              绝对纯净
             </button>
             <button
               type="button"
@@ -38,7 +54,7 @@
               title="一键还原未经清洗修正的原始采集汇总数据"
               @click="switchMode(mode === 'raw' ? 'clean' : 'raw')"
             >
-              {{ mode === 'raw' ? '✨ 恢复修正后数据' : '🔄 一键还原原始数据' }}
+              {{ mode === 'raw' ? '恢复修正' : '原始数据' }}
             </button>
           </div>
           <button class="btn secondary btn-sm" type="button" :disabled="calibrating" @click="handleCalibrateToday">
@@ -58,6 +74,18 @@
       <div v-if="mode === 'raw'" class="raw-mode-banner">
         <span>⚠️ 当前已一键还原显示 <strong>原始采集数据</strong>（未修正突发跳变与表底倍率），红色标注表示存在突发跳变原始极值。</span>
         <button class="btn primary btn-sm" type="button" @click="switchMode('clean')">✨ 恢复修正后数据</button>
+      </div>
+
+      <div v-else-if="mode === 'pure_metric' || mode === 'pure_entity'" class="pure-mode-banner">
+        <span>
+          <template v-if="mode === 'pure_metric'">
+            💎 <strong>纯净模式（按指标）</strong>：已剔除缺面积（{{ meta.purity_summary?.station_excluded_area ?? 0 }} 站）及全天停运/离线站（{{ meta.purity_summary?.station_excluded_shutdown ?? 0 }} 站）；仅纳入当日各小时均无异常、无需积分的单项指标（保留固定倍率修正）—— 当前纳入换热站 <strong>{{ meta.purity_summary?.station_included ?? 0 }}/{{ meta.purity_summary?.station_total ?? 242 }}</strong>（热耗 {{ meta.purity_summary?.station_heat_valid ?? 0 }} · 补水 {{ meta.purity_summary?.station_water_valid ?? 0 }} · 电耗 {{ meta.purity_summary?.station_elec_valid ?? 0 }}）、商业户 <strong>{{ meta.purity_summary?.merchant_included ?? 0 }}/{{ meta.purity_summary?.merchant_total ?? 464 }}</strong>。（注：右侧手工日报仍为分中心全量填报值，仅供参照）
+          </template>
+          <template v-else>
+            💠 <strong>绝对纯净模式（整主体）</strong>：仅纳入当日全天全部核心指标均无任何问题的主体（任一指标异常即整站/整户剔除，同步过滤无面积与停运站）—— 当前全指标纯净换热站 <strong>{{ meta.purity_summary?.station_included ?? 0 }}/{{ meta.purity_summary?.station_total ?? 242 }}</strong> 座、商业户 <strong>{{ meta.purity_summary?.merchant_included ?? 0 }}/{{ meta.purity_summary?.merchant_total ?? 464 }}</strong> 户。（注：右侧手工日报仍为分中心全量填报值，仅供参照）
+          </template>
+        </span>
+        <button class="btn secondary btn-sm" type="button" @click="switchMode('clean')">恢复修正后口径</button>
       </div>
 
       <div v-if="notice.text" :class="['notice-banner', notice.type]">{{ notice.text }}</div>
@@ -521,7 +549,8 @@ async function handleSyncMerchants() {
 async function handleExport() {
   try {
     const periodTag = periodMode.value === 'shift' ? '生产班次' : '自然日'
-    const modeTag = mode.value === 'raw' ? '_原始数据' : ''
+    const modeTagMap = { raw: '_原始数据', pure_metric: '_纯净模式_按指标', pure_entity: '_绝对纯净模式' }
+    const modeTag = modeTagMap[mode.value] || ''
     await downloadPlatformExcel(
       `/reports/daily/export?date=${encodeURIComponent(selectedDate.value)}&period_mode=${periodMode.value}&mode=${mode.value}`,
       `每日运行统计报告_${selectedDate.value}_${periodTag}${modeTag}.xlsx`,
@@ -549,8 +578,11 @@ onMounted(loadReport)
 .mode-btn { height: 100%; box-sizing: border-box; padding: 0 12px; font-size: 13px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; border: none; background: #f8fafc; color: #475569; cursor: pointer; font-weight: 600; white-space: nowrap; }
 .mode-btn + .mode-btn { border-left: 1px solid #e2e8f0; }
 .mode-btn.active { background: #1d4ed8; color: #fff; }
+.mode-btn.pure-metric-active { background: #0d9488; color: #fff; }
+.mode-btn.pure-entity-active { background: #0f766e; color: #fff; }
 .mode-btn.raw-active { background: #dc2626; color: #fff; }
 .raw-mode-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 10px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-size: 13px; }
+.pure-mode-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 10px; background: #f0fdfa; border: 1px solid #99f6e4; color: #115e59; font-size: 13px; line-height: 1.5; }
 .notice-banner { padding: 10px 14px; border-radius: 8px; font-size: 13px; }
 .notice-banner.success { background: #ecfdf5; color: #065f46; }
 .notice-banner.error { background: #fef2f2; color: #991b1b; }

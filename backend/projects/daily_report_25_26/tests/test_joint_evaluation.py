@@ -16,6 +16,7 @@ ROOT_DIR = Path(__file__).resolve().parents[4]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from backend.projects.daily_report_25_26.api.dashboard import public_router as dashboard_public_router  # noqa: E402
 from backend.projects.daily_report_25_26.api.joint_evaluation import router as joint_eval_router  # noqa: E402
 from backend.projects.daily_report_25_26.services.joint_evaluation import (  # noqa: E402
     _fetch_near_temperature_daily_map,
@@ -23,8 +24,10 @@ from backend.projects.daily_report_25_26.services.joint_evaluation import (  # n
     aggregate_eval_rows,
     build_daily_eval_row,
     build_forecast_payload,
+    build_joint_evaluation_for_dashboard,
     collect_rolling_periods,
     is_valid_eval_date,
+    resolve_nearest_valid_eval_date,
     split_date_range,
 )
 from backend.services.auth_manager import get_current_session  # noqa: E402
@@ -229,4 +232,38 @@ def test_fetch_near_temperature_daily_map_filters_near_type() -> None:
     assert "type = :temp_type" in captured["sql"]
     assert captured["params"]["temp_type"] == "near"
     assert out["2026-11-25"]["hours_count"] == 24
+
+
+def test_resolve_nearest_valid_eval_date_and_dashboard_fallback() -> None:
+    """确认非测算期自动回退至最近有效评价日，且看板接口无权限拦截。"""
+    assert resolve_nearest_valid_eval_date(date(2026, 11, 30)) == date(2026, 11, 30)
+    assert resolve_nearest_valid_eval_date(date(2026, 4, 3)) == date(2026, 3, 31)
+    assert resolve_nearest_valid_eval_date(date(2026, 11, 4)) == date(2026, 3, 31)
+
+    captured = {}
+
+    def fake_build(db, **kwargs):
+        captured.update(kwargs)
+        return {"ok": True, "anchor_date": kwargs["biz_date"].isoformat(), "valid_day_count": 7}
+
+    with patch("backend.projects.daily_report_25_26.services.joint_evaluation.build_joint_evaluation", side_effect=fake_build):
+        res = build_joint_evaluation_for_dashboard(object(), show_date="2026-04-03")
+    assert captured["mode"] == "single"
+    assert captured["biz_date"] == date(2026, 3, 31)
+    assert captured["period_days"] == 1
+    assert captured["period_count"] == 7
+    assert res["requested_date"] == "2026-04-03"
+    assert res["effective_date"] == "2026-03-31"
+    assert res["fell_back_to_nearest"] is True
+
+    app = FastAPI()
+    app.include_router(dashboard_public_router, prefix="/api/v1/projects/daily_report_25_26")
+    with patch("backend.projects.daily_report_25_26.api.dashboard.SessionLocal"), patch(
+        "backend.projects.daily_report_25_26.services.joint_evaluation.build_joint_evaluation_for_dashboard",
+        return_value={"ok": True, "effective_date": "2026-03-31", "fell_back_to_nearest": True},
+    ):
+        client = TestClient(app)
+        resp = client.get("/api/v1/projects/daily_report_25_26/dashboard/joint_evaluation?show_date=2026-04-03")
+        assert resp.status_code == 200
+        assert resp.json()["effective_date"] == "2026-03-31"
 

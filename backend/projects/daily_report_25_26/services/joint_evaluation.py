@@ -111,6 +111,16 @@ def is_valid_eval_date(target_date: date) -> bool:
     return False
 
 
+def resolve_nearest_valid_eval_date(target_date: date) -> date:
+    """
+    将测算期外日期（4月1日—11月4日）回退至最近一个已结束的有效评价日（当年3月31日）；
+    有效测算期内（11月5日—次年3月31日）直接返回原日期。
+    """
+    if is_valid_eval_date(target_date):
+        return target_date
+    return date(target_date.year, 3, 31)
+
+
 def calc_hdd20(avg_temp_c: Optional[float]) -> Optional[float]:
     """根据日均室外气温计算采暖度日数 HDD20 = max(0, 20 - T)。"""
     if avg_temp_c is None:
@@ -1052,3 +1062,32 @@ def build_joint_evaluation(
             },
         },
     }
+
+
+def build_joint_evaluation_for_dashboard(
+    db: Session,
+    *,
+    show_date: Optional[str] = None,
+    period_count: int = 7,
+) -> Dict[str, Any]:
+    """
+    为数据看板提供无权限限制的联合评价双图数据（默认单日诊断 + 近 7 日轨迹）：
+    - 未传 show_date（或为 regular）时回退至全局默认业务日期；
+    - 若目标日期处于非测算期，自动回退至最近有效评价日。
+    """
+    raw = str(show_date or "").strip()
+    if not raw or raw.lower() in {"regular", "default", "none"}:
+        raw = load_default_push_date(PROJECT_KEY)
+    requested_date = parse_date(raw)
+    effective_date = resolve_nearest_valid_eval_date(requested_date)
+    result = build_joint_evaluation(
+        db,
+        mode="single",
+        biz_date=effective_date,
+        period_days=1,
+        period_count=period_count,
+    )
+    result["requested_date"] = requested_date.isoformat()
+    result["effective_date"] = effective_date.isoformat()
+    result["fell_back_to_nearest"] = effective_date != requested_date
+    return result

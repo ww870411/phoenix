@@ -2149,6 +2149,28 @@ export async function getDashboardNetworkWaterDumbbell(projectKey, params = {}) 
   return response.json()
 }
 
+// 获取数据看板主城区供热联合评价双图数据（无权限限制，非测算期自动回退至最近有效日）
+export async function getDashboardJointEvaluation(projectKey, params = {}) {
+  const showDate = typeof params.showDate === 'string' ? params.showDate : (params.show_date || '')
+  const search = new URLSearchParams()
+  if (showDate) {
+    search.set('show_date', showDate)
+  }
+  if (params.periodCount != null) {
+    search.set('period_count', String(params.periodCount))
+  }
+  const queryStr = search.toString() ? `?${search.toString()}` : ''
+  const response = await authAwareFetch(`${projectPath(projectKey)}/dashboard/joint_evaluation${queryStr}`, {
+    headers: attachAuthHeaders({ Accept: 'application/json' }),
+    signal: params.signal,
+    cache: 'no-store',
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, '获取主城区供热联合评价数据失败'))
+  }
+  return response.json()
+}
+
 export async function getDashboardBizDate(projectKey) {
   const response = await authAwareFetch(`${projectPath(projectKey)}/dashboard/date`, {
     headers: attachAuthHeaders(),

@@ -109,6 +109,11 @@ const routes = [
     meta: { title: '采集与计算选项' },
   },
   {
+    path: '/projects/smart_heating_platform/pages/cleaning_pipeline',
+    component: () => import('../projects/smart_heating_platform/pages/CleaningPipelineView.vue'),
+    meta: { title: '数据清洗与过滤透视' },
+  },
+  {
     path: '/projects/:projectKey/pages/:pageKey/sheets',
     component: () => import('../projects/daily_report_25_26/pages/Sheets.vue'),
   },

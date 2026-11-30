@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-智慧供热旁路精算与质检平台 —— 阴面异常巡检与权责督办中心 API
+智慧供热旁路精算与质检平台 —— 异常数据监测与质量排查中心 API
 """
 
 from __future__ import annotations
@@ -40,10 +40,38 @@ OWNER_LABELS = {
     "SHARED": "现场与平台协同排查",
 }
 
+ENTITY_TYPE_LABELS = {
+    "STATION": "换热站",
+    "MERCHANT": "商业用户",
+    "UPSTREAM": "上游测点",
+    "TEMP_DEVICE": "居民室温",
+}
+
+
+def _humanize_ticket_text(text_val: Optional[str]) -> str:
+    """将历史工单中残留的工程术语或内部代号统一转为业务易读表述。"""
+    s = str(text_val or "")
+    for old, new in (
+        ("阳面统计", "正式报表"),
+        ("阳面商业小时报表", "正式商业报表"),
+        ("阳面热量", "正式热量"),
+        ("阳面均值", "正式均温"),
+        ("阳面室温均温", "正式室温均温"),
+        ("阳面", "正式报表"),
+        ("阴面督办", "异常监测"),
+        ("阴面提醒核实", "异常监测保留核实"),
+        ("阴面保留提醒核实", "异常监测保留核实"),
+        ("阴面", "异常监测"),
+        ("/jumin/", "居民室温接口"),
+        ("/get_sh_data/", "商业用户接口"),
+    ):
+        s = s.replace(old, new)
+    return s
+
 
 def _require_admin(session: AuthSession) -> None:
     if session.group != "Global_admin":
-        raise HTTPException(status_code=403, detail="阴面督办中心仅限 Global_admin 访问")
+        raise HTTPException(status_code=403, detail="异常数据监测中心仅限 Global_admin 访问")
 
 
 class TicketStatusUpdate(BaseModel):
@@ -72,7 +100,7 @@ def api_fault_coverage(
     return {"ok": True, "data": get_collection_coverage_diagnostics(date)}
 
 
-@router.get("/summary", summary="获取阴面异常分类与三方权责汇总")
+@router.get("/summary", summary="获取异常分类与责任归属汇总")
 def api_fault_summary(
     days: int = Query(1, ge=1, le=30),
     date: Optional[str] = Query(None),
@@ -143,7 +171,7 @@ def api_fault_summary(
     }
 
 
-@router.get("/tickets", summary="分页查询阴面异常督办单明细")
+@router.get("/tickets", summary="分页查询异常监测拦截明细")
 def api_fault_tickets(
     days: int = Query(1, ge=1, le=30),
     date: Optional[str] = Query(None),
@@ -188,6 +216,7 @@ def api_fault_tickets(
                 "ticket_id": r.ticket_id,
                 "biz_hour": r.biz_hour.astimezone(EAST_8).strftime("%Y-%m-%d %H:%M"),
                 "entity_type": r.entity_type,
+                "entity_type_label": ENTITY_TYPE_LABELS.get(r.entity_type, r.entity_type),
                 "entity_id": r.entity_id,
                 "entity_name": r.entity_name,
                 "fault_code": r.fault_code,
@@ -195,8 +224,8 @@ def api_fault_tickets(
                 "owner_party": r.owner_party,
                 "owner_label": OWNER_LABELS.get(r.owner_party, r.owner_party),
                 "raw_value_text": r.raw_value_text,
-                "clean_strategy": r.clean_strategy,
-                "rule_desc": r.rule_desc,
+                "clean_strategy": _humanize_ticket_text(r.clean_strategy),
+                "rule_desc": _humanize_ticket_text(r.rule_desc),
                 "status": r.status,
                 "handler_note": r.handler_note,
             }
@@ -270,13 +299,13 @@ def api_export_faults(
     for r in rows:
         ws.append([
             r.biz_hour.astimezone(EAST_8).strftime("%Y-%m-%d %H:%M"),
-            r.entity_type,
+            ENTITY_TYPE_LABELS.get(r.entity_type, r.entity_type),
             r.entity_name,
             FAULT_CODE_LABELS.get(r.fault_code, r.fault_code),
             OWNER_LABELS.get(r.owner_party, r.owner_party),
             r.raw_value_text,
-            r.rule_desc,
-            r.clean_strategy,
+            _humanize_ticket_text(r.rule_desc),
+            _humanize_ticket_text(r.clean_strategy),
             r.status,
         ])
     ws.freeze_panes = "A2"
