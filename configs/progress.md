@@ -1,5 +1,21 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-01 修复 `monthly_data_pull` 新供暖期复用关键问题 (`engine.py`, `workspace.py`, `MonthlyDataPullEntryView.vue`, `api.js`)
+- **缘由与背景**：供暖期重启后重新启用 `/projects/monthly_data_pull` 模块，针对排查出的“保留公式被覆盖成死数”“跨供暖期选错页签”“老格式 `.xls` 无法上传”“累计浮点尾差假警报与保留计数为 0”“源表缺缓存为空值”“打包下载混入往期旧文件”等 5 项问题实施整体修复。
+- **改动清单**：
+  - **`backend/projects/monthly_data_pull/services/engine.py`**：
+    1. 新增 `_classify_row_action()`：严格遵循 `推荐动作`，`保持当前公式，自动计算` 行不再写入 `目标本月` 与 `目标累计`；`只粘贴本月(累计保留公式)` 行绝不修改 `目标累计` 原格（即便为静态死数字亦不改写），同时在写入 `目标本月` 前补充目标公式保护，避免覆盖原有公式（如 `锅炉房` 中研究院 `D62~D66` 等 12 格）。
+    2. 放宽累计对比容差 `ACC_COMPARE_TOLERANCE` 至 `0.01`（对齐历史标准），并修复 `acc_compare_stats.skipped_target_formula` 统计未累加的问题。
+    3. 表达式求值新增 `SUM(...)`（含连续区域 `A1:B5`、跨页区域及嵌套算式）支持，修正浮点数科学计数法字符校验；新增 `_resolve_source_value()`，当 `data_only=True` 读取源单元格为空时惰性读取公式视图并兜底重算，无法支持的函数公式记录 `warn_source_formula_uncached` 明确告警。
+  - **`backend/projects/monthly_data_pull/api/workspace.py`**：`GET /monthly-data-pull/download-outputs-zip` 新增可选查询参数 `files`，传入时仅打包指定文件名列表，避免混入 `outputs/` 中的历史旧文件。
+  - **`frontend/src/projects/daily_report_25_26/services/api.js`**：`downloadMonthlyDataPullOutputsZip()` 支持传递 `files` 数组。
+  - **`frontend/src/projects/monthly_data_pull/pages/MonthlyDataPullEntryView.vue`**：
+    1. 引入 `xlsx`（SheetJS），新增 `prepareUploadFile()` 在浏览器上传阶段自动将 `.xls` 映射文件与源文件转换为 `.xlsx`；目标底表遇 `.xls` 给出清晰转换提示以保护样式与公式。
+    2. 步骤 2 新增「本期月份（如 `26.11`）」控制栏与 `pickBestSheetSelection()` 智能页签匹配（区分纯日期页签、主名称+月份页签与固定名页签，同时支持目标底表自动选当月），未精确命中时高亮提醒“请确认”。
+    3. 打包下载默认仅打包本次执行产物 `resultFiles`，异常清单补全 `warn_source_formula_uncached` 展示。
+  - **`backend/projects/monthly_data_pull/tests/test_engine.py`**：新增端到端单元测试覆盖上述全部逻辑。
+- **验证结果**：`python -m pytest backend/projects/monthly_data_pull/tests/test_engine.py -v`（**2 passed**）、`2.28` 真实规则与 `26.3` 实表回归试跑确认 `D62..D66` 公式完整保留且 `skipped_target_formula=179`、浮点尾差误报消除；`docker exec phoenix_frontend npm run build`（**✓ built in 30.36s，0 错误**）。
+
 ## 2026-11-30 新增「纯净模式（按指标）」与「绝对纯净模式（整主体）」双统计口径 (`report_query_service.py`, `reports.py`, `HourlyReportView.vue`, `DcsWorkbenchView.vue`, `DailyReportView.vue`)
 - **缘由与背景**：在保持运行驾驶舱固定展示 `clean` 口径及精简功能卡片顺序之后，用户希望在**逐小时运行报告**、**DCS 工艺监控台**及**每日运行报告**（含 24h 曲线与 Excel 导出）中增加两档更严格的纯净统计口径：仅纳入当日全天各小时指标完全无异常、不依赖积分补全且无跳变的主体，同步过滤无面积与全天停运站，并保留已知热表固定倍率换算。
 - **改动清单**：

@@ -1592,8 +1592,17 @@ export async function clearMonthlyDataPullWorkspace(projectKey) {
   return response.json()
 }
 
-export async function downloadMonthlyDataPullOutputsZip(projectKey) {
-  const response = await authAwareFetch(`${projectPath(projectKey)}/monthly-data-pull/download-outputs-zip`, {
+export async function downloadMonthlyDataPullOutputsZip(projectKey, files = []) {
+  const params = new URLSearchParams()
+  if (Array.isArray(files)) {
+    for (const name of files) {
+      const trimmed = String(name || '').trim()
+      if (trimmed) params.append('files', trimmed)
+    }
+  }
+  const query = params.toString()
+  const url = `${projectPath(projectKey)}/monthly-data-pull/download-outputs-zip${query ? `?${query}` : ''}`
+  const response = await authAwareFetch(url, {
     headers: attachAuthHeaders(),
   })
   if (!response.ok) {

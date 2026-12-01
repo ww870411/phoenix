@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
@@ -326,19 +326,35 @@ def download_monthly_output(filename: str):
     return FileResponse(path=str(target), filename=target.name, media_type=media_type)
 
 
-@router.get("/monthly-data-pull/download-outputs-zip", summary="打包下载 outputs 目录")
-def download_monthly_outputs_zip():
+@router.get("/monthly-data-pull/download-outputs-zip", summary="打包下载输出文件（默认可指定本次文件列表）")
+def download_monthly_outputs_zip(
+    files: Optional[List[str]] = Query(default=None, description="可选：仅打包指定的 outputs 文件名列表"),
+):
     outputs_dir = _resolve_bucket_dir("outputs").resolve()
-    files = sorted([item for item in outputs_dir.iterdir() if item.is_file() and item.name != ".gitkeep"])
-    if not files:
-        raise HTTPException(status_code=404, detail="outputs 目录暂无可下载文件")
+    if files:
+        selected: List[Path] = []
+        seen: set[Path] = set()
+        for raw_name in files:
+            safe_name = _safe_filename(raw_name)
+            candidate = (outputs_dir / safe_name).resolve()
+            if not candidate.is_relative_to(outputs_dir):
+                raise HTTPException(status_code=403, detail="非法文件路径")
+            if candidate.exists() and candidate.is_file() and candidate.name != ".gitkeep" and candidate not in seen:
+                seen.add(candidate)
+                selected.append(candidate)
+        target_files = selected
+    else:
+        target_files = sorted([item for item in outputs_dir.iterdir() if item.is_file() and item.name != ".gitkeep"])
+
+    if not target_files:
+        raise HTTPException(status_code=404, detail="暂无可下载的输出文件")
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     with tempfile.NamedTemporaryFile(prefix="monthly_data_pull_outputs_", suffix=".zip", delete=False) as tmp:
         zip_path = Path(tmp.name)
 
     with zipfile.ZipFile(zip_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zip_file:
-        for file_path in files:
+        for file_path in target_files:
             zip_file.write(file_path, arcname=file_path.name)
 
     return FileResponse(

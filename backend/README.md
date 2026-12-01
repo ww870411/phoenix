@@ -13383,3 +13383,13 @@ get_season_coal_progress复用get_season_windows供暖期起止边界，查询�
 - 底表一次按日聚合读取，在内存中分发每日与月累计公式；`HeatingAnalysisEngine` 新增默认保持既有行为的 `clip_to_season` 参数，仅本接口设为 `False` 以保留自然月完整范围。无数据库迁移或业务数据写入。
 - 最后验证日期：2026-11-04；测试文件：`projects/daily_report_25_26/tests/test_dynamic_plan_actuals.py`。实库集团2026年11月截至11月3日标煤累计4571.0395吨，与标准引擎一致。回滚时撤销本轮接口、服务和引擎参数增量，保留其他既有修改。
 
+## 结构同步（2026-12-01 monthly_data_pull 公式保留、容差、SUM兜底重算与按次打包）
+
+- 文件：`backend/projects/monthly_data_pull/services/engine.py`
+  - 新增 `_classify_row_action()` 按 `推荐动作` 分流：`保持当前公式，自动计算` 跳过本月与累计写入；`只粘贴本月(累计保留公式)` 保留 `目标累计` 原值/公式不改写；写本月前同步检查目标公式防覆盖。
+  - 累计校验容差 `ACC_COMPARE_TOLERANCE` 调整为 `0.01`，并修复 `acc_compare_stats.skipped_target_formula` 计数。
+  - 表达式求值支持 `SUM(...)`（含跨页区域）并修复浮点科学计数法转写；新增 `_resolve_source_value()` 在源单元格缓存为空时惰性打开公式视图兜底重算，不支持函数返回 `warn_source_formula_uncached` 告警。
+- 文件：`backend/projects/monthly_data_pull/api/workspace.py`
+  - `GET /monthly-data-pull/download-outputs-zip` 新增可选参数 `files: Optional[List[str]]`，支持仅打包本次指定输出文件。
+- 测试：`backend/projects/monthly_data_pull/tests/test_engine.py`（2 项通过）。
+

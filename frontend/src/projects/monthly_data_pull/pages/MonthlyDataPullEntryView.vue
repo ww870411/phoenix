@@ -13,7 +13,7 @@
             {{ clearing ? '清理中...' : '清空目录' }}
           </button>
           <button class="btn primary" type="button" :disabled="downloading" @click="handleDownloadOutputsZip">
-            {{ downloading ? '打包中...' : '打包下载' }}
+            {{ downloading ? '打包中...' : (resultFiles.length ? '打包下载本次结果' : '打包下载目录全部') }}
           </button>
           <button class="btn ghost" type="button" @click="goProjects">返回项目列表</button>
         </div>
@@ -22,11 +22,12 @@
       <section v-if="step === 1" class="card">
         <h3>步骤 1：导入映射规则</h3>
         <div class="upload-row">
-          <input ref="mappingInputRef" type="file" accept=".xlsx,.xlsm,.xltx,.xltm" />
+          <input ref="mappingInputRef" type="file" accept=".xlsx,.xlsm,.xltx,.xltm,.xls" />
           <button class="btn primary" type="button" :disabled="analyzing" @click="analyzeMapping">
             {{ analyzing ? '解析中...' : '解析映射并生成关系' }}
           </button>
         </div>
+        <p class="hint">支持 .xlsx / .xls 映射文件（.xls 会在上传时自动转换）。</p>
         <p v-if="errorMessage" class="error">{{ errorMessage }}</p>
       </section>
 
@@ -37,8 +38,21 @@
           <span>规则总行数：{{ totalRows }}</span>
           <span>业务分组数：{{ groups.length }}</span>
         </div>
+        <div class="period-bar">
+          <label class="period-label" for="monthly-period-input">本期月份：</label>
+          <input
+            id="monthly-period-input"
+            v-model.trim="targetPeriod"
+            class="period-input"
+            type="text"
+            placeholder="例如 26.11"
+            @change="reapplySheetMatching"
+          />
+          <button class="btn" type="button" @click="reapplySheetMatching">按本期月份重匹配页签</button>
+          <span class="hint">用于自动选中新供暖期工作表（如 26.11 / 2026.11 / 11月），不再锁死去年旧页签。</span>
+        </div>
         <div class="batch-row">
-          <input ref="batchSrcInputRef" class="hidden-input" type="file" multiple accept=".xlsx,.xlsm,.xltx,.xltm" @change="handleBatchPick('src', $event)" />
+          <input ref="batchSrcInputRef" class="hidden-input" type="file" multiple accept=".xlsx,.xlsm,.xltx,.xltm,.xls" @change="handleBatchPick('src', $event)" />
           <input ref="batchTgtInputRef" class="hidden-input" type="file" multiple accept=".xlsx,.xlsm,.xltx,.xltm" @change="handleBatchPick('tgt', $event)" />
           <button class="btn" type="button" :disabled="batchUploading" @click="triggerBatchUpload('src')">
             {{ batchUploading ? '处理中...' : '批量上传源文件并识别' }}
@@ -90,14 +104,21 @@
                 <div v-for="key in group.src" :key="`src-${group.id}-${key}`" class="slot-card">
                   <div class="slot-title">{{ normalizeReferenceName(key) }}</div>
                   <div class="slot-actions">
-                    <input type="file" accept=".xlsx,.xlsm,.xltx,.xltm" @change="pickFile('src', key, $event)" />
+                    <input type="file" accept=".xlsx,.xlsm,.xltx,.xltm,.xls" @change="pickFile('src', key, $event)" />
                   </div>
-                  <div class="slot-file">{{ fileState.src[key]?.name || '未选择文件' }}</div>
+                  <div class="slot-file">
+                    {{ fileState.src[key]?.name || '未选择文件' }}
+                    <span v-if="fileState.src[key]?.convertedFromXls" class="badge-xls">已转 xlsx</span>
+                  </div>
                   <div class="sheet-map" v-if="fileState.src[key]?.sheets?.length">
                     <div v-if="sheetRequirements[key]?.length" class="sheet-map-list">
                       <div class="sheet-row" v-for="ruleSheet in sheetRequirements[key]" :key="`${key}-${ruleSheet}`">
-                        <span class="label">{{ ruleSheet }}</span>
+                        <span class="label">
+                          {{ ruleSheet }}
+                          <span v-if="fileState.src[key]?.sheetConfirmMap?.[ruleSheet]" class="sheet-warn-tag">请确认</span>
+                        </span>
                         <select
+                          :class="{ 'sheet-select--warn': fileState.src[key]?.sheetConfirmMap?.[ruleSheet] }"
                           :value="fileState.src[key]?.sheetMapping?.[ruleSheet] || fileState.src[key]?.sheets?.[0]"
                           @change="updateSheetMapping(key, ruleSheet, $event.target.value)"
                         >
@@ -106,8 +127,15 @@
                       </div>
                     </div>
                     <div v-else class="sheet-row">
-                      <span class="label">工作表</span>
-                      <select :value="fileState.src[key]?.defaultSheet || ''" @change="updateDefaultSheet('src', key, $event.target.value)">
+                      <span class="label">
+                        工作表
+                        <span v-if="fileState.src[key]?.defaultSheetNeedsConfirm" class="sheet-warn-tag">请确认</span>
+                      </span>
+                      <select
+                        :class="{ 'sheet-select--warn': fileState.src[key]?.defaultSheetNeedsConfirm }"
+                        :value="fileState.src[key]?.defaultSheet || ''"
+                        @change="updateDefaultSheet('src', key, $event.target.value)"
+                      >
                         <option v-for="sheet in fileState.src[key]?.sheets" :key="sheet" :value="sheet">{{ sheet }}</option>
                       </select>
                     </div>
@@ -125,8 +153,15 @@
                   <div class="slot-file">{{ fileState.tgt[key]?.name || '未选择文件' }}</div>
                   <div class="sheet-map" v-if="fileState.tgt[key]?.sheets?.length">
                     <div class="sheet-row">
-                      <span class="label">工作表</span>
-                      <select :value="fileState.tgt[key]?.defaultSheet || ''" @change="updateDefaultSheet('tgt', key, $event.target.value)">
+                      <span class="label">
+                        工作表
+                        <span v-if="fileState.tgt[key]?.defaultSheetNeedsConfirm" class="sheet-warn-tag">请确认</span>
+                      </span>
+                      <select
+                        :class="{ 'sheet-select--warn': fileState.tgt[key]?.defaultSheetNeedsConfirm }"
+                        :value="fileState.tgt[key]?.defaultSheet || ''"
+                        @change="updateDefaultSheet('tgt', key, $event.target.value)"
+                      >
                         <option v-for="sheet in fileState.tgt[key]?.sheets" :key="sheet" :value="sheet">{{ sheet }}</option>
                       </select>
                     </div>
@@ -146,7 +181,12 @@
       </section>
 
       <section v-if="step === 3" class="card">
-        <h3>步骤 3：导表结果</h3>
+        <div class="result-header">
+          <h3>步骤 3：导表结果</h3>
+          <button class="btn primary" type="button" :disabled="downloading || !resultFiles.length" @click="handleDownloadOutputsZip">
+            {{ downloading ? '打包中...' : '打包下载本次结果' }}
+          </button>
+        </div>
         <ul class="result-list">
           <li v-for="name in resultFiles" :key="name">
             <button class="result-download" type="button" @click="handleDownloadOutput(name)">{{ name }}</button>
@@ -205,6 +245,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import * as XLSX from 'xlsx'
 import AppHeader from '../../daily_report_25_26/components/AppHeader.vue'
 import Breadcrumbs from '../../daily_report_25_26/components/Breadcrumbs.vue'
 import {
@@ -224,6 +265,20 @@ const breadcrumbItems = computed(() => [
   { label: '项目选择', to: '/projects' },
   { label: '月报拉取工作台', to: null },
 ])
+
+function getDefaultTargetPeriod() {
+  const now = new Date()
+  let year = now.getFullYear()
+  let month = now.getMonth() + 1
+  if (now.getDate() <= 15) {
+    month -= 1
+    if (month <= 0) {
+      month = 12
+      year -= 1
+    }
+  }
+  return `${String(year).slice(-2)}.${month}`
+}
 
 const step = ref(1)
 const analyzing = ref(false)
@@ -248,6 +303,7 @@ const batchPreview = ref(null)
 const exceptionItems = ref([])
 const exceptionSummary = ref(null)
 const exceptionLogName = ref('')
+const targetPeriod = ref(getDefaultTargetPeriod())
 
 const fileState = reactive({ src: {}, tgt: {} })
 
@@ -312,7 +368,8 @@ async function handleDownloadOutputsZip() {
   downloading.value = true
   errorMessage.value = ''
   try {
-    const { blob, filename } = await downloadMonthlyDataPullOutputsZip(projectKey.value)
+    const targetFiles = resultFiles.value.length ? resultFiles.value : []
+    const { blob, filename } = await downloadMonthlyDataPullOutputsZip(projectKey.value, targetFiles)
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -326,6 +383,30 @@ async function handleDownloadOutputsZip() {
     errorMessage.value = error instanceof Error ? error.message : '打包下载失败'
   } finally {
     downloading.value = false
+  }
+}
+
+async function prepareUploadFile(file, { allowXlsConvert = true, roleLabel = '文件' } = {}) {
+  if (!file) return { file, convertedFromXls: false }
+  const isLegacyXls = /\.xls$/i.test(String(file.name || ''))
+  if (!isLegacyXls) {
+    return { file, convertedFromXls: false }
+  }
+  if (!allowXlsConvert) {
+    throw new Error(`${roleLabel}（${file.name}）为旧版 .xls 格式，为保留底表样式与公式，请先在 Excel 中另存为 .xlsx 后再上传。`)
+  }
+  try {
+    const buffer = await file.arrayBuffer()
+    const wb = XLSX.read(buffer, { type: 'array', cellFormula: true, cellDates: true })
+    const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' })
+    const nextName = file.name.replace(/\.xls$/i, '.xlsx')
+    const converted = new File([out], nextName, {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    return { file: converted, convertedFromXls: true }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error || '转换失败')
+    throw new Error(`自动转换 .xls 文件（${file.name}）失败：${detail}`)
   }
 }
 
@@ -355,26 +436,138 @@ function normalizeMatchToken(name) {
     .replace(/[^\p{L}\p{N}]+/gu, '')
 }
 
-function pickBestSheetName(ruleSheet, actualSheets = []) {
-  const expected = normalizeMatchToken(ruleSheet)
-  if (!expected || !Array.isArray(actualSheets) || actualSheets.length === 0) {
-    return actualSheets?.[0] || ''
+function parsePeriodParts(periodText) {
+  const text = String(periodText || '').trim()
+  const ym = text.match(/^\s*(?:20)?(\d{2})\s*[.\-_年/]\s*(\d{1,2})\s*月?\s*$/)
+  if (!ym) return null
+  const month = Number(ym[2])
+  if (month < 1 || month > 12) return null
+  return { year2: ym[1], month }
+}
+
+function extractSheetYearMonth(sheetName) {
+  const text = String(sheetName || '').trim()
+  const full = text.match(/(?:20)?(\d{2})\s*[.\-_年/]\s*(\d{1,2})\s*月?/)
+  if (full) {
+    const month = Number(full[2])
+    if (month >= 1 && month <= 12) {
+      return { year2: full[1], month }
+    }
   }
+  const monthOnly = text.match(/(?:^|[^\d])(\d{1,2})\s*月/)
+  if (monthOnly) {
+    const month = Number(monthOnly[1])
+    if (month >= 1 && month <= 12) {
+      return { year2: null, month }
+    }
+  }
+  return null
+}
+
+function isDateOnlySheetName(sheetName) {
+  const text = String(sheetName || '').trim()
+  return /^(?:(?:20)?\d{2}\s*[.\-_年/]\s*\d{1,2}\s*月?|\d{1,2}\s*月)$/.test(text)
+}
+
+function stripDateTokens(sheetName) {
+  return String(sheetName || '')
+    .replace(/(?:20)?\d{2}\s*[.\-_年/]\s*\d{1,2}\s*月?/g, '')
+    .replace(/\d{1,2}\s*月/g, '')
+    .trim()
+}
+
+function matchesTargetPeriod(sheetName, periodParts) {
+  if (!periodParts) return false
+  const ym = extractSheetYearMonth(sheetName)
+  if (!ym) return false
+  if (ym.year2) {
+    return ym.year2 === periodParts.year2 && ym.month === periodParts.month
+  }
+  return ym.month === periodParts.month
+}
+
+function pickBestSheetSelection(ruleSheet, actualSheets = [], periodText = '', isTarget = false) {
+  if (!Array.isArray(actualSheets) || actualSheets.length === 0) {
+    return { sheet: '', needsConfirm: true }
+  }
+  const periodParts = parsePeriodParts(periodText)
+
+  if (isTarget) {
+    if (periodParts) {
+      const hit = actualSheets.find((s) => matchesTargetPeriod(s, periodParts))
+      if (hit) return { sheet: hit, needsConfirm: false }
+    }
+    return {
+      sheet: actualSheets[0] || '',
+      needsConfirm: actualSheets.length > 1,
+    }
+  }
+
+  if (actualSheets.length === 1) {
+    return { sheet: actualSheets[0], needsConfirm: false }
+  }
+
+  if (isDateOnlySheetName(ruleSheet)) {
+    if (periodParts) {
+      const hit = actualSheets.find((s) => isDateOnlySheetName(s) && matchesTargetPeriod(s, periodParts))
+        || actualSheets.find((s) => matchesTargetPeriod(s, periodParts))
+      if (hit) return { sheet: hit, needsConfirm: false }
+    }
+    return { sheet: actualSheets[0] || '', needsConfirm: true }
+  }
+
+  const expected = normalizeMatchToken(ruleSheet)
+  if (!expected) {
+    return { sheet: actualSheets[0] || '', needsConfirm: true }
+  }
+
+  // 先检查固定工作表名精确命中（例如：电厂月报、Sheet2、庄河）
+  const exactHit = actualSheets.find((s) => normalizeMatchToken(s) === expected)
+  if (exactHit) {
+    return { sheet: exactHit, needsConfirm: false }
+  }
+
+  // 再按“去掉日期后缀后的主体名称 + 本期月份”打分（兼容 旅顺电锅炉房12月 -> 旅顺电锅炉房11月）
+  const subjectExpected = normalizeMatchToken(stripDateTokens(ruleSheet))
   let best = actualSheets[0] || ''
   let bestScore = -1
+  let bestSubjectMatched = false
+  let bestPeriodMatched = false
+
   for (const sheet of actualSheets) {
-    const token = normalizeMatchToken(sheet)
-    if (!token) continue
+    const subjectActual = normalizeMatchToken(stripDateTokens(sheet))
+    if (!subjectActual || !subjectExpected) continue
     let score = 0
-    if (token === expected) score = 1000 + token.length
-    else if (token.includes(expected)) score = 700 + expected.length
-    else if (expected.includes(token)) score = 500 + token.length
+    let subjectMatched = false
+    if (subjectActual === subjectExpected) {
+      score = 800 + subjectActual.length
+      subjectMatched = true
+    } else if (subjectActual.includes(subjectExpected)) {
+      score = 600 + subjectExpected.length
+      subjectMatched = true
+    } else if (subjectExpected.includes(subjectActual)) {
+      score = 500 + subjectActual.length
+      subjectMatched = true
+    }
+    if (!subjectMatched) continue
+    const periodMatched = periodParts ? matchesTargetPeriod(sheet, periodParts) : false
+    if (periodMatched) score += 200
     if (score > bestScore) {
       bestScore = score
       best = sheet
+      bestSubjectMatched = subjectMatched
+      bestPeriodMatched = periodMatched
     }
   }
-  return best || actualSheets[0] || ''
+
+  if (!bestSubjectMatched) {
+    return { sheet: actualSheets[0] || '', needsConfirm: true }
+  }
+  const ruleHadDate = Boolean(extractSheetYearMonth(ruleSheet))
+  return {
+    sheet: best,
+    needsConfirm: Boolean(ruleHadDate && periodParts && !bestPeriodMatched),
+  }
 }
 
 function findBestSlotKey(filename, keys = [], takenSet = new Set()) {
@@ -406,24 +599,55 @@ function findBestSlotKey(filename, keys = [], takenSet = new Set()) {
   return bestKey
 }
 
-function applyUploadedFile(type, key, file, payload) {
+function applySheetMatchingToSlot(type, key) {
+  const item = fileState[type][key]
+  if (!item || !Array.isArray(item.sheets) || item.sheets.length === 0) return
+  if (type === 'tgt') {
+    const picked = pickBestSheetSelection('', item.sheets, targetPeriod.value, true)
+    item.defaultSheet = picked.sheet
+    item.defaultSheetNeedsConfirm = picked.needsConfirm
+    return
+  }
+  if (Array.isArray(sheetRequirements.value[key]) && sheetRequirements.value[key].length > 0) {
+    const autoMap = {}
+    const confirmMap = {}
+    for (const ruleSheet of sheetRequirements.value[key]) {
+      const picked = pickBestSheetSelection(ruleSheet, item.sheets, targetPeriod.value, false)
+      autoMap[ruleSheet] = picked.sheet
+      confirmMap[ruleSheet] = picked.needsConfirm
+    }
+    item.sheetMapping = autoMap
+    item.sheetConfirmMap = confirmMap
+  } else {
+    const picked = pickBestSheetSelection('', item.sheets, targetPeriod.value, true)
+    item.defaultSheet = picked.sheet
+    item.defaultSheetNeedsConfirm = picked.needsConfirm
+  }
+}
+
+function reapplySheetMatching() {
+  for (const key of Object.keys(fileState.src)) {
+    applySheetMatchingToSlot('src', key)
+  }
+  for (const key of Object.keys(fileState.tgt)) {
+    applySheetMatchingToSlot('tgt', key)
+  }
+}
+
+function applyUploadedFile(type, key, file, payload, convertedFromXls = false) {
   const bucket = type === 'src' ? 'source_reports' : 'target_templates'
   fileState[type][key] = {
     name: file.name,
     stored_name: payload.stored_name,
     bucket,
+    convertedFromXls,
     sheets: payload.sheets || [],
     defaultSheet: (payload.sheets || [])[0] || '',
+    defaultSheetNeedsConfirm: false,
     sheetMapping: {},
+    sheetConfirmMap: {},
   }
-  if (type === 'src' && Array.isArray(sheetRequirements.value[key]) && sheetRequirements.value[key].length > 0) {
-    const autoMap = {}
-    const availableSheets = payload.sheets || []
-    for (const ruleSheet of sheetRequirements.value[key]) {
-      autoMap[ruleSheet] = pickBestSheetName(ruleSheet, availableSheets)
-    }
-    fileState[type][key].sheetMapping = autoMap
-  }
+  applySheetMatchingToSlot(type, key)
 }
 
 function resolveSheetValue(type, key) {
@@ -442,15 +666,16 @@ async function loadWorkspace() {
 
 async function analyzeMapping() {
   errorMessage.value = ''
-  const file = mappingInputRef.value?.files?.[0]
-  if (!file) {
+  const rawFile = mappingInputRef.value?.files?.[0]
+  if (!rawFile) {
     errorMessage.value = '请先选择映射文件。'
     return
   }
   analyzing.value = true
   try {
+    const { file } = await prepareUploadFile(rawFile, { allowXlsConvert: true, roleLabel: '映射文件' })
     const payload = await analyzeMonthlyDataPullMapping(projectKey.value, file)
-    mappingFileName.value = file.name
+    mappingFileName.value = rawFile.name
     mappingStoredName.value = payload?.filename || ''
     totalRows.value = Number(payload?.data?.total_rows || 0)
     groups.value = payload?.data?.groups || []
@@ -470,16 +695,22 @@ async function analyzeMapping() {
 }
 
 async function pickFile(type, key, event) {
-  const file = event?.target?.files?.[0]
-  if (!file) return
+  const rawFile = event?.target?.files?.[0]
+  if (!rawFile) return
   errorMessage.value = ''
   try {
     const bucket = type === 'src' ? 'source_reports' : 'target_templates'
+    const roleLabel = type === 'src' ? '源文件' : '目标底表'
+    const { file, convertedFromXls } = await prepareUploadFile(rawFile, {
+      allowXlsConvert: type === 'src',
+      roleLabel,
+    })
     const payload = await getMonthlyDataPullSheets(projectKey.value, bucket, file)
-    applyUploadedFile(type, key, file, payload)
+    applyUploadedFile(type, key, rawFile, payload, convertedFromXls)
   } catch (error) {
     console.error(error)
     errorMessage.value = error instanceof Error ? error.message : '读取工作表失败'
+    if (event?.target) event.target.value = ''
   }
 }
 
@@ -517,6 +748,7 @@ async function applyBatchPreview() {
   const preview = batchPreview.value
   const isSrc = preview.type === 'src'
   const bucket = isSrc ? 'source_reports' : 'target_templates'
+  const roleLabel = isSrc ? '源文件' : '目标底表'
   const matched = []
   const unmatched = []
   batchUploading.value = true
@@ -527,9 +759,14 @@ async function applyBatchPreview() {
         unmatched.push(item.filename)
         continue
       }
-      const payload = await getMonthlyDataPullSheets(projectKey.value, bucket, item.file)
-      applyUploadedFile(preview.type, item.matchedKey, item.file, payload)
-      matched.push(`${item.filename} -> ${normalizeReferenceName(item.matchedKey) || item.matchedKey}`)
+      const { file, convertedFromXls } = await prepareUploadFile(item.file, {
+        allowXlsConvert: isSrc,
+        roleLabel,
+      })
+      const payload = await getMonthlyDataPullSheets(projectKey.value, bucket, file)
+      applyUploadedFile(preview.type, item.matchedKey, item.file, payload, convertedFromXls)
+      const suffix = convertedFromXls ? '（已自动转 .xlsx）' : ''
+      matched.push(`${item.filename} -> ${normalizeReferenceName(item.matchedKey) || item.matchedKey}${suffix}`)
     }
     const lines = []
     lines.push(`已自动匹配 ${matched.length} 个文件。`)
@@ -562,11 +799,15 @@ function updateSheetMapping(srcKey, ruleSheet, actualSheet) {
   const next = { ...(fileState.src[srcKey].sheetMapping || {}) }
   next[ruleSheet] = actualSheet
   fileState.src[srcKey].sheetMapping = next
+  const nextConfirm = { ...(fileState.src[srcKey].sheetConfirmMap || {}) }
+  nextConfirm[ruleSheet] = false
+  fileState.src[srcKey].sheetConfirmMap = nextConfirm
 }
 
 function updateDefaultSheet(type, key, sheet) {
   if (!fileState[type][key]) return
   fileState[type][key].defaultSheet = sheet
+  fileState[type][key].defaultSheetNeedsConfirm = false
 }
 
 async function executeJob() {
@@ -653,6 +894,7 @@ async function loadExceptionPanel(files = []) {
         return (
           status.startsWith('error_') ||
           status === 'warn_formula_text_from_source' ||
+          status === 'warn_source_formula_uncached' ||
           status === 'warn_source_empty' ||
           status === 'warn_month_expr_invalid' ||
           status === 'warn_acc_expr_invalid' ||
@@ -779,6 +1021,70 @@ onMounted(() => {
   gap: 8px;
   margin-bottom: 10px;
   flex-wrap: wrap;
+}
+
+.period-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  flex-wrap: wrap;
+}
+
+.period-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.period-input {
+  width: 96px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.badge-xls {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 11px;
+}
+
+.sheet-warn-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 11px;
+}
+
+.sheet-select--warn {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.result-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.result-header h3 {
+  margin: 0;
 }
 
 .hidden-input {

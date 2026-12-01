@@ -19433,3 +19433,12 @@ docker compose up -d --build
 - 自选起止日期、可选上期，点击生成后读取真实周期数据；按用户反馈修正为固定五章五页，取消每指标/每4家单位拆页。`buildChapterPages()` 将指标组织为章节，完整单位表在章内展示，热电水单耗与多月份计划在右侧切换。1440×900整体适配画布，左侧公文阅读、右侧卡片图表，概况页四项指标卡片，贴合 `configs/25_26.html`。左右无独立滚动条，支持章节跳转、方向键翻页、深浅色、全屏及文本材料下载。不调用AI。
 - 当前为实时生成预览，不保存历史版本、不自动定时生成、不提供正文编辑或PDF/PPT导出。数据说明可查看本页缺报原因。无迁移；回滚新页面/辅助函数/API调用及入口路由即可。最后验证日期：2026-11-05。
 
+## 2026-12-01 monthly_data_pull 新供暖期兼容与体验优化
+
+- 文件：`frontend/src/projects/monthly_data_pull/pages/MonthlyDataPullEntryView.vue`、`frontend/src/projects/daily_report_25_26/services/api.js`
+- 变更内容：
+  - 引入 `xlsx`（SheetJS）实现上传前自动将 `.xls` 映射规则与子公司源文件转为 `.xlsx`；目标底表若选 `.xls` 则提示先在 Excel 另存为 `.xlsx` 以保留原有样式与公式。
+  - 步骤 2 新增「本期月份（如 `26.11`）」及 `pickBestSheetSelection()` 智能页签匹配：针对纯日期页签、主名称+月份页签及目标底表优先匹配当期月份，未命中时以黄色警示标签提醒确认。
+  - `downloadMonthlyDataPullOutputsZip()` 支持传入 `files` 列表，步骤 3 及顶栏在已生成结果时默认仅打包本次导出文件；异常清单支持展示 `warn_source_formula_uncached`。
+- 验证：`npm run build` 在 `phoenix_frontend` 容器内编译通过（0 错误）。
+

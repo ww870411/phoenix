@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from openpyxl import load_workbook
+from openpyxl.utils.cell import get_column_letter, range_boundaries
 
 
 COL_SRC_KEY = "子公司月报表源文件"
@@ -35,11 +36,17 @@ COL_TGT_ACC = "目标累计"
 COL_ACTION = "推荐动作"
 COL_INDICATOR_NAME = "子公司月报表指标名称"
 
+ACC_COMPARE_TOLERANCE = 0.01
+MAX_RANGE_CELLS = 5000
+
 REQUIRED_COLUMNS = [COL_SRC_KEY, COL_TGT_KEY]
 CELL_REF_PATTERN = re.compile(r"[A-Za-z]{1,3}\d{1,7}")
 SIMPLE_CELL_PATTERN = re.compile(r"^[A-Za-z]{1,3}\d{1,7}$")
 SHEET_CELL_REF_PATTERN = re.compile(
     r"(?:'([^']+)'|([A-Za-z0-9_\-\u4e00-\u9fff ]+))!\$?([A-Za-z]{1,3})\$?(\d{1,7})"
+)
+RANGE_REF_PATTERN = re.compile(
+    r"^(?:(?:'([^']+)'|([A-Za-z0-9_\-\u4e00-\u9fff ]+))!)?\$?([A-Za-z]{1,3})\$?(\d{1,7}):(?:(?:'[^']+'|[A-Za-z0-9_\-\u4e00-\u9fff ]+)!)?\$?([A-Za-z]{1,3})\$?(\d{1,7})$"
 )
 
 
@@ -183,6 +190,182 @@ def get_sheet_names(file_path: Path) -> List[str]:
     return names
 
 
+def _is_formula_text(value: Any) -> bool:
+    return isinstance(value, str) and value.strip().startswith("=")
+
+
+def _format_eval_number(value: float) -> str:
+    """将浮点数格式化为不含科学计数法的十进制字符串，供算式求值安全替换。"""
+    text = f"{float(value):.12f}".rstrip("0").rstrip(".")
+    return text if text and text != "-0" else "0"
+
+
+def _normalize_cell_ref(cell_ref: str) -> str:
+    return str(cell_ref or "").replace("$", "").upper()
+
+
+def _split_top_level_args(inner: str) -> List[str]:
+    """按顶层逗号拆分函数参数，保留引号与内层括号内容。"""
+    args: List[str] = []
+    buf: List[str] = []
+    depth = 0
+    in_quote = False
+    for ch in inner:
+        if ch == "'":
+            in_quote = not in_quote
+            buf.append(ch)
+            continue
+        if not in_quote:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth = max(0, depth - 1)
+            elif ch == "," and depth == 0:
+                part = "".join(buf).strip()
+                if part:
+                    args.append(part)
+                buf = []
+                continue
+        buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
+def _evaluate_sum_arg(
+    sheet,
+    arg: str,
+    workbook=None,
+    default_sheet_name: str = "",
+    depth: int = 0,
+    visiting: Optional[Set[str]] = None,
+    formula_sheet=None,
+    formula_workbook=None,
+    recalc_refs: Optional[List[str]] = None,
+) -> Optional[float]:
+    """计算 SUM(...) 的单个参数（支持区域 A1:B5、跨页区域及子表达式）。"""
+    text = _safe_strip(arg)
+    if not text:
+        return 0.0
+    m = RANGE_REF_PATTERN.fullmatch(text)
+    if m:
+        ref_sheet_name = _safe_strip(m.group(1) or m.group(2))
+        coord1 = _normalize_cell_ref(f"{m.group(3)}{m.group(4)}")
+        coord2 = _normalize_cell_ref(f"{m.group(5)}{m.group(6)}")
+        try:
+            min_col, min_row, max_col, max_row = range_boundaries(f"{coord1}:{coord2}")
+        except Exception:
+            return None
+        total_cells = (max_col - min_col + 1) * (max_row - min_row + 1)
+        if total_cells <= 0 or total_cells > MAX_RANGE_CELLS:
+            return None
+
+        target_sheet = sheet
+        target_formula_sheet = formula_sheet
+        target_sheet_name = default_sheet_name
+        if ref_sheet_name:
+            if workbook is None or ref_sheet_name not in getattr(workbook, "sheetnames", []):
+                return 0.0
+            target_sheet = workbook[ref_sheet_name]
+            target_sheet_name = ref_sheet_name
+            if formula_workbook is not None and ref_sheet_name in getattr(formula_workbook, "sheetnames", []):
+                target_formula_sheet = formula_workbook[ref_sheet_name]
+            else:
+                target_formula_sheet = None
+
+        total = 0.0
+        for r in range(min_row, max_row + 1):
+            for c in range(min_col, max_col + 1):
+                coord = f"{get_column_letter(c)}{r}"
+                total += _cell_value_as_number(
+                    target_sheet,
+                    coord,
+                    workbook=workbook,
+                    default_sheet_name=target_sheet_name,
+                    depth=depth,
+                    visiting=visiting,
+                    formula_sheet=target_formula_sheet,
+                    formula_workbook=formula_workbook,
+                    recalc_refs=recalc_refs,
+                )
+        return total
+
+    return _evaluate_expr(
+        sheet,
+        text,
+        workbook=workbook,
+        default_sheet_name=default_sheet_name,
+        depth=depth,
+        visiting=visiting,
+        formula_sheet=formula_sheet,
+        formula_workbook=formula_workbook,
+        recalc_refs=recalc_refs,
+    )
+
+
+def _replace_sum_calls(
+    sheet,
+    text: str,
+    workbook=None,
+    default_sheet_name: str = "",
+    depth: int = 0,
+    visiting: Optional[Set[str]] = None,
+    formula_sheet=None,
+    formula_workbook=None,
+    recalc_refs: Optional[List[str]] = None,
+) -> Optional[str]:
+    """将表达式中的 SUM(...) 函数调用展开并替换为数值。"""
+    current = text
+    sum_pattern = re.compile(r"\bSUM\s*\(", re.IGNORECASE)
+    for _ in range(64):
+        match = sum_pattern.search(current)
+        if not match:
+            return current
+        start_idx = match.start()
+        open_idx = match.end() - 1
+        paren_depth = 0
+        in_quote = False
+        end_idx = -1
+        for i in range(open_idx, len(current)):
+            ch = current[i]
+            if ch == "'":
+                in_quote = not in_quote
+                continue
+            if in_quote:
+                continue
+            if ch == "(":
+                paren_depth += 1
+            elif ch == ")":
+                paren_depth -= 1
+                if paren_depth == 0:
+                    end_idx = i
+                    break
+        if end_idx < 0:
+            return None
+
+        inner = current[open_idx + 1 : end_idx]
+        args = _split_top_level_args(inner)
+        total = 0.0
+        for arg in args:
+            val = _evaluate_sum_arg(
+                sheet,
+                arg,
+                workbook=workbook,
+                default_sheet_name=default_sheet_name,
+                depth=depth,
+                visiting=visiting,
+                formula_sheet=formula_sheet,
+                formula_workbook=formula_workbook,
+                recalc_refs=recalc_refs,
+            )
+            if val is None:
+                return None
+            total += val
+        current = current[:start_idx] + _format_eval_number(total) + current[end_idx + 1 :]
+    return None
+
+
 def _cell_value_as_number(
     sheet,
     cell_ref: str,
@@ -190,6 +373,9 @@ def _cell_value_as_number(
     default_sheet_name: str = "",
     depth: int = 0,
     visiting: Optional[Set[str]] = None,
+    formula_sheet=None,
+    formula_workbook=None,
+    recalc_refs: Optional[List[str]] = None,
 ) -> float:
     if depth > 8:
         return 0.0
@@ -203,10 +389,22 @@ def _cell_value_as_number(
         value = sheet[normalized_ref].value
     except Exception:
         return 0.0
-    if value is None:
+
+    # 当缓存值为空且存在公式视图时，回退读取公式文本尝试重新计算
+    used_fallback = False
+    if _is_empty_cell_value(value) and formula_sheet is not None:
+        try:
+            formula_val = formula_sheet[normalized_ref].value
+        except Exception:
+            formula_val = None
+        if _is_formula_text(formula_val):
+            value = formula_val
+            used_fallback = True
+
+    if _is_empty_cell_value(value):
         return 0.0
-    if isinstance(value, str) and value.strip().startswith("="):
-        formula_expr = value.strip()[1:]
+    if _is_formula_text(value):
+        formula_expr = str(value).strip()[1:]
         visiting_next = set(visiting)
         visiting_next.add(visit_key)
         evaluated = _evaluate_expr(
@@ -216,16 +414,19 @@ def _cell_value_as_number(
             default_sheet_name=default_sheet_name,
             depth=depth + 1,
             visiting=visiting_next,
+            formula_sheet=formula_sheet,
+            formula_workbook=formula_workbook,
+            recalc_refs=recalc_refs,
         )
-        return float(evaluated) if evaluated is not None else 0.0
+        if evaluated is None:
+            return 0.0
+        if used_fallback and recalc_refs is not None:
+            recalc_refs.append(visit_key)
+        return float(evaluated)
     try:
         return float(value)
     except Exception:
         return 0.0
-
-
-def _normalize_cell_ref(cell_ref: str) -> str:
-    return str(cell_ref or "").replace("$", "").upper()
 
 
 def _sheet_value_by_name(
@@ -234,11 +435,16 @@ def _sheet_value_by_name(
     cell_ref: str,
     depth: int = 0,
     visiting: Optional[Set[str]] = None,
+    formula_workbook=None,
+    recalc_refs: Optional[List[str]] = None,
 ) -> float:
     try:
         if sheet_name not in workbook.sheetnames:
             return 0.0
         target_sheet = workbook[sheet_name]
+        target_formula_sheet = None
+        if formula_workbook is not None and sheet_name in getattr(formula_workbook, "sheetnames", []):
+            target_formula_sheet = formula_workbook[sheet_name]
         return _cell_value_as_number(
             target_sheet,
             cell_ref,
@@ -246,6 +452,9 @@ def _sheet_value_by_name(
             default_sheet_name=sheet_name,
             depth=depth,
             visiting=visiting,
+            formula_sheet=target_formula_sheet,
+            formula_workbook=formula_workbook,
+            recalc_refs=recalc_refs,
         )
     except Exception:
         return 0.0
@@ -258,36 +467,62 @@ def _evaluate_expr(
     default_sheet_name: str = "",
     depth: int = 0,
     visiting: Optional[Set[str]] = None,
+    formula_sheet=None,
+    formula_workbook=None,
+    recalc_refs: Optional[List[str]] = None,
 ) -> Optional[float]:
     text = _safe_strip(expr)
     if not text:
         return None
-    replaced = text
+    replaced = _replace_sum_calls(
+        sheet,
+        text,
+        workbook=workbook,
+        default_sheet_name=default_sheet_name,
+        depth=depth,
+        visiting=visiting,
+        formula_sheet=formula_sheet,
+        formula_workbook=formula_workbook,
+        recalc_refs=recalc_refs,
+    )
+    if replaced is None:
+        return None
 
     def _replace_sheet_ref(match: re.Match) -> str:
         sheet_name = _safe_strip(match.group(1) or match.group(2))
         ref = _normalize_cell_ref(f"{match.group(3)}{match.group(4)}")
         if workbook is None:
-            return "0.0"
-        return str(_sheet_value_by_name(workbook, sheet_name, ref, depth=depth, visiting=visiting))
+            return "0"
+        val = _sheet_value_by_name(
+            workbook,
+            sheet_name,
+            ref,
+            depth=depth,
+            visiting=visiting,
+            formula_workbook=formula_workbook,
+            recalc_refs=recalc_refs,
+        )
+        return _format_eval_number(val)
 
     replaced = SHEET_CELL_REF_PATTERN.sub(_replace_sheet_ref, replaced)
 
     refs = set(CELL_REF_PATTERN.findall(replaced))
     for ref in sorted(refs, key=len, reverse=True):
         normalized_ref = _normalize_cell_ref(ref)
+        val = _cell_value_as_number(
+            sheet,
+            normalized_ref,
+            workbook=workbook,
+            default_sheet_name=default_sheet_name,
+            depth=depth,
+            visiting=visiting,
+            formula_sheet=formula_sheet,
+            formula_workbook=formula_workbook,
+            recalc_refs=recalc_refs,
+        )
         replaced = re.sub(
             rf"\b{ref}\b",
-            str(
-                _cell_value_as_number(
-                    sheet,
-                    normalized_ref,
-                    workbook=workbook,
-                    default_sheet_name=default_sheet_name,
-                    depth=depth,
-                    visiting=visiting,
-                )
-            ),
+            _format_eval_number(val),
             replaced,
         )
 
@@ -322,27 +557,138 @@ def _is_empty_cell_value(value: Any) -> bool:
     return False
 
 
-def _collect_empty_refs(sheet, expr: str, workbook=None, default_sheet_name: str = "") -> List[str]:
+def _collect_empty_refs(
+    sheet,
+    expr: str,
+    workbook=None,
+    default_sheet_name: str = "",
+    formula_sheet=None,
+    formula_workbook=None,
+) -> List[str]:
     refs = _extract_cell_refs(expr)
     empty_refs: List[str] = []
     for ref in refs:
         target_sheet = sheet
+        target_formula_sheet = formula_sheet
         target_ref = ref
         if "!" in ref:
             sheet_name, target_ref = ref.split("!", 1)
             if workbook is None or sheet_name not in getattr(workbook, "sheetnames", []):
-                cell_val = None
-                if _is_empty_cell_value(cell_val):
-                    empty_refs.append(ref)
+                empty_refs.append(ref)
                 continue
             target_sheet = workbook[sheet_name]
+            if formula_workbook is not None and sheet_name in getattr(formula_workbook, "sheetnames", []):
+                target_formula_sheet = formula_workbook[sheet_name]
+            else:
+                target_formula_sheet = None
         try:
             cell_val = target_sheet[target_ref].value
         except Exception:
             cell_val = None
+        if _is_empty_cell_value(cell_val) and target_formula_sheet is not None:
+            try:
+                f_val = target_formula_sheet[target_ref].value
+                if _is_formula_text(f_val):
+                    cell_val = f_val
+            except Exception:
+                pass
         if _is_empty_cell_value(cell_val):
             empty_refs.append(ref)
     return empty_refs
+
+
+def _classify_row_action(action: str) -> Tuple[bool, bool, bool]:
+    """
+    解析“推荐动作”，返回 (是否写入本月, 是否写入累计, 是否校验累计)。
+    - 保持/自动计算：不写本月、不写累计、不校验累计
+    - 只粘贴本月 / 保留公式：写本月、不改目标累计（即使目标累计是常量也不改）、校验累计
+    - 粘贴(本月+累计)：写本月、写累计、校验累计
+    """
+    text = _safe_strip(action)
+    if "保持" in text or "自动计算" in text:
+        return False, False, False
+    if "只粘贴本月" in text or "保留公式" in text:
+        return True, False, True
+    if "粘贴" in text and "累计" in text:
+        return True, True, True
+    return True, False, False
+
+
+def _resolve_source_value(
+    src_sheet,
+    src_wb,
+    src_sheet_name: str,
+    expr: str,
+    get_formula_wb,
+) -> Tuple[Any, List[str], List[str], str]:
+    """
+    读取源单元格或表达式的值。当缓存值为空时，惰性打开公式视图尝试兜底重算。
+    返回 (value, empty_refs, recalc_refs, uncached_formula_text)。
+    """
+    if not expr:
+        return None, [], [], ""
+
+    if SIMPLE_CELL_PATTERN.fullmatch(expr):
+        val = src_sheet[expr].value
+        if not _is_empty_cell_value(val):
+            return val, [], [], ""
+        formula_wb = get_formula_wb()
+        if formula_wb is not None and src_sheet_name in formula_wb.sheetnames:
+            f_sheet = formula_wb[src_sheet_name]
+            raw_formula = f_sheet[expr].value
+            if _is_formula_text(raw_formula):
+                recalc_refs: List[str] = []
+                evaluated = _evaluate_expr(
+                    src_sheet,
+                    str(raw_formula).strip()[1:],
+                    workbook=src_wb,
+                    default_sheet_name=src_sheet_name,
+                    formula_sheet=f_sheet,
+                    formula_workbook=formula_wb,
+                    recalc_refs=recalc_refs,
+                )
+                if evaluated is not None:
+                    return evaluated, [], [expr, *recalc_refs], ""
+                return None, [], [], str(raw_formula)
+        return None, [expr], [], ""
+
+    recalc_refs = []
+    # 复合表达式先用缓存读取，如含引用为空再启用公式视图兜底重算
+    val = _evaluate_expr(
+        src_sheet,
+        expr,
+        workbook=src_wb,
+        default_sheet_name=src_sheet_name,
+    )
+    empty_refs = _collect_empty_refs(
+        src_sheet,
+        expr,
+        workbook=src_wb,
+        default_sheet_name=src_sheet_name,
+    )
+    if empty_refs or val is None:
+        formula_wb = get_formula_wb()
+        if formula_wb is not None and src_sheet_name in formula_wb.sheetnames:
+            f_sheet = formula_wb[src_sheet_name]
+            recalc_refs = []
+            val = _evaluate_expr(
+                src_sheet,
+                expr,
+                workbook=src_wb,
+                default_sheet_name=src_sheet_name,
+                formula_sheet=f_sheet,
+                formula_workbook=formula_wb,
+                recalc_refs=recalc_refs,
+            )
+            empty_refs = _collect_empty_refs(
+                src_sheet,
+                expr,
+                workbook=src_wb,
+                default_sheet_name=src_sheet_name,
+                formula_sheet=f_sheet,
+                formula_workbook=formula_wb,
+            )
+    return val, empty_refs, recalc_refs, ""
 
 
 def _to_float(value: Any) -> Optional[float]:
@@ -375,6 +721,17 @@ def _resolve_source_sheet(workbook, rule_sheet: str, file_sheet_value: str) -> s
     return default_sheet if default_sheet in workbook.sheetnames else workbook.sheetnames[0]
 
 
+def _compare_numeric_values(src_val: Any, tgt_val: Any) -> Tuple[str, Optional[float]]:
+    """按业务容差对比源累计与目标累计数值，返回 (状态, 差值)。"""
+    src_num = _to_float(src_val)
+    tgt_num = _to_float(tgt_val)
+    if src_num is None or tgt_num is None:
+        return "non_numeric", None
+    diff = round(tgt_num - src_num, 6)
+    status = "ok" if abs(diff) <= ACC_COMPARE_TOLERANCE else "mismatch"
+    return status, diff
+
+
 def execute_mapping(
     mapping_path: Path,
     src_files: Dict[str, StoredFileInfo],
@@ -397,13 +754,20 @@ def execute_mapping(
         shutil.copy2(source_path, out_path)
         out_targets[key] = out_path
 
-    src_workbooks = {}
-    tgt_workbooks = {}
+    src_workbooks: Dict[Path, Any] = {}
+    src_formula_workbooks: Dict[Path, Any] = {}
+    tgt_workbooks: Dict[Path, Any] = {}
+
+    def _get_src_formula_wb(path: Path):
+        if path not in src_formula_workbooks:
+            src_formula_workbooks[path] = load_workbook(filename=str(path), data_only=False)
+        return src_formula_workbooks[path]
+
     try:
         for _, info in src_files.items():
             path = (bucket_paths[info.bucket] / info.stored_name).resolve()
             if path not in src_workbooks:
-                # 源文件读取计算值，避免将公式字符串直接写入目标后触发 #REF!
+                # 源文件优先读取缓存计算值，避免将跨表公式文本直接写入目标触发 #REF!
                 src_workbooks[path] = load_workbook(filename=str(path), data_only=True)
         for path in out_targets.values():
             if path not in tgt_workbooks:
@@ -440,6 +804,9 @@ def execute_mapping(
             src_sheet = src_wb[src_sheet_name]
             tgt_sheet = tgt_wb[tgt_sheet_name]
 
+            action = _safe_strip(row.get(COL_ACTION))
+            write_month, write_acc, verify_acc = _classify_row_action(action)
+
             src_cell_expr = _safe_strip(row.get(COL_SRC_CELL))
             tgt_cell = _safe_strip(row.get(COL_TGT_CELL))
             row_log: Dict[str, Any] = {
@@ -451,111 +818,122 @@ def execute_mapping(
                 "tgt_sheet": tgt_sheet_name,
                 "src_cell_expr": src_cell_expr,
                 "tgt_cell": tgt_cell,
+                "action": action,
                 "status": "ok",
             }
 
+            if not write_month:
+                row_log["month_action"] = "skip_keep_formula"
+                execution_logs.append(row_log)
+                continue
+
             month_value = None
             month_empty_refs: List[str] = []
+            month_recalc_refs: List[str] = []
+            month_uncached_formula = ""
             if src_cell_expr:
-                if SIMPLE_CELL_PATTERN.fullmatch(src_cell_expr):
-                    month_value = src_sheet[src_cell_expr].value
-                    if _is_empty_cell_value(month_value):
-                        month_empty_refs.append(src_cell_expr)
-                else:
-                    month_value = _evaluate_expr(
-                        src_sheet,
-                        src_cell_expr,
-                        workbook=src_wb,
-                        default_sheet_name=src_sheet_name,
+                month_value, month_empty_refs, month_recalc_refs, month_uncached_formula = _resolve_source_value(
+                    src_sheet,
+                    src_wb,
+                    src_sheet_name,
+                    src_cell_expr,
+                    lambda p=src_path: _get_src_formula_wb(p),
+                )
+                if month_recalc_refs:
+                    row_log["src_recalc_month"] = month_recalc_refs
+                if month_uncached_formula:
+                    row_log["status"] = "warn_source_formula_uncached"
+                    row_log["message"] = (
+                        f"源单元格 {src_cell_expr} 含公式（{month_uncached_formula}）且无保存缓存，兜底重算暂不支持该函数，请用 Excel 打开保存一次。"
                     )
-                    month_empty_refs = _collect_empty_refs(
-                        src_sheet,
-                        src_cell_expr,
-                        workbook=src_wb,
-                        default_sheet_name=src_sheet_name,
-                    )
-                    if month_value is None:
-                        row_log["status"] = "warn_month_expr_invalid"
-                        row_log["message"] = f"源本月表达式无法计算：{src_cell_expr}"
-            if month_value is not None and tgt_cell:
+                elif month_value is None and not month_empty_refs and not SIMPLE_CELL_PATTERN.fullmatch(src_cell_expr):
+                    row_log["status"] = "warn_month_expr_invalid"
+                    row_log["message"] = f"源本月表达式无法计算：{src_cell_expr}"
+
+            if month_value is not None and not _is_formula_text(month_value) and tgt_cell:
                 try:
-                    tgt_sheet[tgt_cell].value = month_value
-                    row_log["month_value"] = month_value
+                    existing_month = tgt_sheet[tgt_cell].value
+                    if _is_formula_text(existing_month):
+                        row_log["month_action"] = "preserve_formula"
+                    else:
+                        tgt_sheet[tgt_cell].value = month_value
+                        row_log["month_value"] = month_value
                 except Exception as exc:
                     row_log["status"] = "error_write_month"
                     row_log["month_value"] = month_value
                     row_log["error"] = str(exc)
 
-            action = _safe_strip(row.get(COL_ACTION))
-            if "粘贴" in action and "累计" in action:
+            if verify_acc or write_acc:
                 src_acc = _safe_strip(row.get(COL_SRC_ACC))
                 tgt_acc = _safe_strip(row.get(COL_TGT_ACC))
                 row_log["src_acc"] = src_acc
                 row_log["tgt_acc"] = tgt_acc
                 if src_acc and tgt_acc:
                     try:
-                        if SIMPLE_CELL_PATTERN.fullmatch(src_acc):
-                            acc_val = src_sheet[src_acc].value
-                            acc_empty_refs = [src_acc] if _is_empty_cell_value(acc_val) else []
-                        else:
-                            acc_val = _evaluate_expr(
-                                src_sheet,
-                                src_acc,
-                                workbook=src_wb,
-                                default_sheet_name=src_sheet_name,
+                        acc_val, acc_empty_refs, acc_recalc_refs, acc_uncached_formula = _resolve_source_value(
+                            src_sheet,
+                            src_wb,
+                            src_sheet_name,
+                            src_acc,
+                            lambda p=src_path: _get_src_formula_wb(p),
+                        )
+                        if acc_recalc_refs:
+                            row_log["src_recalc_acc"] = acc_recalc_refs
+                        if acc_uncached_formula and row_log["status"] == "ok":
+                            row_log["status"] = "warn_source_formula_uncached"
+                            row_log["message"] = (
+                                f"源累计单元格 {src_acc} 含公式（{acc_uncached_formula}）且无保存缓存，兜底重算暂不支持该函数，请用 Excel 打开保存一次。"
                             )
-                            acc_empty_refs = _collect_empty_refs(
-                                src_sheet,
-                                src_acc,
-                                workbook=src_wb,
-                                default_sheet_name=src_sheet_name,
-                            )
-                            if acc_val is None:
-                                row_log["status"] = "warn_acc_expr_invalid"
-                                row_log["message"] = f"源累计表达式无法计算：{src_acc}"
+                        elif acc_val is None and not acc_empty_refs and not SIMPLE_CELL_PATTERN.fullmatch(src_acc):
+                            row_log["status"] = "warn_acc_expr_invalid"
+                            row_log["message"] = f"源累计表达式无法计算：{src_acc}"
+
                         row_log["acc_value"] = acc_val
                         existing_before = tgt_sheet[tgt_acc].value
                         row_log["tgt_acc_before"] = existing_before
+
                         if acc_val is not None:
-                            existing = existing_before
-                            # 目标累计单元格若已有公式，保持公式不被覆盖
-                            if isinstance(existing, str) and existing.strip().startswith("="):
-                                row_log["acc_action"] = "preserve_formula"
-                                formula_expr = existing.strip()[1:]
-                                row_log["tgt_acc_formula"] = existing
-                                evaluated_target = _evaluate_expr(
-                                    tgt_sheet,
-                                    formula_expr,
-                                    workbook=tgt_wb,
-                                    default_sheet_name=tgt_sheet_name,
-                                )
-                                src_num = _to_float(acc_val)
-                                tgt_num = _to_float(evaluated_target)
-                                if src_num is None or tgt_num is None:
-                                    row_log["acc_compare_status"] = "formula_not_verifiable"
+                            target_is_formula = _is_formula_text(existing_before)
+                            # 只要动作要求保留公式，或目标单元格本身已是公式，均不得改写原格（哪怕目标格是死数字）
+                            if not write_acc or target_is_formula:
+                                row_log["acc_action"] = "preserve_formula" if target_is_formula else "preserve_original"
+                                if target_is_formula:
+                                    formula_expr = str(existing_before).strip()[1:]
+                                    row_log["tgt_acc_formula"] = existing_before
+                                    evaluated_target = _evaluate_expr(
+                                        tgt_sheet,
+                                        formula_expr,
+                                        workbook=tgt_wb,
+                                        default_sheet_name=tgt_sheet_name,
+                                    )
+                                    if evaluated_target is None:
+                                        row_log["acc_compare_status"] = "formula_not_verifiable"
+                                    else:
+                                        cmp_status, diff = _compare_numeric_values(acc_val, evaluated_target)
+                                        row_log["acc_compare_status"] = cmp_status
+                                        if diff is not None:
+                                            row_log["acc_compare_diff"] = diff
                                 else:
-                                    diff = round(tgt_num - src_num, 10)
-                                    row_log["acc_compare_status"] = "ok" if abs(diff) < 1e-9 else "mismatch"
-                                    row_log["acc_compare_diff"] = diff
+                                    cmp_status, diff = _compare_numeric_values(acc_val, existing_before)
+                                    row_log["acc_compare_status"] = cmp_status
+                                    if diff is not None:
+                                        row_log["acc_compare_diff"] = diff
                             else:
                                 tgt_sheet[tgt_acc].value = acc_val
                                 row_log["acc_action"] = "write_value"
                                 after_val = tgt_sheet[tgt_acc].value
-                                src_num = _to_float(acc_val)
-                                tgt_num = _to_float(after_val)
-                                if src_num is None or tgt_num is None:
-                                    row_log["acc_compare_status"] = "non_numeric"
-                                else:
-                                    diff = round(tgt_num - src_num, 10)
-                                    row_log["acc_compare_status"] = "ok" if abs(diff) < 1e-9 else "mismatch"
+                                cmp_status, diff = _compare_numeric_values(acc_val, after_val)
+                                row_log["acc_compare_status"] = cmp_status
+                                if diff is not None:
                                     row_log["acc_compare_diff"] = diff
+
                         if acc_empty_refs:
                             row_log["empty_source_refs_acc"] = acc_empty_refs
                     except Exception as exc:
                         row_log["status"] = "error_write_acc"
                         row_log["error"] = str(exc)
 
-            if isinstance(month_value, str) and month_value.strip().startswith("="):
+            if _is_formula_text(month_value):
                 row_log["status"] = "warn_formula_text_from_source"
                 row_log["message"] = "源单元格读取到公式文本，可能导致目标出现公式引用问题。"
             if month_empty_refs:
@@ -570,11 +948,19 @@ def execute_mapping(
         for path, workbook in tgt_workbooks.items():
             workbook.save(str(path))
             final_outputs.append(path)
-        compare_stats = {"ok": 0, "mismatch": 0, "skipped_target_formula": 0, "non_numeric": 0, "formula_not_verifiable": 0}
+        compare_stats = {
+            "ok": 0,
+            "mismatch": 0,
+            "skipped_target_formula": 0,
+            "non_numeric": 0,
+            "formula_not_verifiable": 0,
+        }
         for item in execution_logs:
             status = str(item.get("acc_compare_status") or "")
             if status in compare_stats:
                 compare_stats[status] += 1
+            if item.get("acc_action") in ("preserve_formula", "preserve_original"):
+                compare_stats["skipped_target_formula"] += 1
         log_payload = {
             "timestamp": timestamp,
             "mapping_file": str(mapping_path.name),
@@ -588,6 +974,8 @@ def execute_mapping(
         return final_outputs
     finally:
         for workbook in src_workbooks.values():
+            workbook.close()
+        for workbook in src_formula_workbooks.values():
             workbook.close()
         for workbook in tgt_workbooks.values():
             workbook.close()
