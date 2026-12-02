@@ -649,6 +649,14 @@
                         : '时段聚合平均 (96 点位)'
               }}
             </span>
+            <span
+              v-if="isCurrentDayLive"
+              class="live-badge"
+              title="盘中准实时参考数据（每15分钟更新，次日由发改委权威数据覆盖）"
+            >
+              <span class="live-dot"></span>
+              LIVE
+            </span>
           </div>
           <!-- 动态指标开关选择器：允许自由勾选显隐，默认显示日前与实时电价 -->
           <div class="chart-indicators-selector">
@@ -1755,6 +1763,12 @@ const totalQueryPoints = computed(() => {
   return summary.value?.point_count || points.value?.length || 0
 })
 
+const isCurrentDayLive = computed(() => {
+  if (viewMode.value !== 'single') return false
+  if (summary.value?.source_type === 'real') return true
+  return Array.isArray(points.value) && points.value.some((p) => p?.source_type === 'real')
+})
+
 function formatRatioPercent(numerator, denominator) {
   if (!denominator || denominator <= 0) return '0.0%'
   return `${(((numerator || 0) / denominator) * 100).toFixed(1)}%`
@@ -2625,6 +2639,49 @@ function buildPointSeriesChartOption(timeline, { isContinuous = false } = {}) {
       }),
       markPoint: createMinMaxMarkPoint('#ea580c', false),
     })
+
+    if (!onlyNegative.value) {
+      let lastRtIdx = -1
+      for (let i = rtPrices.length - 1; i >= 0; i--) {
+        if (rtPrices[i] != null && timeline[i] && !timeline[i].__missing) {
+          lastRtIdx = i
+          break
+        }
+      }
+      const lastRtItem = lastRtIdx >= 0 ? timeline[lastRtIdx] : null
+      const isRtLiveTrailing = Boolean(
+        lastRtItem
+        && lastRtItem.source_type === 'real'
+        && (
+          Number(lastRtItem.point_index) < 96
+          || rtPrices.slice(lastRtIdx + 1).some(v => v == null)
+        )
+      )
+      if (isRtLiveTrailing) {
+        series.push({
+          name: '实时最新点',
+          type: 'effectScatter',
+          coordinateSystem: 'cartesian2d',
+          yAxisIndex: 0,
+          z: 10,
+          silent: true,
+          symbolSize: 8,
+          showEffectOn: 'render',
+          rippleEffect: {
+            brushType: 'stroke',
+            scale: 3.4,
+            period: 1.8,
+          },
+          itemStyle: {
+            color: '#f97316',
+            shadowBlur: 8,
+            shadowColor: 'rgba(249, 115, 22, 0.75)',
+          },
+          tooltip: { show: false },
+          data: rtPrices.map((val, idx) => (idx === lastRtIdx ? val : null)),
+        })
+      }
+    }
   }
 
   if (visibleSeries.value.spread) {
@@ -4983,6 +5040,42 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   font-size: 11.5px;
   font-weight: 500;
+}
+
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+}
+
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+  animation: livePulse 1.6s infinite;
+}
+
+@keyframes livePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(239, 68, 68, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+  }
 }
 
 .chart-indicators-selector {

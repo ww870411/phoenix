@@ -4074,6 +4074,25 @@ export async function manualSyncSpotElectricity(projectKey = 'daily_report_25_26
   return response.json()
 }
 
+export async function manualSyncSpotElectricityLive(projectKey = 'daily_report_25_26', date = '') {
+  const params = new URLSearchParams()
+  if (date && String(date).trim()) {
+    params.set('date', String(date).trim())
+  }
+  const qs = params.toString() ? `?${params.toString()}` : ''
+  const url = normalized(`/projects/${encodeURIComponent(projectKey)}/spot_electricity/sync/live${qs}`)
+  const response = await authAwareFetch(url, {
+    method: 'POST',
+    headers: attachAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(date && String(date).trim() ? { date: String(date).trim() } : {}),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '手动拉取准实时现货电价失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
 export async function getDynamicPlanMeta(projectKey = 'daily_report_25_26') {
   const response = await authAwareFetch(`${projectPath(projectKey)}/dynamic_plan/meta`, {
     method: 'GET',

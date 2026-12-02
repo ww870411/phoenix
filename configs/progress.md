@@ -1,5 +1,45 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-02 电力现货准实时曲线末端脉冲闪烁 + ElecIQ 跨日全量可用日期回补 (`SpotElectricityView.vue`, `spot_electricity_sync_service.py`, `SpotElectricitySyncPanel.vue`)
+- **缘由与背景**：
+  1. 当日盘中实时电价曲线尚未出齐 96 点时，用户希望在实时曲线末端最新点显示闪烁波纹效果，直观表示数据仍在持续推进；
+  2. 日历跨过零点翻篇后至次日 08:00 发改委发布权威数据前，前一日晚间时段可能仍有盘中更新，若仅拉取“今日”会错过该窗口回补，因此改为对 ElecIQ 返回的全部日期做差量/全量回补（跳过已为 `history` 的时点）。
+- **改动清单**：
+  - **`frontend/src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：在 `buildPointSeriesChartOption()` 的 `realTime` 曲线后增加 `effectScatter`（`rippleEffect` 脉冲波纹，`silent: true`，`tooltip: { show: false }`），仅当非负电价过滤模式、最后一个有效实时点 `source_type === 'real'` 且尚未完整覆盖至第 96 点时高亮闪烁；转为 `history` 或 96 点齐全后自动消失。
+  - **`backend/services/spot_electricity_sync_service.py`**：`sync_live_data()` 在 `target_date=None` 时遍历 ElecIQ 返回的全部可用日期，预先查询库内已有 `source_type='history'` 时点并跳过，仅对仍为 `real` 或尚未入库的时点执行 `UPSERT_LIVE_SPOT_PRICE_SQL`；更新 SQL 采用 `COALESCE(EXCLUDED.*, existing.*)` 保护既已捕获价格不被上游空值擦除；`_run_live_sync_step()` 改为默认触发全量可用日期刷新。
+  - **`frontend/src/projects/daily_report_25_26/components/SpotElectricitySyncPanel.vue`**：准实时面板默认拉取模式升级为「全部可用日期（跳过 history）」（保留「指定日期」可选项）。
+  - **`backend/projects/daily_report_25_26/tests/test_spot_live_sync.py`**：新增 `test_multi_date_backfill_skips_history_and_preserves_existing_real_values`，验证跨日凌晨自动跳过 `history`、回补昨日 `real` 后续点位且不被上游 `null` 擦除已有值、并同步写入新日。
+- **验证结果**：`python -m pytest backend/projects/daily_report_25_26/tests/test_spot_live_sync.py backend/projects/daily_report_25_26/tests/test_spot_bill_fees.py -v`（**13 passed**）；实测 `sync_live_data()` 自动跳过 `11-30`/`12-01`（`history`）并刷新 `2026-12-02`（96 点，日前 96 / 实时 80）；`npm --prefix frontend run build`（**✓ built in 25.30s**，0 错误）。
+
+## 2026-12-02 在 `GlobalManagementView` 新增「⚡ 电力现货数据获取」管理标签页 (`SpotElectricitySyncPanel.vue`, `GlobalManagementView.vue`, `spot_electricity_sync_service.py`)
+- **缘由与背景**：用户希望在生产日报全局管理中心（`/projects/daily_report_25_26/pages/global_management`）中新增独立标签页，统一配置与操作发改委权威现货数据与 ElecIQ 准实时盘中数据的接口地址、自动调度规则及手动拉取功能。
+- **改动清单**：
+  - **`backend/services/spot_electricity_sync_service.py` & `backend/projects/daily_report_25_26/api/spot_electricity.py`**：新增可持久化配置项 `fgw_api_url`、`eleciq_api_url` 与 `live_interval_minutes`（默认 `15` 分钟，范围 `1~120`）及 `_validate_api_url()` `http(s)://` 校验；`fetch_from_fgw_api()`、`fetch_from_eleciq_api()` 与 `_run_live_sync_step()` 动态读取最新配置并立即唤醒生效；`POST /spot_electricity/sync/live` 兼容查询参数与 JSON Body。
+  - **`frontend/src/projects/daily_report_25_26/services/api.js`**：新增 `manualSyncSpotElectricityLive()` 封装。
+  - **`frontend/src/projects/daily_report_25_26/components/SpotElectricitySyncPanel.vue`（新增）**：按双子标签组织「🏛️ 发改委接口（`history`）」与「⚡ 准实时接口（`real`）」，补全组件内部独立 scoped 卡片/按钮/表单样式并精简文案，涵盖状态栏、接口地址配置及恢复默认、自动调度设置与手动拉取（含 `history` 覆盖确认）。
+  - **`frontend/src/projects/daily_report_25_26/pages/GlobalManagementView.vue`**：在桌面端侧栏导航、移动端下拉选择与右侧主面板注册 `spot_elec_sync` 标签页，并接入切换刷新与 `refreshAll()` 联动。
+  - **`backend/projects/daily_report_25_26/tests/test_spot_live_sync.py`**：补充接口地址合法性校验与自定义轮询间隔回归单测。
+- **影响面与回滚**：仅新增全局管理中心标签页及配置项；若需回滚，移除 `GlobalManagementView.vue` 对应标签页入口并恢复默认静态常量即可。
+- **验证结果**：`python -m pytest backend/projects/daily_report_25_26/tests/test_spot_live_sync.py backend/projects/daily_report_25_26/tests/test_spot_bill_fees.py -v`（**12 passed**）；`npm --prefix frontend run build`（**✓ built in 25.53s**，0 错误）。
+
+## 2026-12-02 接入 ElecIQ 当日电力现货准实时 15 分钟全量同步与 `LIVE` 标识 (`spot_electricity_sync_service.py`, `spot_electricity.py`, `SpotElectricityView.vue`)
+- **缘由与背景**：辽宁省发改委接口 (`fgw.ln.gov.cn/indexview/api/getLine`) 仅在 T+1 日发布前一日权威现货电价，无法支撑当日盘中态势跟踪；第三方 `eleciq.com/api/energy/home-market?province=liaoning&scope=province` 可在当日提供完整 96 点日前电价及逐 15 分钟更新的盘中实时电价（仅晚间 `20:15~24:00` 实时点位缺失）。因此设计“盘中准实时先行 + 次日发改委权威覆盖升级”双源协同机制。
+- **改动清单**：
+  - **`backend/sql/add_spot_electricity_source_type.sql`（新增）& `create_spot_electricity_15min_data.sql` & `backend/db/models_spot_electricity.py`**：在 `public.spot_electricity_15min_data` 新增 `source_type VARCHAR(20) NOT NULL DEFAULT 'history'` 字段及 `(trade_date, source_type)` 索引；已在本地库执行迁移，原有 32,160 条历史记录全部默认初始化为 `'history'`。
+  - **`backend/services/spot_electricity_sync_service.py`**：
+    1. 新增 `ELECIQ_HOME_MARKET_URL`、`fetch_from_eleciq_api()` 与 `sync_live_data()`，每 15 分钟按北京时间槽位（`_compute_live_bucket()`）对当日 96 点日前/实时电价做全量 `UPSERT`（`UPSERT_LIVE_SPOT_PRICE_SQL`），写入 `source_type='real'`；SQL 侧通过 `WHERE source_type IS DISTINCT FROM 'history'` 严格防止 `eleciq` 反向覆盖或降级发改委权威记录。
+    2. 升级发改委 `UPSERT_SPOT_PRICE_SQL` 在入库时显式写入 `source_type='history'`；同步更新 `_is_date_already_synced()` 与 `check_date_exists()`，仅将 `source_type='history'` 计为已权威同步，避免当日 `real` 数据阻断次日 07:40 发改委自动抓包升级。
+  - **`backend/projects/daily_report_25_26/api/spot_electricity.py`**：`/spot_electricity/summary` 与 `/spot_electricity/points` 补充返回 `source_type`；新增 `live_enabled` 配置项及管理员手动触发接口 `POST /spot_electricity/sync/live`。
+  - **`frontend/src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：新增 `isCurrentDayLive` 计算属性，仅在单日视图且当日数据为 `source_type='real'` 时在图表标题旁显示脉冲 `LIVE` 徽标；切换往日（`history`）或区间视图时不显示。
+  - **`backend/projects/daily_report_25_26/tests/test_spot_live_sync.py`（新增）**：验证 ElecIQ 15 分钟全量修正覆盖、发改委判重不被 `real` 误跳过、发改委升级 `real -> history` 且保留机组售电量、`history` 防降级保护及接口 `source_type` 输出。
+- **影响面与回滚**：
+  - 仅作用于 `daily_report_25_26` 电力现货模块，不破坏已填报机组售电量与日账单结算字段；
+  - 如需回滚，可在后端关闭 `live_enabled`（或恢复上述代码），数据库 `source_type` 列可保留或通过 `DROP COLUMN` 清理。
+- **验证结果**：
+  - 本地库迁移与实测：`sync_live_data()` 实测入库 `2026-12-02` 共 96 点（日前 96 点、实时 80 点，`source_type='real'`），`2026-11-30` 与 `2026-12-01` 保持 `'history'` 不受影响；
+  - 后端单测：`python -m pytest backend/projects/daily_report_25_26/tests/test_spot_live_sync.py backend/projects/daily_report_25_26/tests/test_spot_bill_fees.py -v`（**11 passed**）；
+  - 前端构建：`npm --prefix frontend run build`（**✓ built in 27.75s**，0 错误）；`node --test frontend/tests/spot-*.test.mjs`（21/22 通过，其中 `spot-plant-sales-chart.test.mjs:48` 为既有正则提取单行失败，与本次改动无关）。
+
 ## 2026-12-02 取消北海能效表对水炉表「外购电量」与「其中：电厂外购电量」的自动识别 (`beihai_efficiency_parser.py`)
 - **缘由与背景**：用户确认《北海能效分析表》中水炉部分仅记录“耗电量”（Row 379），与日报 `2.北海热电厂（水炉）表`（`BeiHai_water_boiler_Sheet`）中的“外购电量 / 其中：电厂外购电量”并非同一概念；同时需保留页面端这两项的双向联动关系，因此要求停止自动识别这两项，使其保持留空由人工核对填报。
 - **改动清单**：

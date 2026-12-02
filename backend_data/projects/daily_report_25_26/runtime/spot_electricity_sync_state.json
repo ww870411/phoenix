@@ -3,5 +3,9 @@
   "last_run_time": "2026-12-02 07:57:26",
   "last_run_status": "SUCCESS",
   "last_run_message": "成功入库【2026-12-01】电力现货数据，共写入 96 个 15 分钟时点！",
-  "next_run_time": "2026-12-03 07:40:00"
+  "next_run_time": "2026-12-03 07:40:00",
+  "live_last_sync_date": "2026-12-02",
+  "live_last_run_time": "2026-12-02 23:01:07",
+  "live_last_run_status": "SUCCESS",
+  "live_last_run_message": "已刷新【2026-12-02】准实时电价 (source_type=real)：更新 96 点位（日前有效 96 点，实时有效 80 点）"
 }

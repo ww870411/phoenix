@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-11-30T09:30:04.015957+00:00",
+  "updated_at": "2026-12-02T14:45:51.385599+00:00",
   "biz_date": {
     "set_biz_date": "2026-11-29"
   },
@@ -57,7 +57,11 @@
     "enabled": true,
     "cron_time": "07:40",
     "retry_interval_minutes": 20,
-    "max_retries_per_day": 30,
-    "target_date_rule": "yesterday"
+    "max_retries_per_day": 5,
+    "target_date_rule": "yesterday",
+    "fgw_api_url": "https://fgw.ln.gov.cn/indexview/api/getLine",
+    "live_enabled": true,
+    "live_interval_minutes": 15,
+    "eleciq_api_url": "https://www.eleciq.com/api/energy/home-market?province=liaoning&scope=province"
   }
 }

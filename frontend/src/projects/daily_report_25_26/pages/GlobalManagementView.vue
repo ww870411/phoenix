@@ -62,6 +62,7 @@
               <option value="season_params">⚙️ 供暖期与时间参数</option>
               <option value="kdocs_complaint">📋 12345投诉底表(金山文档)</option>
               <option value="weather_mgmt">⛅ 导入气温数据管理</option>
+              <option value="spot_elec_sync">⚡ 电力现货数据获取</option>
             </select>
             <span class="select-arrow-icon">▼</span>
           </div>
@@ -109,6 +110,14 @@
           >
             <span class="tab-icon" aria-hidden="true">⛅</span>
             <span class="tab-label">导入气温数据管理</span>
+          </button>
+          <button
+            type="button"
+            :class="['sidebar-tab-btn', { active: activeTab === 'spot_elec_sync' }]"
+            @click="selectTab('spot_elec_sync', $event)"
+          >
+            <span class="tab-icon" aria-hidden="true">⚡</span>
+            <span class="tab-label">电力现货数据获取</span>
           </button>
         </aside>
 
@@ -1172,6 +1181,13 @@
               :clear-history-fn="clearEnsembleTemperatureAutoImportHistory"
             />
           </div>
+
+          <!-- ========================================== -->
+          <!-- Tab 5: ⚡ 电力现货数据获取（发改委 + ElecIQ 准实时） -->
+          <!-- ========================================== -->
+          <div v-if="activeTab === 'spot_elec_sync'" class="pane-content-wrapper">
+            <SpotElectricitySyncPanel ref="spotSyncPanelRef" :project-key="projectKey" />
+          </div>
         </div>
       </div>
     </main>
@@ -1184,6 +1200,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppHeader from '../components/AppHeader.vue'
 import Breadcrumbs from '../components/Breadcrumbs.vue'
 import WeatherImportModulePanel from '../components/WeatherImportModulePanel.vue'
+import SpotElectricitySyncPanel from '../components/SpotElectricitySyncPanel.vue'
 import { getProjectNameById, ensureProjectsLoaded } from '../composables/useProjects'
 import {
   getTemperatureImportConfig,
@@ -1232,6 +1249,8 @@ function selectTab(tabKey, event) {
     fetchSubmissionLogs(1)
   } else if (tabKey === 'weather_mgmt') {
     refreshWeatherPanels()
+  } else if (tabKey === 'spot_elec_sync') {
+    spotSyncPanelRef.value?.refresh?.()
   }
   if (event && event.currentTarget && typeof event.currentTarget.scrollIntoView === 'function') {
     event.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
@@ -1243,6 +1262,8 @@ function onMobileSelectChange() {
     fetchSubmissionLogs(1)
   } else if (activeTab.value === 'weather_mgmt') {
     refreshWeatherPanels()
+  } else if (activeTab.value === 'spot_elec_sync') {
+    spotSyncPanelRef.value?.refresh?.()
   }
   setTimeout(() => {
     const activeEl = sidebarRef.value?.querySelector('.sidebar-tab-btn.active')
@@ -1436,6 +1457,7 @@ const globalTip = ref(null)
 const weatherSubTab = ref('near')
 const nearWeatherPanelRef = ref(null)
 const ensembleWeatherPanelRef = ref(null)
+const spotSyncPanelRef = ref(null)
 
 async function refreshWeatherPanels() {
   await Promise.all([
@@ -1729,6 +1751,7 @@ async function loadCatalog() {
 async function refreshAll() {
   await fetchSubmissionLogs(submissionPage.value || 1).catch(() => {})
   await refreshWeatherPanels()
+  await spotSyncPanelRef.value?.refresh?.()
   await loadSeasonConfig()
   await loadBizDate()
   await loadCatalog()

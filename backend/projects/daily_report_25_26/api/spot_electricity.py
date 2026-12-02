@@ -140,6 +140,7 @@ def get_spot_electricity_summary(
         summary_sql = text(f"""
             SELECT 
                 COUNT(*) as point_count,
+                COUNT(*) FILTER (WHERE source_type = 'real') as real_points_count,
                 COUNT(*) FILTER (WHERE beihai_unit1_sales IS NOT NULL OR beihai_unit2_sales IS NOT NULL OR beihai_unit3_sales IS NOT NULL
                     OR xianghai_unit1_sales IS NOT NULL OR xianghai_unit2_sales IS NOT NULL OR xianghai_unit3_sales IS NOT NULL OR xianghai_unit4_sales IS NOT NULL) AS plant_sales_points,
                 COUNT(DISTINCT trade_date) as day_count,
@@ -199,6 +200,8 @@ def get_spot_electricity_summary(
             "end_date": end_date,
             "data": {
                 "point_count": int(row.point_count),
+                "source_type": "real" if int(row.real_points_count or 0) > 0 else "history",
+                "has_real_data": int(row.real_points_count or 0) > 0,
                 "has_plant_sales_data": bool(row.plant_sales_points),
                 "day_count": int(row.day_count),
                 "avg_day_ahead_price": _to_float(row.avg_da),
@@ -293,6 +296,7 @@ def get_spot_electricity_points(
                 xianghai_unit4_sales,
                 xianghai_total_sales,
                 total_power_sales,
+                source_type,
                 status,
                 remarks
             FROM {POINTS_SOURCE}
@@ -326,6 +330,7 @@ def get_spot_electricity_points(
                 "xianghai_unit4_sales": _to_float(r.xianghai_unit4_sales),
                 "xianghai_total_sales": _to_float(r.xianghai_total_sales),
                 "total_power_sales": _to_float(r.total_power_sales),
+                "source_type": r.source_type or "history",
                 "status": r.status,
                 "remarks": r.remarks,
             })
@@ -335,6 +340,7 @@ def get_spot_electricity_points(
             "start_date": s_date,
             "end_date": e_date,
             "count": len(items),
+            "source_type": ("real" if any(item["source_type"] == "real" for item in items) else "history") if items else None,
             "items": items,
         }
 
@@ -553,11 +559,19 @@ class SyncConfigUpdatePayload(BaseModel):
     retry_interval_minutes: Optional[int] = Field(None, description="未更新时的重试间隔 (分钟，默认 20)")
     max_retries_per_day: Optional[int] = Field(None, description="每日最大重试次数")
     target_date_rule: Optional[str] = Field(None, description="拉取规则 (yesterday / today)")
+    fgw_api_url: Optional[str] = Field(None, description="发改委现货电价接口地址")
+    live_enabled: Optional[bool] = Field(None, description="是否开启 ElecIQ 当日准实时自动拉取")
+    live_interval_minutes: Optional[int] = Field(None, description="ElecIQ 盘中准实时轮询间隔（分钟，默认 15）")
+    eleciq_api_url: Optional[str] = Field(None, description="ElecIQ 准实时行情接口地址")
 
 
 class ManualSyncPayload(BaseModel):
     date: Optional[str] = Field(None, description="指定拉取的日期 (YYYY-MM-DD)，若为空则默认拉取发改委最新昨日电价")
     overwrite: bool = Field(False, description="若数据库已存在某日数据，是否确认覆盖现有数据")
+
+
+class LiveManualSyncPayload(BaseModel):
+    date: Optional[str] = Field(None, description="指定拉取的日期 (YYYY-MM-DD)，若为空则默认拉取北京时间当日")
 
 
 @public_router.get("/spot_electricity/sync/check_exists", summary="检查数据库中指定日期是否已存在现货数据 (仅限 Global_admin)")
@@ -587,7 +601,10 @@ def save_spot_electricity_sync_config(
 ) -> Dict[str, Any]:
     _ensure_global_admin(session)
     updates = {k: v for k, v in payload.dict().items() if v is not None}
-    updated_config = spot_sync_service.update_config(updates)
+    try:
+        updated_config = spot_sync_service.update_config(updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     log_session_operation(
         session,
         "UPDATE_CONFIG",
@@ -623,6 +640,35 @@ def manual_sync_spot_electricity(
             unit="电力现货交易中心",
             resource_id=f"spot_elec:{synced_date}",
             after_value={"target_date": synced_date, "points_count": result.get("points_count"), "overwrite": payload.overwrite},
+        )
+    return result
+
+
+@public_router.post("/spot_electricity/sync/live", summary="手动触发一次 ElecIQ 当日准实时电价全量刷新 (仅限 Global_admin)")
+def manual_sync_spot_electricity_live(
+    request: Request,
+    date: Optional[str] = Query(None, description="指定日期 (YYYY-MM-DD)，默认北京时间当日"),
+    payload: Optional[LiveManualSyncPayload] = None,
+    session: Optional[AuthSession] = Depends(get_current_session_optional),
+) -> Dict[str, Any]:
+    _ensure_global_admin(session)
+    raw_date = date or (payload.date if payload else None)
+    target_date = raw_date.strip() if raw_date and raw_date.strip() else None
+    result = spot_sync_service.sync_live_data(target_date=target_date)
+    if result.get("ok"):
+        synced_date = str(result.get("target_date") or target_date or "")
+        log_session_operation(
+            session,
+            "SYNC_SPOT_ELEC_LIVE",
+            str(result.get("message") or f"手动触发 {synced_date} 准实时电价同步"),
+            request=request,
+            unit="电力现货交易中心",
+            resource_id=f"spot_elec_live:{synced_date}",
+            after_value={
+                "target_date": synced_date,
+                "points_count": result.get("points_count"),
+                "source_type": "real",
+            },
         )
     return result
 

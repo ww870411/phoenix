@@ -1,3 +1,15 @@
+## 2026-12-02 现货实时电价未齐全末端新增 `effectScatter` 脉冲闪烁点 (`SpotElectricityView.vue`, `SpotElectricitySyncPanel.vue`)
+- **`src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：`buildPointSeriesChartOption()` 在 `realTime` 系列末端为未满 96 点的 `source_type='real'` 最新有效点挂载橙色脉冲 `effectScatter`（`silent: true`、`tooltip: { show: false }`），表示盘中实时曲线仍在推进；数据齐全至 96 点或升格为 `history` 后自动停止闪烁。
+- **`src/projects/daily_report_25_26/components/SpotElectricitySyncPanel.vue`**：准实时面板默认拉取选项调整为「全部可用日期（跳过 history）」（`npm run build` 25.30s 通过）。
+
+## 2026-12-02 在全局管理中心新增「⚡ 电力现货数据获取」标签页 (`GlobalManagementView.vue`, `SpotElectricitySyncPanel.vue`, `api.js`)
+- **`src/projects/daily_report_25_26/services/api.js`**：新增 `manualSyncSpotElectricityLive()`，调用 `/spot_electricity/sync/live` 触发 ElecIQ 准实时全量刷新。
+- **`src/projects/daily_report_25_26/components/SpotElectricitySyncPanel.vue`（新增）**：提供「🏛️ 发改委接口（`history`）」与「⚡ 准实时接口（`real`）」精简双子标签管理界面，独立完整 scoped 样式适配管理中心，涵盖状态栏、接口地址与默认重置、自动调度设置及手动拉取（含 `history` 覆盖确认）。
+- **`src/projects/daily_report_25_26/pages/GlobalManagementView.vue`**：在侧边栏、移动端选择器及内容区挂载 `spot_elec_sync` 标签页并联动 `refreshAll()`（`npm run build` 25.53s 通过）。
+
+## 2026-12-02 电力现货市场数据页支持当日盘中准实时 `LIVE` 标识 (`SpotElectricityView.vue`)
+- **`src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：新增 `isCurrentDayLive` 计算属性与 `.live-badge` / `.live-dot` 脉冲徽标；当单日视图选中记录含 `source_type === 'real'`（ElecIQ 当日盘中准实时数据）时在图表标题旁显示 `LIVE` 标识，切换往日（`source_type === 'history'`）或区间视图时自动隐藏（`npm run build` 27.75s 通过）。
+
 ## 2026-11-30 逐小时/DCS/每日运行报告升级四口径切换「纯净·按指标 / 绝对纯净」 (`HourlyReportView.vue`, `DcsWorkbenchView.vue`, `DailyReportView.vue`)
 - **`src/projects/smart_heating_platform/pages/{HourlyReportView.vue, DcsWorkbenchView.vue, DailyReportView.vue}`**：顶栏口径切换器由二态升级为「修正后 / 纯净·按指标 / 绝对纯净 / 原始数据」四态切换；切换至纯净口径时展示 `.pure-mode-banner`（`.dcs-purity-banner`）实时反馈 `meta.purity_summary` 纳入站点/商业户/上游/室温计数及剔除概况，并将 `mode` 同步透传至上游/商户/室温下钻抽屉与 Excel 导出（`npm run build` 21.31s 通过）。
 

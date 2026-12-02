@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS public.spot_electricity_15min_data (
     estimated_revenue NUMERIC(14, 4),                               -- 预估现货售电收益 (元)
 
     -- 6. 填报状态与审计追踪
+    source_type VARCHAR(20) NOT NULL DEFAULT 'history',            -- 电价数据来源类型: real(准实时盘中), history(发改委历史权威)
     status VARCHAR(20) NOT NULL DEFAULT 'raw',                      -- 状态: raw(仅电价), draft(填报中), submitted(已提交), locked(已封存)
     remarks TEXT,                                                   -- 填报备注或异常情况说明
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP, -- 数据创建时间
@@ -73,6 +74,7 @@ COMMENT ON COLUMN public.spot_electricity_15min_data.xianghai_total_sales IS '�
 COMMENT ON COLUMN public.spot_electricity_15min_data.province_total_sales IS '全省该时段售电量 (MWh)';
 COMMENT ON COLUMN public.spot_electricity_15min_data.total_power_sales IS '两厂总售电量合计 (MWh)';
 COMMENT ON COLUMN public.spot_electricity_15min_data.estimated_revenue IS '预估现货售电收益 (元)';
+COMMENT ON COLUMN public.spot_electricity_15min_data.source_type IS '电价数据来源类型: real(第三方准实时接口ElecIQ当日盘中数据), history(发改委官方权威复盘数据)';
 COMMENT ON COLUMN public.spot_electricity_15min_data.status IS '数据填报状态: raw(初始导入), draft(填报中), submitted(已提交), locked(已封存)';
 COMMENT ON COLUMN public.spot_electricity_15min_data.remarks IS '填报备注或异常情况说明';
 COMMENT ON COLUMN public.spot_electricity_15min_data.created_at IS '记录创建时间';
@@ -82,3 +84,4 @@ COMMENT ON COLUMN public.spot_electricity_15min_data.updated_at IS '记录更新
 CREATE INDEX IF NOT EXISTS idx_spot_elec_trade_date ON public.spot_electricity_15min_data (trade_date);
 CREATE INDEX IF NOT EXISTS idx_spot_elec_date_point ON public.spot_electricity_15min_data (trade_date, point_index);
 CREATE INDEX IF NOT EXISTS idx_spot_elec_status ON public.spot_electricity_15min_data (status);
+CREATE INDEX IF NOT EXISTS idx_spot_elec_source_type ON public.spot_electricity_15min_data (trade_date, source_type);

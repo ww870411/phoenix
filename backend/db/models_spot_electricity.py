@@ -74,6 +74,7 @@ class SpotElectricity15MinData(Base):
     xianghai_bill_import_id = Column(UUID(as_uuid=True), comment="当前账单来源批次")
 
     # 数据填报状态与审计字段
+    source_type = Column(String(20), nullable=False, default="history", comment="电价数据来源类型: real(盘中准实时) / history(发改委历史权威)")
     status = Column(String(20), nullable=False, default="raw", comment="数据填报状态: raw/draft/submitted/locked")
     remarks = Column(Text, comment="填报备注或异常情况说明")
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), comment="记录创建时间")

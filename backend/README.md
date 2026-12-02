@@ -1,3 +1,17 @@
+## 2026-12-02 升级 ElecIQ 准实时同步为全量可用日期回补且保护 `history` 与已采集非空点 (`spot_electricity_sync_service.py`)
+- **`services/spot_electricity_sync_service.py`**：`sync_live_data()` 默认遍历 ElecIQ 返回的全部日期，跳过库内已为 `source_type='history'` 的时点，对仍为 `real` 或缺失的时点执行刷新；`UPSERT_LIVE_SPOT_PRICE_SQL` 使用 `COALESCE(EXCLUDED.*, existing.*)` 防止上游空值擦除已采到的点位；`_run_live_sync_step()` 默认以全量可用日期模式触发，支持跨零点回补前一日未转 `history` 的时段（`test_spot_live_sync.py` + `test_spot_bill_fees.py` 共 `13 passed`）。
+
+## 2026-12-02 在全局管理中心开放电力现货双源接口地址与轮询间隔配置 (`spot_electricity_sync_service.py`, `spot_electricity.py`)
+- **`services/spot_electricity_sync_service.py`**：在 `CONFIG_KEYS`/`DEFAULT_CONFIG` 与 `update_config()` 中新增 `fgw_api_url`、`eleciq_api_url` 与 `live_interval_minutes`（默认 `15` 分钟，范围 `1~120`），新增 `_validate_api_url()` 校验 `http(s)://` 合法性，并使 `fetch_from_fgw_api()`、`fetch_from_eleciq_api()` 与 `_run_live_sync_step()` 动态读取最新配置。
+- **`projects/daily_report_25_26/api/spot_electricity.py`**：`SyncConfigUpdatePayload` 补充上述配置字段与 `422` 校验反馈；`POST /spot_electricity/sync/live` 同时兼容查询参数与 JSON Body 传参。
+- **`projects/daily_report_25_26/tests/test_spot_live_sync.py`**：新增接口地址合法性校验与自定义轮询间隔配置单测（与 `test_spot_bill_fees.py` 共 `12 passed`）。
+
+## 2026-12-02 新增 ElecIQ 当日电力现货 15 分钟准实时全量同步与 `source_type` 分级覆盖机制 (`spot_electricity_sync_service.py`, `spot_electricity.py`)
+- **`sql/add_spot_electricity_source_type.sql`（新增）& `sql/create_spot_electricity_15min_data.sql` & `db/models_spot_electricity.py`**：在 `public.spot_electricity_15min_data` 新增 `source_type` 字段（`'real'` 盘中准实时 / `'history'` 发改委历史权威，默认 `'history'`）及 `(trade_date, source_type)` 索引。
+- **`services/spot_electricity_sync_service.py`**：新增 `fetch_from_eleciq_api()`、`sync_live_data()` 与 `_run_live_sync_step()`，在后台调度线程每 15 分钟对当日 96 点日前/实时电价做全量覆盖更新（`source_type='real'`，带 `WHERE source_type IS DISTINCT FROM 'history'` 防降级保护）；发改委同步 `UPSERT_SPOT_PRICE_SQL` 显式升级 `source_type='history'`，`_is_date_already_synced()` 与 `check_date_exists()` 仅以 `history` 判定权威数据已入库。
+- **`projects/daily_report_25_26/api/spot_electricity.py`**：`/spot_electricity/summary` 与 `/spot_electricity/points` 透传 `source_type`，新增 `live_enabled` 配置项与 `POST /spot_electricity/sync/live` 手动刷新接口。
+- **`projects/daily_report_25_26/tests/test_spot_live_sync.py`（新增）**：回归验证全量覆盖修正、判重不跳过、`history` 升级与防反向降级（与 `test_spot_bill_fees.py` 共 `11 passed`）。
+
 ## 2026-12-02 调整北海能效分析表水炉部分解析口径：不再识别「外购电量 / 其中：电厂外购电量」 (`beihai_efficiency_parser.py`)
 - **`projects/daily_report_25_26/services/beihai_efficiency_parser.py`**：`parse_beihai_efficiency_excel()` 在解析 `BeiHai_water_boiler_Sheet`（水炉表）时移除对 Excel Row 379（水炉耗电量）的提取，不再输出 `"外购电量"` 与 `"其中：电厂外购电量"` 两条单元格数据（水炉表输出 11 项，北海三表共 36 项），保留页面既有指标联动配置及热电联产表、天然气炉表原解析逻辑。
 - **`projects/daily_report_25_26/tests/test_beihai_efficiency_parser.py`（新增）**：验证水炉表跳过 Row 379 且不填充外购电量两项，联产/燃气炉表保持正常（`1 passed`）。
