@@ -1,5 +1,22 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-02 取消北海能效表对水炉表「外购电量」与「其中：电厂外购电量」的自动识别 (`beihai_efficiency_parser.py`)
+- **缘由与背景**：用户确认《北海能效分析表》中水炉部分仅记录“耗电量”（Row 379），与日报 `2.北海热电厂（水炉）表`（`BeiHai_water_boiler_Sheet`）中的“外购电量 / 其中：电厂外购电量”并非同一概念；同时需保留页面端这两项的双向联动关系，因此要求停止自动识别这两项，使其保持留空由人工核对填报。
+- **改动清单**：
+  - **`backend/projects/daily_report_25_26/services/beihai_efficiency_parser.py`**：在 `parse_beihai_efficiency_excel()` 的水炉表（`BeiHai_water_boiler_Sheet`）解析逻辑中移除对 Row 379（水炉耗电量）的读取及 `"外购电量"`、`"其中：电厂外购电量"` 两条输出记录（水炉表提取项由 13 项调整为 11 项，北海三表合计 `total_matched` 为 36 项）；保留联产表、天然气炉表及前端 `数据结构_基本指标表.json` 中的指标联动配置不变。
+  - **`backend/projects/daily_report_25_26/tests/test_beihai_efficiency_parser.py`（新增）**：构造模拟工作簿验证即使 Row 379 有值，水炉表也不再输出 `"外购电量"` 与 `"其中：电厂外购电量"`，其余 11 项及联产表/天然气炉表保持正常解析。
+- **影响面与回滚**：仅影响北海能效表解析服务对水炉表外购电量两行的自动填充，前端无代码改动；如需恢复，还原 `beihai_efficiency_parser.py` 中 `wb_power = get_current_num(379)` 及对应两条 cell 即可。
+- **验证结果**：`python -m pytest backend/projects/daily_report_25_26/tests/test_beihai_efficiency_parser.py -v`（**1 passed**）；`node --test frontend/tests/efficiency-upload.test.mjs`（**34/34 pass**）。
+
+## 2026-12-01 优化 `monthly_data_pull` 清空目录行为（默认保留映射规则）与完成 2月/3月全量真题回归对照 (`workspace.py`, `MonthlyDataPullEntryView.vue`, `api.js`)
+- **缘由与背景**：用户在 `configs/12.1程序检查用` 补齐了 2 月/3 月源表与《锅炉房》《生产月报》底表并完成全量逐格比对验证，同时指出“点击清空目录不应连同规则文件一起清空”。
+- **改动清单**：
+  - **`backend/projects/monthly_data_pull/api/workspace.py`**：`POST /monthly-data-pull/clear-workspace` 新增可选查询参数 `include_mapping: bool = False`，默认仅清空 `source_reports`、`target_templates`、`outputs`，保留 `mapping_rules`。
+  - **`frontend/src/projects/daily_report_25_26/services/api.js`**：`clearMonthlyDataPullWorkspace(projectKey, includeMapping = false)` 支持透传 `include_mapping`。
+  - **`frontend/src/projects/monthly_data_pull/pages/MonthlyDataPullEntryView.vue`**：顶部按钮更名为「清空本月文件」，清理时保留已解析的映射规则与步骤 2 状态；步骤 2 汇总栏新增「更换映射文件」链接按钮用于需要时回到步骤 1。
+  - **`backend/projects/monthly_data_pull/tests/test_engine.py`**：新增 `test_clear_workspace_preserves_mapping_rules_by_default` 单元测试。
+- **验证结果**：`python -m pytest backend/projects/monthly_data_pull/tests/test_engine.py -v`（**3 passed**）；2 月与 3 月真题全量对照跑通（见下方记录）；`docker exec phoenix_frontend npm run build` 编译验证通过。
+
 ## 2026-12-01 修复 `monthly_data_pull` 新供暖期复用关键问题 (`engine.py`, `workspace.py`, `MonthlyDataPullEntryView.vue`, `api.js`)
 - **缘由与背景**：供暖期重启后重新启用 `/projects/monthly_data_pull` 模块，针对排查出的“保留公式被覆盖成死数”“跨供暖期选错页签”“老格式 `.xls` 无法上传”“累计浮点尾差假警报与保留计数为 0”“源表缺缓存为空值”“打包下载混入往期旧文件”等 5 项问题实施整体修复。
 - **改动清单**：

@@ -201,11 +201,17 @@ async def upload_monthly_data_pull_files(
     }
 
 
-@router.post("/monthly-data-pull/clear-workspace", summary="清空导表工作目录文件")
-def clear_monthly_data_pull_workspace():
+@router.post("/monthly-data-pull/clear-workspace", summary="清空导表工作目录文件（默认保留映射规则）")
+def clear_monthly_data_pull_workspace(
+    include_mapping: bool = Query(default=False, description="是否连同映射规则目录一并清空"),
+):
     dirs = _default_directories()
-    buckets = ("mapping_rules", "source_reports", "target_templates", "outputs")
-    cleared: Dict[str, int] = {}
+    buckets = (
+        ("mapping_rules", "source_reports", "target_templates", "outputs")
+        if include_mapping
+        else ("source_reports", "target_templates", "outputs")
+    )
+    cleared: Dict[str, int] = {"mapping_rules": 0, "source_reports": 0, "target_templates": 0, "outputs": 0}
 
     for bucket in buckets:
         key = _bucket_to_dir_map()[bucket]
@@ -224,7 +230,8 @@ def clear_monthly_data_pull_workspace():
     return {
         "ok": True,
         "project_key": PROJECT_KEY,
-        "message": "工作目录清理完成",
+        "include_mapping": include_mapping,
+        "message": "工作目录清理完成" if include_mapping else "已清空源表、底表与输出目录（映射规则已保留）",
         "cleared": cleared,
     }
 

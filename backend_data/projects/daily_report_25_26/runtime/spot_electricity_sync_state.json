@@ -1,7 +1,7 @@
 {
-  "last_sync_date": "2026-11-30",
-  "last_run_time": "2026-12-01 08:45:03",
+  "last_sync_date": "2026-12-01",
+  "last_run_time": "2026-12-02 07:57:26",
   "last_run_status": "SUCCESS",
-  "last_run_message": "成功入库【2026-11-30】电力现货数据，共写入 96 个 15 分钟时点！",
-  "next_run_time": "2026-12-02 07:40:00"
+  "last_run_message": "成功入库【2026-12-01】电力现货数据，共写入 96 个 15 分钟时点！",
+  "next_run_time": "2026-12-03 07:40:00"
 }

@@ -1,3 +1,7 @@
+## 2026-12-02 调整北海能效分析表水炉部分解析口径：不再识别「外购电量 / 其中：电厂外购电量」 (`beihai_efficiency_parser.py`)
+- **`projects/daily_report_25_26/services/beihai_efficiency_parser.py`**：`parse_beihai_efficiency_excel()` 在解析 `BeiHai_water_boiler_Sheet`（水炉表）时移除对 Excel Row 379（水炉耗电量）的提取，不再输出 `"外购电量"` 与 `"其中：电厂外购电量"` 两条单元格数据（水炉表输出 11 项，北海三表共 36 项），保留页面既有指标联动配置及热电联产表、天然气炉表原解析逻辑。
+- **`projects/daily_report_25_26/tests/test_beihai_efficiency_parser.py`（新增）**：验证水炉表跳过 Row 379 且不填充外购电量两项，联产/燃气炉表保持正常（`1 passed`）。
+
 ## 2026-11-30 新增报告与导出四口径体系「纯净模式(pure_metric) / 绝对纯净(pure_entity)」 (`report_query_service.py`, `reports.py`)
 - **`projects/smart_heating_platform/services/report_query_service.py` & `api/reports.py`**：在既有 `clean`/`raw` 基础上扩展 `pure_metric`（纯净模式·按指标）与 `pure_entity`（绝对纯净模式·整主体）；新增 `_evaluate_station_day_purity()`、`_evaluate_upstream_day_purity()`、`_evaluate_merchant_day_purity()`、`_evaluate_temp_day_purity()`，严格落实“缺面积与全天停运站一律剔除、热表固定倍率保留、任一小时出问题即剔除该指标/整站、按指标对齐单耗面积分母”，并贯通逐小时报告、24h 下钻曲线、每日报告与双 Excel 导出及 `meta.purity_summary`（`test_cleaning_and_apis.py` 25/25 通过）。
 
@@ -13391,5 +13395,6 @@ get_season_coal_progress复用get_season_windows供暖期起止边界，查询�
   - 表达式求值支持 `SUM(...)`（含跨页区域）并修复浮点科学计数法转写；新增 `_resolve_source_value()` 在源单元格缓存为空时惰性打开公式视图兜底重算，不支持函数返回 `warn_source_formula_uncached` 告警。
 - 文件：`backend/projects/monthly_data_pull/api/workspace.py`
   - `GET /monthly-data-pull/download-outputs-zip` 新增可选参数 `files: Optional[List[str]]`，支持仅打包本次指定输出文件。
-- 测试：`backend/projects/monthly_data_pull/tests/test_engine.py`（2 项通过）。
+  - `POST /monthly-data-pull/clear-workspace` 新增可选参数 `include_mapping: bool = False`，默认保留 `mapping_rules` 目录，仅清理 `source_reports`、`target_templates`、`outputs`。
+- 测试：`backend/projects/monthly_data_pull/tests/test_engine.py`（3 项通过）。
 

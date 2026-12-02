@@ -207,16 +207,14 @@ def parse_beihai_efficiency_excel(
     water_boiler_count = _parse_boiler_count(water_boiler_status)
 
     wb_water = get_current_num(366) # Row 366: 2026 水炉耗水量
-    wb_power = get_current_num(379) # Row 379: 2026 水炉耗电量
-    
+    # 注：能效分析表中水炉 Row 379 为“耗电量”，与日报“外购电量 / 其中：电厂外购电量”口径不同，此处不做自动识别，保持留空
+
     water_boiler_cells = [
         {"row_label": "供热量", "unit": "GJ", "value": get_current_num(346)},         # Row 346: 2026本期炉侧供热量
         {"row_label": "原煤耗量", "unit": "吨", "value": get_current_num(351)},       # Row 351: 2026本期耗原煤量
         {"row_label": "标煤耗量", "unit": "吨", "value": get_current_num(356)},       # Row 356: 2026本期耗标煤量
         {"row_label": "耗水量", "unit": "吨", "value": wb_water},
         {"row_label": "其中：电厂耗水量", "unit": "吨", "value": wb_water},
-        {"row_label": "外购电量", "unit": "万kWh", "value": wb_power},
-        {"row_label": "其中：电厂外购电量", "unit": "万kWh", "value": wb_power},
         {"row_label": "耗酸量", "unit": "吨", "value": 0.0},
         {"row_label": "耗碱量", "unit": "吨", "value": 0.0},
         {"row_label": "耗油量", "unit": "吨", "value": get_current_num(374)},         # Row 374: 2026本期耗柴油量

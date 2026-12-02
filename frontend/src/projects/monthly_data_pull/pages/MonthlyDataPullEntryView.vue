@@ -10,7 +10,7 @@
         </div>
         <div class="topbar-actions">
           <button class="btn warn" type="button" :disabled="clearing" @click="handleClearWorkspace">
-            {{ clearing ? '清理中...' : '清空目录' }}
+            {{ clearing ? '清理中...' : '清空本月文件' }}
           </button>
           <button class="btn primary" type="button" :disabled="downloading" @click="handleDownloadOutputsZip">
             {{ downloading ? '打包中...' : (resultFiles.length ? '打包下载本次结果' : '打包下载目录全部') }}
@@ -37,6 +37,7 @@
           <span>映射文件：{{ mappingFileName || '-' }}</span>
           <span>规则总行数：{{ totalRows }}</span>
           <span>业务分组数：{{ groups.length }}</span>
+          <button class="btn-link" type="button" @click="resetToMappingStep">更换映射文件</button>
         </div>
         <div class="period-bar">
           <label class="period-label" for="monthly-period-input">本期月份：</label>
@@ -330,31 +331,40 @@ function resetExceptionPanel() {
   exceptionLogName.value = ''
 }
 
+function resetToMappingStep() {
+  mappingFileName.value = ''
+  mappingStoredName.value = ''
+  totalRows.value = 0
+  groups.value = []
+  sheetRequirements.value = {}
+  requiredSrcFiles.value = []
+  requiredTgtFiles.value = []
+  resultFiles.value = []
+  fileState.src = {}
+  fileState.tgt = {}
+  batchPreview.value = null
+  resetExceptionPanel()
+  step.value = 1
+}
+
 async function handleClearWorkspace() {
   if (clearing.value) return
-  const confirmed = window.confirm('确认清空 mapping_rules/source_reports/target_templates/outputs 四个目录中的文件吗？')
+  const confirmed = window.confirm('确认清空源文件（source_reports）、目标底表（target_templates）与输出（outputs）目录吗？\n\n映射规则（mapping_rules）将被保留。')
   if (!confirmed) return
   clearing.value = true
   errorMessage.value = ''
   try {
-    const payload = await clearMonthlyDataPullWorkspace(projectKey.value)
+    const payload = await clearMonthlyDataPullWorkspace(projectKey.value, false)
     const stats = payload?.cleared || {}
     alert(
-      `目录清理完成：映射${stats.mapping_rules || 0}，源文件${stats.source_reports || 0}，目标底表${stats.target_templates || 0}，输出${stats.outputs || 0}`,
+      `本月目录清理完成（映射规则已保留）：源文件 ${stats.source_reports || 0}，目标底表 ${stats.target_templates || 0}，输出 ${stats.outputs || 0}`,
     )
-    mappingFileName.value = ''
-    mappingStoredName.value = ''
-    totalRows.value = 0
-    groups.value = []
-    sheetRequirements.value = {}
-    requiredSrcFiles.value = []
-    requiredTgtFiles.value = []
     resultFiles.value = []
     fileState.src = {}
     fileState.tgt = {}
     batchPreview.value = null
     resetExceptionPanel()
-    step.value = 1
+    step.value = mappingStoredName.value ? 2 : 1
   } catch (error) {
     console.error(error)
     errorMessage.value = error instanceof Error ? error.message : '清空目录失败'
@@ -1013,7 +1023,18 @@ onMounted(() => {
   color: #334155;
   font-size: 13px;
   flex-wrap: wrap;
+  align-items: center;
   margin-bottom: 10px;
+}
+
+.btn-link {
+  border: none;
+  background: transparent;
+  color: #2563eb;
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 13px;
+  text-decoration: underline;
 }
 
 .batch-row {

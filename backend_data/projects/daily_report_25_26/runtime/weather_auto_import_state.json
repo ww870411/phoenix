@@ -1,8 +1,8 @@
 {
-  "last_attempt_time": "2026-12-01 10:00:06",
-  "last_attempt_status": "SUCCESS",
-  "last_attempt_trigger": "定时自动 (10:00)",
-  "last_attempt_message": "气温获取并入库成功：共拉取 240 小时，写入 240 条、覆盖 240 条（日期范围：2026-11-28 ~ 2026-12-07）。",
+  "last_attempt_time": "2026-12-01 16:00:26",
+  "last_attempt_status": "FAILED",
+  "last_attempt_trigger": "定时自动 (16:00)",
+  "last_attempt_message": "气温获取或入库失败：请求 Open-Meteo 失败: _ssl.c:994: The handshake operation timed out",
   "last_success_time": "2026-12-01 10:00:06",
   "last_success_trigger": "定时自动 (10:00)",
   "last_success_message": "气温获取并入库成功：共拉取 240 小时，写入 240 条、覆盖 240 条（日期范围：2026-11-28 ~ 2026-12-07）。",
@@ -25,14 +25,23 @@
       "2026-12-07"
     ]
   },
-  "last_failure_time": "2026-11-27 14:00:28",
-  "last_failure_trigger": "定时自动 (14:00)",
+  "last_failure_time": "2026-12-01 16:00:26",
+  "last_failure_trigger": "定时自动 (16:00)",
   "last_failure_message": "气温获取或入库失败：请求 Open-Meteo 失败: _ssl.c:994: The handshake operation timed out",
-  "executed_slots_date": "2026-12-01",
-  "executed_slots_today": {
-    "10:00": "2026-12-01 10:00:04"
-  },
+  "executed_slots_date": "2026-12-02",
+  "executed_slots_today": {},
   "history": [
+    {
+      "time": "2026-12-01 16:00:26",
+      "status": "FAILED",
+      "trigger": "auto",
+      "trigger_label": "定时自动 (16:00)",
+      "scheduled_slot": "16:00",
+      "message": "气温获取或入库失败：请求 Open-Meteo 失败: _ssl.c:994: The handshake operation timed out",
+      "summary": null,
+      "first_time": "2026-12-01 14:00:20",
+      "repeat_count": 2
+    },
     {
       "time": "2026-12-01 10:00:06",
       "status": "SUCCESS",

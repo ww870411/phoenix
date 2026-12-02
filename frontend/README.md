@@ -19440,5 +19440,6 @@ docker compose up -d --build
   - 引入 `xlsx`（SheetJS）实现上传前自动将 `.xls` 映射规则与子公司源文件转为 `.xlsx`；目标底表若选 `.xls` 则提示先在 Excel 另存为 `.xlsx` 以保留原有样式与公式。
   - 步骤 2 新增「本期月份（如 `26.11`）」及 `pickBestSheetSelection()` 智能页签匹配：针对纯日期页签、主名称+月份页签及目标底表优先匹配当期月份，未命中时以黄色警示标签提醒确认。
   - `downloadMonthlyDataPullOutputsZip()` 支持传入 `files` 列表，步骤 3 及顶栏在已生成结果时默认仅打包本次导出文件；异常清单支持展示 `warn_source_formula_uncached`。
+  - 顶部清理按钮调整为「清空本月文件」（默认保留映射规则并留在步骤 2），步骤 2 汇总栏新增「更换映射文件」入口。
 - 验证：`npm run build` 在 `phoenix_frontend` 容器内编译通过（0 错误）。
 

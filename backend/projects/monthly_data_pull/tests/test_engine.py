@@ -198,3 +198,41 @@ def test_download_outputs_zip_selected_files_only(tmp_path: Path, monkeypatch):
     with zipfile.ZipFile(zip_path, "r") as zf:
         names = sorted(zf.namelist())
     assert names == ["execution_log_20261201.json", "new_20261201.xlsx"]
+
+
+def test_clear_workspace_preserves_mapping_rules_by_default(tmp_path: Path, monkeypatch):
+    """验证清空工作目录默认保留 mapping_rules，仅清理源表/底表/输出文件。"""
+    from fastapi import FastAPI
+    from backend.projects.monthly_data_pull.api import workspace as ws_mod
+
+    buckets = _prepare_buckets(tmp_path)
+    (buckets["mapping_rules"] / "rule.xlsx").write_bytes(b"rule")
+    (buckets["source_reports"] / "src.xlsx").write_bytes(b"src")
+    (buckets["target_templates"] / "tgt.xlsx").write_bytes(b"tgt")
+    (buckets["outputs"] / "out.xlsx").write_bytes(b"out")
+
+    monkeypatch.setattr(ws_mod, "_default_directories", lambda: {
+        "root": tmp_path,
+        "mapping_rules_dir": buckets["mapping_rules"],
+        "source_reports_dir": buckets["source_reports"],
+        "target_templates_dir": buckets["target_templates"],
+        "outputs_dir": buckets["outputs"],
+    })
+
+    app = FastAPI()
+    app.include_router(workspace_router)
+    client = TestClient(app)
+
+    resp = client.post("/monthly-data-pull/clear-workspace")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["cleared"] == {
+        "mapping_rules": 0,
+        "source_reports": 1,
+        "target_templates": 1,
+        "outputs": 1,
+    }
+    assert (buckets["mapping_rules"] / "rule.xlsx").exists()
+    assert not (buckets["source_reports"] / "src.xlsx").exists()
+    assert not (buckets["target_templates"] / "tgt.xlsx").exists()
+    assert not (buckets["outputs"] / "out.xlsx").exists()

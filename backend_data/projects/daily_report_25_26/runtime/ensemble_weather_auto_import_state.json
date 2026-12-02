@@ -1,29 +1,69 @@
 {
-  "last_attempt_time": "2026-11-30 18:00:13",
+  "last_attempt_time": "2026-12-01 18:00:15",
   "last_attempt_status": "SUCCESS",
   "last_attempt_trigger": "定时自动 (18:00)",
-  "last_attempt_message": "35天集合预报获取并入库成功：写入/更新 659 条，跳过已有近端 near 记录 168 条（成员数：31，范围：2026-11-30 ~ 2027-01-03）。",
-  "last_success_time": "2026-11-30 18:00:13",
+  "last_attempt_message": "35天集合预报获取并入库成功：写入/更新 659 条，跳过已有近端 near 记录 168 条（成员数：31，范围：2026-12-01 ~ 2027-01-04）。",
+  "last_success_time": "2026-12-01 18:00:15",
   "last_success_trigger": "定时自动 (18:00)",
-  "last_success_message": "35天集合预报获取并入库成功：写入/更新 659 条，跳过已有近端 near 记录 168 条（成员数：31，范围：2026-11-30 ~ 2027-01-03）。",
+  "last_success_message": "35天集合预报获取并入库成功：写入/更新 659 条，跳过已有近端 near 记录 168 条（成员数：31，范围：2026-12-01 ~ 2027-01-04）。",
   "last_success_summary": {
     "inserted_or_updated": 659,
     "skipped_near": 168,
-    "start_time": "2026-11-30T00:00:00+08:00",
-    "end_time": "2027-01-03T10:00:00+08:00",
-    "truncated_at": "2027-01-03T11:00",
+    "start_time": "2026-12-01T00:00:00+08:00",
+    "end_time": "2027-01-04T10:00:00+08:00",
+    "truncated_at": "2027-01-04T11:00",
     "members_count": 31,
     "dates": [
-      "2026-11-30",
-      "2027-01-03"
+      "2026-12-01",
+      "2027-01-04"
     ]
   },
   "last_failure_time": "2026-11-27 18:00:16",
   "last_failure_trigger": "定时自动 (18:00)",
   "last_failure_message": "气温获取或入库失败：请求 35 天集合气温 API 失败: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1011)",
-  "executed_slots_date": "2026-12-01",
+  "executed_slots_date": "2026-12-02",
   "executed_slots_today": {},
   "history": [
+    {
+      "time": "2026-12-01 18:00:15",
+      "status": "SUCCESS",
+      "trigger": "auto",
+      "trigger_label": "定时自动 (18:00)",
+      "scheduled_slot": "18:00",
+      "message": "35天集合预报获取并入库成功：写入/更新 659 条，跳过已有近端 near 记录 168 条（成员数：31，范围：2026-12-01 ~ 2027-01-04）。",
+      "summary": {
+        "inserted_or_updated": 659,
+        "skipped_near": 168,
+        "start_time": "2026-12-01T00:00:00+08:00",
+        "end_time": "2027-01-04T10:00:00+08:00",
+        "truncated_at": "2027-01-04T11:00",
+        "members_count": 31,
+        "dates": [
+          "2026-12-01",
+          "2027-01-04"
+        ]
+      }
+    },
+    {
+      "time": "2026-12-01 12:00:16",
+      "status": "SUCCESS",
+      "trigger": "auto",
+      "trigger_label": "定时自动 (12:00)",
+      "scheduled_slot": "12:00",
+      "message": "35天集合预报获取并入库成功：写入/更新 635 条，跳过已有近端 near 记录 168 条（成员数：31，范围：2026-12-01 ~ 2027-01-03）。",
+      "summary": {
+        "inserted_or_updated": 635,
+        "skipped_near": 168,
+        "start_time": "2026-12-01T00:00:00+08:00",
+        "end_time": "2027-01-03T10:00:00+08:00",
+        "truncated_at": "2027-01-03T11:00",
+        "members_count": 31,
+        "dates": [
+          "2026-12-01",
+          "2027-01-03"
+        ]
+      }
+    },
     {
       "time": "2026-11-30 18:00:13",
       "status": "SUCCESS",

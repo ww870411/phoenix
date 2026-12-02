@@ -1579,8 +1579,9 @@ export async function executeMonthlyDataPull(projectKey, payload) {
   return response.json()
 }
 
-export async function clearMonthlyDataPullWorkspace(projectKey) {
-  const response = await authAwareFetch(`${projectPath(projectKey)}/monthly-data-pull/clear-workspace`, {
+export async function clearMonthlyDataPullWorkspace(projectKey, includeMapping = false) {
+  const query = includeMapping ? '?include_mapping=true' : ''
+  const response = await authAwareFetch(`${projectPath(projectKey)}/monthly-data-pull/clear-workspace${query}`, {
     method: 'POST',
     headers: attachAuthHeaders(JSON_HEADERS),
     body: JSON.stringify({}),
