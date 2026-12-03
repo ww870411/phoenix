@@ -1,5 +1,26 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-03 修复电力现货 `LIVE` 模式前端不自动更新图与表问题 (`SpotElectricityView.vue`, `spotLivePolling.js`)
+- **缘由与背景**：`SpotElectricitySyncService` 后台已按配置周期（默认 15 分钟）从 ElecIQ 抓取最新 15 分钟日前/实时电价写入 PostgreSQL（日志可见点位从 40 点推进至 44 点），但前端 `SpotElectricityView.vue` 仅在首次挂载或用户手动切换筛选/点击「查询」时拉取接口，缺少 `LIVE` 模式自动轮询与切回标签页刷新机制，导致停留在页面时图表曲线、KPI 汇总卡与 15 分钟明细表不会自动更新。
+- **改动清单**：
+  - **`frontend/src/projects/daily_report_25_26/utils/spotLivePolling.js`（新增）**：封装 `createLiveAutoRefresher()`（默认 30 秒静默轮询周期 `LIVE_REFRESH_INTERVAL_MS`、10 秒切回标签页过期阈值 `LIVE_VISIBILITY_STALE_MS`），提供后台隐藏跳过、切回前台即时补刷新、非重入并发锁与退出 `LIVE`/卸载时自动停止定时器能力。
+  - **`frontend/src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：新增 `refreshLiveDataSilently()`（静默同步 `/spot_electricity/meta`、`/summary`、`/points` 并重绘 ECharts 曲线与末端脉冲点、刷新 KPI 汇总与明细表，不触发全局 `loading` 遮罩闪屏、保留用户手选指标与电量曲线开关）；监听 `isCurrentDayLive` 与 `visibilitychange` 启停轮询，并在 `LIVE` 徽标旁新增可点击状态标签「`自动更新 HH:MM:SS`」。
+  - **`frontend/tests/spot-live-autorefresh.test.mjs`（新增）**：验证 `LIVE` 周期触发、隐藏页签跳过、切回即时补刷、退出 `LIVE` 停表及并发防重入。
+- **影响面与回滚**：仅作用于前端 `SpotElectricityView.vue` 单日 `LIVE` 准实时视图，不影响发改委 `history` 视图与区间分析视图，不改动后端逻辑；回滚时移除 `spotLivePolling.js` 引用及 `SpotElectricityView.vue` 轮询挂载即可。
+- **验证结果**：
+  - 前端单测：`node --test frontend/tests/spot-*.test.mjs`（23/24 通过；新增 `spot-live-autorefresh.test.mjs` 2/2 通过；`spot-plant-sales-chart.test.mjs` 第 11 项为既有正则提取多行表达式失败，与本次改动无关）；
+  - 前端构建：`docker exec phoenix_frontend npm run build`（**✓ built in 30.84s**，0 错误）。
+
+## 2026-12-03 修复 `smart_heating_platform` 缺失自增序列与约束导致启动采集写入报错 (`db_schema.py`, `test_db_schema.py`)
+- **缘由与背景**：本地 Docker 环境启动后，`smart_heating_platform` 后台调度作业（`snapshot`、`gap_recovery_startup`）在向 `fact_collector_run` 写入批次记录时触发 `NotNullViolation: null value in column "run_id" of relation "fact_collector_run" violates not-null constraint`。排查发现本地数据库中 `smart_heating_platform` 共有 15 张表（含 `fact_collector_run`、`fact_fault_ticket`、全部 10 张 `fact_*` 采样/精算表及 `dict_upstream_point`、`dict_merchant`、`dict_secondary_zone`）虽保留历史数据，但缺失自增序列（`DEFAULT nextval(...)`）、主键约束（`PRIMARY KEY`）及 `ON CONFLICT` 依赖的唯一约束（`uq_fact_*` / `uq_dict_*`）；而原 `ensure_smart_heating_fact_tables()` 仅执行 `CREATE TABLE IF NOT EXISTS`，对已存在表不生效。
+- **改动清单**：
+  - **`backend/projects/smart_heating_platform/services/db_schema.py`**：新增声明式表结构规范 `_TABLE_SPECS`（覆盖 `smart_heating_platform` 全部 20 张 `dict_*`/`fact_*` 表），以及 `_repair_serial_sequence()`、`_repair_primary_key()`、`_repair_unique_constraints()` 与 `_repair_smart_heating_schema()`；在 `ensure_smart_heating_fact_tables()` 执行建表 DDL 后自动巡检并补齐缺失的序列创建/绑定/指针同步（推进至 `MAX(pk)+1`）、主键与唯一约束。
+  - **`backend/projects/smart_heating_platform/tests/test_db_schema.py`（新增）**：通过模拟游标与连接测试序列缺失绑定、落后序列推进/正常序列跳过、主键与唯一约束补齐以及 `ensure_smart_heating_fact_tables()` 事务提交流程。
+- **影响面与回滚**：仅作用于 `smart_heating_platform` 启动及服务初始化表结构校验流程，不修改业务数据，不涉及前端改动；回滚时恢复 `db_schema.py` 即可（已补齐的数据库序列与约束对后续运行完全兼容）。
+- **验证结果**：
+  - 本地单测：`$env:PYTHONPATH=".;backend"; python -m pytest backend/projects/smart_heating_platform/tests -q`（**29 passed**）；
+  - 容器实测：重启 `phoenix_backend` 后，库内 `smart_heating_platform` 全部 20 张表均已补齐主键、唯一约束与 13 个自增序列默认值，`fact_collector_run` 成功自增写入 `run_id=7996~7999`（其中 `7996 SNAPSHOT_5M` 已 `SUCCESS`），`phoenix_db` 与 `phoenix_backend` 无相关错误日志。
+
 ## 2026-12-02 电力现货准实时曲线末端脉冲闪烁 + ElecIQ 跨日全量可用日期回补 (`SpotElectricityView.vue`, `spot_electricity_sync_service.py`, `SpotElectricitySyncPanel.vue`)
 - **缘由与背景**：
   1. 当日盘中实时电价曲线尚未出齐 96 点时，用户希望在实时曲线末端最新点显示闪烁波纹效果，直观表示数据仍在持续推进；

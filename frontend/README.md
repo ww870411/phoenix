@@ -1,3 +1,7 @@
+## 2026-12-03 为电力现货 `LIVE` 模式新增前端静默自动轮询与切回刷新 (`SpotElectricityView.vue`, `spotLivePolling.js`)
+- **`src/projects/daily_report_25_26/utils/spotLivePolling.js`（新增）**：实现 `createLiveAutoRefresher()` 自动刷新控制器（默认 30 秒轮询、10 秒切回标签页过期补刷、隐藏页签跳过与并发防重入）。
+- **`src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：在 `isCurrentDayLive` 为真时自动启用 `refreshLiveDataSilently()`，后台静默刷新 `meta`/`summary`/`points` 并同步重绘 ECharts（含实时最新点脉冲）及 KPI/明细表，同时在 `LIVE` 徽标旁展示可点击的「`自动更新 HH:MM:SS`」标签（`spot-live-autorefresh.test.mjs` 2/2 通过，`npm run build` 30.84s 通过）。
+
 ## 2026-12-02 现货实时电价未齐全末端新增 `effectScatter` 脉冲闪烁点 (`SpotElectricityView.vue`, `SpotElectricitySyncPanel.vue`)
 - **`src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：`buildPointSeriesChartOption()` 在 `realTime` 系列末端为未满 96 点的 `source_type='real'` 最新有效点挂载橙色脉冲 `effectScatter`（`silent: true`、`tooltip: { show: false }`），表示盘中实时曲线仍在推进；数据齐全至 96 点或升格为 `history` 后自动停止闪烁。
 - **`src/projects/daily_report_25_26/components/SpotElectricitySyncPanel.vue`**：准实时面板默认拉取选项调整为「全部可用日期（跳过 history）」（`npm run build` 25.30s 通过）。

@@ -1,3 +1,7 @@
+## 2026-12-03 增强 `smart_heating_platform` 事实表/字典表自愈初始化以自动补齐缺失序列、主键与唯一约束 (`db_schema.py`, `test_db_schema.py`)
+- **`projects/smart_heating_platform/services/db_schema.py`**：在 `ensure_smart_heating_fact_tables()` 执行 `smart_heating_platform_fact_init.sql` 后新增 `_repair_smart_heating_schema()`（基于 `_TABLE_SPECS` 覆盖全 schema 20 张表），自动检测并补齐已存在表缺失的 `SERIAL`/`BIGSERIAL` 自增序列及 `DEFAULT nextval(...)`（同步推进至 `MAX(pk)+1`）、`PRIMARY KEY` 与 `ON CONFLICT` 依赖的 `UNIQUE` 约束，修复 `fact_collector_run.run_id` 空值报错与后续写入冲突问题。
+- **`projects/smart_heating_platform/tests/test_db_schema.py`（新增）**：覆盖自增序列缺失绑定、落后序列推进、主键与唯一约束幂等补齐单测（`smart_heating_platform/tests` 共 `29 passed`）。
+
 ## 2026-12-02 升级 ElecIQ 准实时同步为全量可用日期回补且保护 `history` 与已采集非空点 (`spot_electricity_sync_service.py`)
 - **`services/spot_electricity_sync_service.py`**：`sync_live_data()` 默认遍历 ElecIQ 返回的全部日期，跳过库内已为 `source_type='history'` 的时点，对仍为 `real` 或缺失的时点执行刷新；`UPSERT_LIVE_SPOT_PRICE_SQL` 使用 `COALESCE(EXCLUDED.*, existing.*)` 防止上游空值擦除已采到的点位；`_run_live_sync_step()` 默认以全量可用日期模式触发，支持跨零点回补前一日未转 `history` 的时段（`test_spot_live_sync.py` + `test_spot_bill_fees.py` 共 `13 passed`）。
 

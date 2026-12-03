@@ -652,11 +652,20 @@
             <span
               v-if="isCurrentDayLive"
               class="live-badge"
-              title="盘中准实时参考数据（每15分钟更新，次日由发改委权威数据覆盖）"
+              title="盘中准实时参考数据（页面每30秒自动刷新，后端每15分钟同步，次日由发改委权威数据覆盖）"
             >
               <span class="live-dot"></span>
               LIVE
             </span>
+            <button
+              v-if="isCurrentDayLive && lastLiveRefreshText"
+              type="button"
+              class="live-sync-hint"
+              title="LIVE 模式下每30秒及切回标签页时自动静默刷新；点击立即刷新"
+              @click="refreshLiveDataSilently"
+            >
+              自动更新 {{ lastLiveRefreshText }}
+            </button>
           </div>
           <!-- 动态指标开关选择器：允许自由勾选显隐，默认显示日前与实时电价 -->
           <div class="chart-indicators-selector">
@@ -1653,6 +1662,7 @@ import SpotSettlementImport from '../components/SpotSettlementImport.vue'
 import { addPlantSalesToOption } from '../utils/spotPlantSalesChart'
 import { buildContinuousTimeline } from '../utils/spotContinuousSeries'
 import { buildPlantAlignmentReport } from '../utils/spotCurveAlignment'
+import { createLiveAutoRefresher } from '../utils/spotLivePolling'
 import { getProjectNameById } from '../composables/useProjects'
 import { useAuthStore } from '../store/auth'
 import {
@@ -3354,6 +3364,99 @@ function renderChart() {
   chartInstance.resize()
 }
 
+// LIVE 准实时模式静默自动刷新（定时轮询 + 切回标签页补刷新，不遮罩闪屏）
+const lastLiveRefreshText = ref('')
+
+function formatTimeHMS(date = new Date()) {
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  const ss = String(date.getSeconds()).padStart(2, '0')
+  return `${hh}:${mm}:${ss}`
+}
+
+async function refreshLiveDataSilently() {
+  if (!isCurrentDayLive.value || loading.value || viewMode.value !== 'single') return
+  const targetDate = selectedDate.value
+  const reqSnapshot = dataRequest
+  try {
+    const [metaData, sumData, pData] = await Promise.all([
+      getSpotElectricityMeta(projectKey),
+      getSpotElectricitySummary(projectKey, targetDate, targetDate),
+      getSpotElectricityPoints(projectKey, {
+        startDate: targetDate,
+        endDate: targetDate,
+        onlyNegative: false,
+        limit: null,
+      }),
+    ])
+    if (
+      viewMode.value !== 'single'
+      || selectedDate.value !== targetDate
+      || reqSnapshot !== dataRequest
+      || loading.value
+    ) {
+      return
+    }
+    if (metaData && metaData.ok && metaData.has_data) {
+      meta.value = {
+        ...meta.value,
+        has_data: true,
+        min_date: metaData.min_date || meta.value.min_date,
+        max_date: metaData.max_date || meta.value.max_date,
+        total_days: metaData.total_days ?? meta.value.total_days,
+        total_points: metaData.total_points ?? meta.value.total_points,
+      }
+    }
+    const hadPlantSalesBefore = hasPlantSalesData.value
+    if (sumData && sumData.ok) {
+      summary.value = sumData.data
+    }
+    if (pData && pData.ok) {
+      points.value = pData.items || []
+    }
+    if (!hadPlantSalesBefore && hasPlantSalesData.value) {
+      showPlantSales.value = true
+    }
+    lastLiveRefreshText.value = formatTimeHMS()
+    await nextTick()
+    if (viewMode.value === 'single' && selectedDate.value === targetDate && reqSnapshot === dataRequest) {
+      renderChart()
+    }
+  } catch (err) {
+    console.warn('LIVE 准实时数据自动刷新失败（保留当前视图数据）:', err)
+  }
+}
+
+const liveAutoRefresher = createLiveAutoRefresher({
+  isLive: () => isCurrentDayLive.value,
+  isHidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
+  onRefresh: refreshLiveDataSilently,
+})
+
+function handleLiveVisibilityChange() {
+  void liveAutoRefresher.handleVisibilityChange()
+}
+
+watch(isCurrentDayLive, (live) => {
+  if (live) {
+    if (!lastLiveRefreshText.value) {
+      lastLiveRefreshText.value = formatTimeHMS()
+    }
+    liveAutoRefresher.markSynced()
+    liveAutoRefresher.start()
+  } else {
+    liveAutoRefresher.stop()
+    lastLiveRefreshText.value = ''
+  }
+})
+
+watch(points, () => {
+  if (isCurrentDayLive.value) {
+    lastLiveRefreshText.value = formatTimeHMS()
+    liveAutoRefresher.markSynced()
+  }
+})
+
 function notifySpotExport(fileName, mode, rowCount) {
   recordDailyReportOperationLog(projectKey, {
     unit: '电力现货交易中心',
@@ -3695,12 +3798,15 @@ onMounted(async () => {
   }
   checkMobileScreen()
   window.addEventListener('resize', handleResize)
+  document.addEventListener('visibilitychange', handleLiveVisibilityChange)
   initResizeObserver()
   await fetchMeta()
   await fetchData()
 })
 
 onBeforeUnmount(() => {
+  liveAutoRefresher.stop()
+  document.removeEventListener('visibilitychange', handleLiveVisibilityChange)
   window.removeEventListener('resize', handleResize)
   if (resizeObserver) {
     resizeObserver.disconnect()
@@ -5064,6 +5170,27 @@ onBeforeUnmount(() => {
   background: #ef4444;
   box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
   animation: livePulse 1.6s infinite;
+}
+
+.live-sync-hint {
+  display: inline-flex;
+  align-items: center;
+  background: #f8fafc;
+  color: #64748b;
+  border: 1px solid #e2e8f0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.live-sync-hint:hover {
+  background: #eff6ff;
+  color: #2563eb;
+  border-color: #bfdbfe;
 }
 
 @keyframes livePulse {
