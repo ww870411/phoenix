@@ -175,17 +175,6 @@
               <span class="checkbox-label">❄️ 仅负电价时段</span>
             </label>
 
-            <!-- Global_admin 系统控制选项按钮 (仅 Global_admin 可见) -->
-            <button
-              v-if="isGlobalAdmin"
-              class="btn admin-control-btn"
-              type="button"
-              title="设置现货数据每日自动拉取开关、时间、间隔或手动实时拉取 (仅 Global_admin 可操作)"
-              @click="openAdminControlModal"
-            >
-              ⚙️ 系统控制选项
-            </button>
-
             <!-- 导出按钮 -->
             <button
               class="btn primary export-btn"
@@ -636,36 +625,38 @@
                         : `【${rangeStartDate} 至 ${rangeEndDate}】辽宁省统一结算点电价数据（时段均值 00:15 ~ 24:00）`
               }}
             </h3>
-            <span class="chart-badge">
-              {{
-                viewMode === 'single'
-                  ? '时点颗粒度: 15分钟'
-                  : rangeSubMode === 'daily'
-                    ? `按日聚合 (${dailyTrends.length} 天)`
-                    : rangeSubMode === 'monthly'
-                      ? `按月聚合 (${monthlyTrends.length} 个月)`
-                      : rangeSubMode === 'continuous'
-                        ? `连续原始时序 (${points.length.toLocaleString()} 点位)`
-                        : '时段聚合平均 (96 点位)'
-              }}
-            </span>
-            <span
-              v-if="isCurrentDayLive"
-              class="live-badge"
-              title="盘中准实时参考数据（页面每30秒自动刷新，后端每15分钟同步，次日由发改委权威数据覆盖）"
-            >
-              <span class="live-dot"></span>
-              LIVE
-            </span>
-            <button
-              v-if="isCurrentDayLive && lastLiveRefreshText"
-              type="button"
-              class="live-sync-hint"
-              title="LIVE 模式下每30秒及切回标签页时自动静默刷新；点击立即刷新"
-              @click="refreshLiveDataSilently"
-            >
-              自动更新 {{ lastLiveRefreshText }}
-            </button>
+            <div class="chart-meta-badges">
+              <span class="chart-badge">
+                {{
+                  viewMode === 'single'
+                    ? '时点颗粒度: 15分钟'
+                    : rangeSubMode === 'daily'
+                      ? `按日聚合 (${dailyTrends.length} 天)`
+                      : rangeSubMode === 'monthly'
+                        ? `按月聚合 (${monthlyTrends.length} 个月)`
+                        : rangeSubMode === 'continuous'
+                          ? `连续原始时序 (${points.length.toLocaleString()} 点位)`
+                          : '时段聚合平均 (96 点位)'
+                }}
+              </span>
+              <span
+                v-if="isCurrentDayLive"
+                class="live-badge"
+                title="盘中准实时参考数据（页面每30秒自动刷新，后端每15分钟同步，次日由发改委权威数据覆盖）"
+              >
+                <span class="live-dot"></span>
+                LIVE
+              </span>
+              <button
+                v-if="isCurrentDayLive && lastLiveRefreshText"
+                type="button"
+                class="live-sync-hint"
+                title="LIVE 模式下每30秒及切回标签页时自动静默刷新；点击立即刷新"
+                @click="refreshLiveDataSilently"
+              >
+                自动更新 {{ lastLiveRefreshText }}
+              </button>
+            </div>
           </div>
           <!-- 动态指标开关选择器：允许自由勾选显隐，默认显示日前与实时电价 -->
           <div class="chart-indicators-selector">
@@ -1448,205 +1439,6 @@
           </div>
         </div>
       </section>
-
-      <!-- Global_admin 系统控制选项弹窗 (自动同步与手动拉取设置) -->
-      <div v-if="showAdminControlModal" class="admin-modal-backdrop" @click="showAdminControlModal = false">
-        <div class="admin-modal-card" @click.stop>
-          <div class="admin-modal-header">
-            <div class="modal-title-group">
-              <span class="modal-badge-admin">🔒 仅 Global_admin 可见</span>
-              <h3>⚙️ 电力现货数据自动获取与系统控制</h3>
-            </div>
-            <button class="modal-close-btn" type="button" @click="showAdminControlModal = false">✕</button>
-          </div>
-
-          <div class="admin-modal-body">
-            <!-- 当前运行状态面板 -->
-            <div class="status-summary-card">
-              <div class="status-indicator-row">
-                <div class="indicator-left">
-                  <span
-                    class="pulse-status-dot"
-                    :class="syncConfig.enabled ? (syncConfig.last_run_status === 'RETRYING' ? 'dot-retrying' : 'dot-online') : 'dot-paused'"
-                  ></span>
-                  <span class="status-title">调度运行状态：</span>
-                  <strong
-                    class="status-name"
-                    :class="syncConfig.enabled ? (syncConfig.last_run_status === 'RETRYING' ? 'text-orange' : 'text-green') : 'text-muted'"
-                  >
-                    {{ !syncConfig.enabled ? '已暂停自动拉取' : syncConfig.last_run_status === 'RETRYING' ? '重试探测中' : '正常守候中' }}
-                  </strong>
-                </div>
-                <div class="indicator-right">
-                  <button class="btn-refresh-status" type="button" :disabled="syncConfigLoading" @click="fetchSyncConfig">
-                    {{ syncConfigLoading ? '刷新中...' : '🔄 刷新状态' }}
-                  </button>
-                </div>
-              </div>
-              <div class="status-meta-grid">
-                <div class="meta-item">
-                  <span class="meta-label">下次计划探测</span>
-                  <span class="meta-val highlight">{{ syncConfig.next_run_time || '等待计算' }}</span>
-                </div>
-                <div class="meta-item">
-                  <span class="meta-label">最近入库日期</span>
-                  <span class="meta-val">{{ syncConfig.last_sync_date || '暂无记录' }}</span>
-                </div>
-                <div class="meta-item">
-                  <span class="meta-label">最近探测时间</span>
-                  <span class="meta-val">{{ syncConfig.last_run_time || '尚未触发' }}</span>
-                </div>
-              </div>
-              <div v-if="syncConfig.last_run_message" class="status-msg-banner">
-                <span>📢 状态信息：{{ syncConfig.last_run_message }}</span>
-              </div>
-            </div>
-
-            <!-- 配置表单区块 1：自动化调度参数 -->
-            <div class="control-section">
-              <div class="section-title-row">
-                <h4>⏰ 每日自动拉取规则设置</h4>
-                <span class="section-desc">发改委每日约 08:00 发布前一日现货电价，可设置提早探测与轮询策略</span>
-              </div>
-
-              <div class="control-form-grid">
-                <div class="form-row">
-                  <div class="form-label">
-                    <span class="label-txt">自动拉取开关</span>
-                    <small>开启后后台守护程序将每日定时抓取</small>
-                  </div>
-                  <div class="form-field">
-                    <label class="toggle-switch">
-                      <input type="checkbox" v-model="syncConfig.enabled" />
-                      <span class="slider round"></span>
-                    </label>
-                    <span class="toggle-text">{{ syncConfig.enabled ? '已开启' : '已关闭' }}</span>
-                  </div>
-                </div>
-
-                <div class="form-row">
-                  <div class="form-label">
-                    <span class="label-txt">每日初次尝试时间</span>
-                    <small>建议设为 07:40，提前守候发改委发布</small>
-                  </div>
-                  <div class="form-field">
-                    <input type="time" class="input-time" v-model="syncConfig.cron_time" />
-                  </div>
-                </div>
-
-                <div class="form-row">
-                  <div class="form-label">
-                    <span class="label-txt">未更新时重试间隔</span>
-                    <small>若初次探测未发布，每隔多少分钟重试一次直至完成</small>
-                  </div>
-                  <div class="form-field">
-                    <div class="input-unit-wrap">
-                      <input
-                        type="number"
-                        class="input-number"
-                        v-model.number="syncConfig.retry_interval_minutes"
-                        min="1"
-                        max="120"
-                      />
-                      <span class="input-unit">分钟</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="section-action-row">
-                <button
-                  class="btn primary save-config-btn"
-                  type="button"
-                  :disabled="savingSyncConfig"
-                  @click="handleSaveSyncConfig"
-                >
-                  {{ savingSyncConfig ? '正在保存...' : '💾 保存自动拉取设置' }}
-                </button>
-              </div>
-            </div>
-
-            <!-- 配置表单区块 2：手动实时拉取与历史补录 -->
-            <div class="control-section">
-              <div class="section-title-row">
-                <h4>🚀 手动实时拉取 / 历史补录</h4>
-                <span class="section-desc">无需等待定时任务，直接向发改委接口请求数据并原子幂等入库</span>
-              </div>
-
-              <div class="manual-sync-box">
-                <div class="sync-mode-radios">
-                  <label class="radio-label">
-                    <input type="radio" value="yesterday" v-model="manualSyncMode" />
-                    <span>拉取最新数据（昨日现货电价：<strong>{{ yesterdayDateStr }}</strong>）</span>
-                  </label>
-                  <label class="radio-label">
-                    <input type="radio" value="specific" v-model="manualSyncMode" />
-                    <span>指定某日补录</span>
-                  </label>
-                </div>
-
-                <div v-if="manualSyncMode === 'specific'" class="specific-date-picker-row">
-                  <span class="picker-label">请选择目标补录日期：</span>
-                  <input type="date" class="input-date" v-model="manualSyncSpecificDate" />
-                </div>
-
-                <!-- 存在性覆盖确认警告区 -->
-                <div v-if="showOverwriteConfirm" class="overwrite-confirm-box">
-                  <div class="confirm-alert-header">
-                    <span class="confirm-icon">⚠️</span>
-                    <strong class="confirm-title">数据已存在，是否覆盖？</strong>
-                  </div>
-                  <div class="confirm-desc">
-                    {{ overwriteConfirmMessage }}
-                  </div>
-                  <div class="confirm-actions">
-                    <button
-                      class="btn danger btn-confirm-overwrite"
-                      type="button"
-                      :disabled="manualSyncLoading"
-                      @click="handleConfirmOverwrite"
-                    >
-                      <span v-if="manualSyncLoading" class="btn-spinner"></span>
-                      <span>{{ manualSyncLoading ? '正在覆盖入库中...' : `⚠️ 确认覆盖【${overwriteTargetDate}】数据` }}</span>
-                    </button>
-                    <button
-                      class="btn default btn-cancel-overwrite"
-                      type="button"
-                      :disabled="manualSyncLoading"
-                      @click="handleCancelOverwrite"
-                    >
-                      取消
-                    </button>
-                  </div>
-                </div>
-
-                <div v-else class="manual-btn-row">
-                  <button
-                    class="btn manual-trigger-btn"
-                    type="button"
-                    :disabled="manualSyncLoading"
-                    @click="() => handleManualSync(false)"
-                  >
-                    <span v-if="manualSyncLoading" class="btn-spinner"></span>
-                    <span>{{ manualSyncLoading ? '正在向发改委请求并入库中...' : (manualSyncMode === 'yesterday' ? `⚡ 立即拉取昨日【${yesterdayDateStr}】入库` : `⚡ 立即拉取【${manualSyncSpecificDate || '未选择日期'}】入库`) }}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- 结果反馈横幅 -->
-            <div v-if="syncFeedbackMsg" :class="['feedback-alert', `alert-${syncFeedbackType}`]">
-              <span class="alert-icon">{{ syncFeedbackType === 'success' ? '✅' : syncFeedbackType === 'warning' ? '⚠️' : '❌' }}</span>
-              <span class="alert-text">{{ syncFeedbackMsg }}</span>
-            </div>
-          </div>
-
-          <div class="admin-modal-footer">
-            <span class="footer-tip">💡 提示：写入数据采用 ON CONFLICT (trade_date, point_index) 幂等更新，不会影响已有电厂售电量数据。</span>
-            <button class="btn default" type="button" @click="showAdminControlModal = false">关闭</button>
-          </div>
-        </div>
-      </div>
     </main>
   </div>
 </template>
@@ -1662,6 +1454,12 @@ import SpotSettlementImport from '../components/SpotSettlementImport.vue'
 import { addPlantSalesToOption } from '../utils/spotPlantSalesChart'
 import { buildContinuousTimeline } from '../utils/spotContinuousSeries'
 import { buildPlantAlignmentReport } from '../utils/spotCurveAlignment'
+import {
+  buildChartDataZoom,
+  buildChartGrid,
+  buildResponsiveXAxisLabel,
+  buildResponsiveYAxis,
+} from '../utils/spotChartResponsive'
 import { createLiveAutoRefresher } from '../utils/spotLivePolling'
 import { getProjectNameById } from '../composables/useProjects'
 import { useAuthStore } from '../store/auth'
@@ -1672,9 +1470,6 @@ import {
   getSpotElectricityDailyTrends,
   getSpotElectricityPeriodTrends,
   getSpotElectricityMonthlyTrends,
-  getSpotElectricitySyncConfig,
-  saveSpotElectricitySyncConfig,
-  manualSyncSpotElectricity,
   recordDailyReportOperationLog,
 } from '../services/api'
 
@@ -2241,9 +2036,10 @@ function getSpreadColorClass(val) {
 
 // 极值数据标签生成函数（自适应圆角胶囊标签，支持色彩定制，彻底消除数字溢出）
 function createMinMaxMarkPoint(color = '#2563eb', isInteger = false) {
+  const isMobile = isMobileScreen.value
   return {
     symbol: 'circle',
-    symbolSize: 5,
+    symbolSize: isMobile ? 4 : 5,
     itemStyle: {
       color: color,
       borderColor: '#ffffff',
@@ -2255,7 +2051,7 @@ function createMinMaxMarkPoint(color = '#2563eb', isInteger = false) {
         name: '最高',
         label: {
           position: 'top',
-          distance: 6,
+          distance: isMobile ? 3 : 6,
         },
       },
       {
@@ -2263,7 +2059,7 @@ function createMinMaxMarkPoint(color = '#2563eb', isInteger = false) {
         name: '最低',
         label: {
           position: 'bottom',
-          distance: 6,
+          distance: isMobile ? 3 : 6,
         },
       },
     ],
@@ -2271,9 +2067,9 @@ function createMinMaxMarkPoint(color = '#2563eb', isInteger = false) {
       show: true,
       backgroundColor: color,
       borderRadius: 4,
-      padding: [2.5, 6.5],
+      padding: isMobile ? [1.5, 4] : [2.5, 6.5],
       color: '#ffffff',
-      fontSize: 10,
+      fontSize: isMobile ? 9 : 10,
       fontWeight: '600',
       shadowBlur: 4,
       shadowColor: 'rgba(0, 0, 0, 0.25)',
@@ -2284,7 +2080,7 @@ function createMinMaxMarkPoint(color = '#2563eb', isInteger = false) {
         const isMax = params.data.type === 'max'
         const prefix = isMax ? '▲ ' : '▼ '
         const numStr = isInteger ? String(Math.round(val)) : Number(val).toFixed(2)
-        return `${prefix}${params.name} ${numStr}`
+        return isMobile ? `${prefix}${numStr}` : `${prefix}${params.name} ${numStr}`
       },
     },
   }
@@ -2694,6 +2490,8 @@ function buildPointSeriesChartOption(timeline, { isContinuous = false } = {}) {
     }
   }
 
+  const isMobile = isMobileScreen.value
+
   if (visibleSeries.value.spread) {
     series.push({
       name: '价差（实时-日前）',
@@ -2701,54 +2499,37 @@ function buildPointSeriesChartOption(timeline, { isContinuous = false } = {}) {
       yAxisIndex: 1,
       data: spreads,
       large: isLargeSeries,
-      markPoint: createMinMaxMarkPoint('#059669', false),
+      markPoint: isMobile ? undefined : createMinMaxMarkPoint('#059669', false),
       itemStyle: {
         color: params => (params.value >= 0 ? '#ef4444' : '#10b981'),
       },
     })
   }
 
-  let axisLabelConfig = {
-    color: '#64748b',
-    interval: 7, // 单日每2小时一个刻度
-  }
-
-  if (isContinuous) {
-    if (timeline.length <= 192) {
-      axisLabelConfig = {
-        color: '#64748b',
-        interval: 7,
-        formatter: val => (typeof val === 'string' && val.length >= 16 ? val.slice(5) : val),
-      }
-    } else {
-      const dayStartIndices = []
-      let lastDate = ''
-      for (let i = 0; i < timeline.length; i++) {
-        const d = timeline[i].trade_date || ''
-        if (d !== lastDate) {
-          dayStartIndices.push(i)
-          lastDate = d
-        }
-      }
-      const dayStep = Math.max(1, Math.ceil(dayStartIndices.length / 14))
-      const visibleTickSet = new Set()
-      for (let k = 0; k < dayStartIndices.length; k += dayStep) {
-        visibleTickSet.add(dayStartIndices[k])
-      }
-      axisLabelConfig = {
-        color: '#64748b',
-        hideOverlap: true,
-        interval: index => visibleTickSet.has(index),
-        formatter: val => (typeof val === 'string' && val.length >= 10 ? val.slice(5, 10) : val),
+  const dayStartIndices = []
+  if (isContinuous && timeline.length > 192) {
+    let lastDate = ''
+    for (let i = 0; i < timeline.length; i++) {
+      const d = timeline[i].trade_date || ''
+      if (d !== lastDate) {
+        dayStartIndices.push(i)
+        lastDate = d
       }
     }
   }
+  const axisLabelConfig = buildResponsiveXAxisLabel({
+    mode: isContinuous ? 'continuous' : 'single',
+    timelineLength: timeline.length,
+    dayStartIndices,
+    isMobile,
+  })
 
   const option = {
     backgroundColor: 'transparent',
     animation: !isLargeSeries,
     tooltip: {
       trigger: 'axis',
+      confine: isMobile,
       axisPointer: { type: 'cross' },
       formatter: (params) => {
         if (!params || !params.length) return ''
@@ -2774,13 +2555,12 @@ function buildPointSeriesChartOption(timeline, { isContinuous = false } = {}) {
         return tip
       },
     },
-    grid: {
-      top: 48,
-      left: '2%',
-      right: '2%',
-      bottom: 50,
-      containLabel: true,
-    },
+    grid: buildChartGrid({
+      isMobile,
+      hasLegend: false,
+      hasLeftAxis: hasPrice,
+      hasExtraRightAxis: false,
+    }),
     legend: {
       show: false,
     },
@@ -2792,27 +2572,24 @@ function buildPointSeriesChartOption(timeline, { isContinuous = false } = {}) {
       axisLabel: axisLabelConfig,
     },
     yAxis: [
-      {
-        type: 'value',
-        name: hasPrice ? '电价 (元/MWh)' : '',
+      buildResponsiveYAxis({
+        name: '电价 (元/MWh)',
         show: hasPrice,
-        nameTextStyle: { color: '#64748b' },
-        splitLine: { lineStyle: { color: '#f1f5f9' } },
-        axisLabel: { color: '#64748b' },
-      },
-      {
-        type: 'value',
-        name: hasSpread ? '价差 (元/MWh)' : '',
+        isRight: false,
+        isMobile,
+        showSplitLine: true,
+        labelColor: '#64748b',
+      }),
+      buildResponsiveYAxis({
+        name: '价差 (元/MWh)',
         show: hasSpread,
-        nameTextStyle: { color: '#64748b' },
-        splitLine: { show: false },
-        axisLabel: { color: '#94a3b8' },
-      },
+        isRight: true,
+        isMobile,
+        showSplitLine: false,
+        labelColor: '#94a3b8',
+      }),
     ],
-    dataZoom: [
-      { type: 'inside', start: 0, end: 100 },
-      { type: 'slider', bottom: 5, height: 20, borderColor: '#e2e8f0' },
-    ],
+    dataZoom: buildChartDataZoom(isMobile),
     series,
   }
 
@@ -2823,6 +2600,7 @@ function applyPlantSales(option, rows, { fields, suffix = '', include }) {
   return addPlantSalesToOption(option, rows, {
     enabled: showPlantSales.value && canShowPlantSales.value,
     scope: plantSalesScope.value,
+    isMobile: isMobileScreen.value,
     fields,
     suffix,
     include,
@@ -2870,6 +2648,7 @@ function renderChart() {
     const daNegCounts = dailyTrends.value.map(d => d.day_ahead_negative_count ?? 0)
     const rtNegCounts = dailyTrends.value.map(d => d.real_time_negative_count ?? 0)
 
+    const isMobile = isMobileScreen.value
     const hasRangePrice = visibleRangeSeries.value.dayAheadAvg || visibleRangeSeries.value.realTimeAvg
     const hasNegCount = visibleRangeSeries.value.dayAheadNegCount || visibleRangeSeries.value.realTimeNegCount
 
@@ -2908,7 +2687,7 @@ function renderChart() {
         yAxisIndex: 1,
         data: daNegCounts,
         itemStyle: { color: '#3b82f6' },
-        markPoint: createMinMaxMarkPoint('#2563eb', true),
+        markPoint: isMobile ? undefined : createMinMaxMarkPoint('#2563eb', true),
       })
     }
 
@@ -2919,7 +2698,7 @@ function renderChart() {
         yAxisIndex: 1,
         data: rtNegCounts,
         itemStyle: { color: '#ef4444' },
-        markPoint: createMinMaxMarkPoint('#ef4444', true),
+        markPoint: isMobile ? undefined : createMinMaxMarkPoint('#ef4444', true),
       })
     }
 
@@ -2927,41 +2706,44 @@ function renderChart() {
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'axis',
+        confine: isMobile,
         axisPointer: { type: 'cross' },
       },
-      grid: {
-        top: 48,
-        left: '2%',
-        right: '2%',
-        bottom: 50,
-        containLabel: true,
-      },
+      grid: buildChartGrid({
+        isMobile,
+        hasLegend: false,
+        hasLeftAxis: hasRangePrice,
+        hasExtraRightAxis: false,
+      }),
       xAxis: {
         type: 'category',
         data: dates,
         axisLine: { lineStyle: { color: '#cbd5e1' } },
-        axisLabel: { color: '#64748b' },
+        axisLabel: buildResponsiveXAxisLabel({
+          mode: 'daily',
+          timelineLength: dates.length,
+          isMobile,
+        }),
       },
       yAxis: [
-        {
-          type: 'value',
-          name: hasRangePrice ? '日均电价 (元/MWh)' : '',
+        buildResponsiveYAxis({
+          name: '日均电价 (元/MWh)',
           show: hasRangePrice,
-          splitLine: { lineStyle: { color: '#f1f5f9' } },
-          axisLabel: { color: '#64748b' },
-        },
-        {
-          type: 'value',
-          name: hasNegCount ? '负电价时点数' : '',
+          isRight: false,
+          isMobile,
+          showSplitLine: true,
+          labelColor: '#64748b',
+        }),
+        buildResponsiveYAxis({
+          name: '负电价时点数',
           show: hasNegCount,
-          splitLine: { show: false },
-          axisLabel: { color: '#94a3b8' },
-        },
+          isRight: true,
+          isMobile,
+          showSplitLine: false,
+          labelColor: '#94a3b8',
+        }),
       ],
-      dataZoom: [
-        { type: 'inside', start: 0, end: 100 },
-        { type: 'slider', bottom: 5, height: 20, borderColor: '#e2e8f0' },
-      ],
+      dataZoom: buildChartDataZoom(isMobile),
       series,
     }
     chartInstance.setOption(applyPlantSales(option, dailyTrends.value, {
@@ -2997,6 +2779,7 @@ function renderChart() {
       return m.real_time_negative_count ?? 0
     })
 
+    const isMobile = isMobileScreen.value
     const hasPrice = visibleMonthlySeries.value.dayAheadAvg || visibleMonthlySeries.value.realTimeAvg
     const hasSpread = visibleMonthlySeries.value.spread
     const hasNegCount = visibleMonthlySeries.value.dayAheadNegCount || visibleMonthlySeries.value.realTimeNegCount
@@ -3055,7 +2838,7 @@ function renderChart() {
         type: 'bar',
         yAxisIndex: 1,
         data: spreads,
-        markPoint: createMinMaxMarkPoint('#059669', false),
+        markPoint: isMobile ? undefined : createMinMaxMarkPoint('#059669', false),
         itemStyle: {
           color: (params) => {
             return params.value >= 0 ? '#ef4444' : '#10b981'
@@ -3071,7 +2854,7 @@ function renderChart() {
         yAxisIndex: 1,
         data: daNegCounts,
         itemStyle: { color: '#3b82f6' },
-        markPoint: createMinMaxMarkPoint('#2563eb', true),
+        markPoint: isMobile ? undefined : createMinMaxMarkPoint('#2563eb', true),
       })
     }
 
@@ -3082,7 +2865,7 @@ function renderChart() {
         yAxisIndex: 1,
         data: rtNegCounts,
         itemStyle: { color: '#ef4444' },
-        markPoint: createMinMaxMarkPoint('#ef4444', true),
+        markPoint: isMobile ? undefined : createMinMaxMarkPoint('#ef4444', true),
       })
     }
 
@@ -3092,6 +2875,7 @@ function renderChart() {
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'axis',
+        confine: isMobile,
         axisPointer: { type: 'cross' },
         formatter: (params) => {
           if (!params || !params.length) return ''
@@ -3119,41 +2903,41 @@ function renderChart() {
           return tip
         },
       },
-      grid: {
-        top: 48,
-        left: '2%',
-        right: '2%',
-        bottom: 50,
-        containLabel: true,
-      },
+      grid: buildChartGrid({
+        isMobile,
+        hasLegend: false,
+        hasLeftAxis: hasPrice,
+        hasExtraRightAxis: false,
+      }),
       xAxis: {
         type: 'category',
         data: xData,
         axisLine: { lineStyle: { color: '#cbd5e1' } },
-        axisLabel: { color: '#64748b' },
+        axisLabel: buildResponsiveXAxisLabel({
+          mode: 'monthly',
+          timelineLength: xData.length,
+          isMobile,
+        }),
       },
       yAxis: [
-        {
-          type: 'value',
-          name: hasPrice ? '月均电价 (元/MWh)' : '',
+        buildResponsiveYAxis({
+          name: '月均电价 (元/MWh)',
           show: hasPrice,
-          nameTextStyle: { color: '#64748b' },
-          splitLine: { lineStyle: { color: '#f1f5f9' } },
-          axisLabel: { color: '#64748b' },
-        },
-        {
-          type: 'value',
+          isRight: false,
+          isMobile,
+          showSplitLine: true,
+          labelColor: '#64748b',
+        }),
+        buildResponsiveYAxis({
           name: rightAxisName,
           show: hasRightAxis,
-          nameTextStyle: { color: '#64748b' },
-          splitLine: { show: false },
-          axisLabel: { color: '#94a3b8' },
-        },
+          isRight: true,
+          isMobile,
+          showSplitLine: false,
+          labelColor: '#94a3b8',
+        }),
       ],
-      dataZoom: [
-        { type: 'inside', start: 0, end: 100 },
-        { type: 'slider', bottom: 5, height: 20, borderColor: '#e2e8f0' },
-      ],
+      dataZoom: buildChartDataZoom(isMobile),
       series,
     }
     chartInstance.setOption(applyPlantSales(option, monthlyTrends.value, {
@@ -3190,6 +2974,7 @@ function renderChart() {
       return p.real_time_negative_days_count ?? 0
     })
 
+    const isMobile = isMobileScreen.value
     const hasPrice = visiblePeriodSeries.value.dayAheadAvg || visiblePeriodSeries.value.realTimeAvg
     const hasSpread = visiblePeriodSeries.value.spread
     const hasNegDays = visiblePeriodSeries.value.dayAheadNegDays || visiblePeriodSeries.value.realTimeNegDays
@@ -3248,7 +3033,7 @@ function renderChart() {
         type: 'bar',
         yAxisIndex: 1,
         data: spreads,
-        markPoint: createMinMaxMarkPoint('#059669', false),
+        markPoint: isMobile ? undefined : createMinMaxMarkPoint('#059669', false),
         itemStyle: {
           color: (params) => {
             return params.value >= 0 ? '#ef4444' : '#10b981'
@@ -3264,7 +3049,7 @@ function renderChart() {
         yAxisIndex: 1,
         data: daNegDays,
         itemStyle: { color: '#3b82f6' },
-        markPoint: createMinMaxMarkPoint('#2563eb', true),
+        markPoint: isMobile ? undefined : createMinMaxMarkPoint('#2563eb', true),
       })
     }
 
@@ -3275,7 +3060,7 @@ function renderChart() {
         yAxisIndex: 1,
         data: rtNegDays,
         itemStyle: { color: '#ef4444' },
-        markPoint: createMinMaxMarkPoint('#ef4444', true),
+        markPoint: isMobile ? undefined : createMinMaxMarkPoint('#ef4444', true),
       })
     }
 
@@ -3285,6 +3070,7 @@ function renderChart() {
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'axis',
+        confine: isMobile,
         axisPointer: { type: 'cross' },
         formatter: (params) => {
           if (!params || !params.length) return ''
@@ -3313,45 +3099,42 @@ function renderChart() {
           return tip
         },
       },
-      grid: {
-        top: 48,
-        left: '2%',
-        right: '2%',
-        bottom: 50,
-        containLabel: true,
-      },
+      grid: buildChartGrid({
+        isMobile,
+        hasLegend: false,
+        hasLeftAxis: hasPrice,
+        hasExtraRightAxis: false,
+      }),
       xAxis: {
         type: 'category',
         data: xData,
         boundaryGap: false,
         axisLine: { lineStyle: { color: '#cbd5e1' } },
-        axisLabel: {
-          color: '#64748b',
-          interval: 7, // 每2小时一个刻度
-        },
+        axisLabel: buildResponsiveXAxisLabel({
+          mode: 'period',
+          timelineLength: xData.length,
+          isMobile,
+        }),
       },
       yAxis: [
-        {
-          type: 'value',
-          name: hasPrice ? '时段均价 (元/MWh)' : '',
+        buildResponsiveYAxis({
+          name: '时段均价 (元/MWh)',
           show: hasPrice,
-          nameTextStyle: { color: '#64748b' },
-          splitLine: { lineStyle: { color: '#f1f5f9' } },
-          axisLabel: { color: '#64748b' },
-        },
-        {
-          type: 'value',
+          isRight: false,
+          isMobile,
+          showSplitLine: true,
+          labelColor: '#64748b',
+        }),
+        buildResponsiveYAxis({
           name: rightAxisName,
           show: hasRightAxis,
-          nameTextStyle: { color: '#64748b' },
-          splitLine: { show: false },
-          axisLabel: { color: '#94a3b8' },
-        },
+          isRight: true,
+          isMobile,
+          showSplitLine: false,
+          labelColor: '#94a3b8',
+        }),
       ],
-      dataZoom: [
-        { type: 'inside', start: 0, end: 100 },
-        { type: 'slider', bottom: 5, height: 20, borderColor: '#e2e8f0' },
-      ],
+      dataZoom: buildChartDataZoom(isMobile),
       series,
     }
     chartInstance.setOption(applyPlantSales(option, periodTrends.value, {
@@ -3598,7 +3381,11 @@ function exportCurrentData() {
 }
 
 function handleResize() {
+  const prevMobile = isMobileScreen.value
   checkMobileScreen()
+  if (prevMobile !== isMobileScreen.value && chartInstance && !loading.value) {
+    renderChart()
+  }
   if (chartInstance && chartRef.value && chartRef.value.clientWidth > 0) {
     chartInstance.resize()
   }
@@ -3616,176 +3403,8 @@ function initResizeObserver() {
   resizeObserver.observe(chartRef.value)
 }
 
-// ==============================================================================
-// Global_admin 现货数据自动获取与系统控制管理
-// ==============================================================================
 const auth = useAuthStore()
 const canImportBills = computed(() => String(auth.user?.group || '').trim().toLowerCase() === 'global_admin')
-const isGlobalAdmin = computed(() => {
-  return auth.user?.group === 'Global_admin' || Boolean(auth.canAccessAdminConsole)
-})
-
-const showAdminControlModal = ref(false)
-const syncConfigLoading = ref(false)
-const savingSyncConfig = ref(false)
-const manualSyncLoading = ref(false)
-const manualSyncMode = ref('yesterday') // 'yesterday' | 'specific'
-
-// 动态计算昨日日期（本地/北京时间），用于默认补录日期和单选框提示
-const yesterdayDateStr = computed(() => {
-  const d = new Date()
-  d.setDate(d.getDate() - 1)
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-})
-
-const manualSyncSpecificDate = ref(yesterdayDateStr.value)
-const syncFeedbackMsg = ref('')
-const syncFeedbackType = ref('success') // 'success' | 'warning' | 'error'
-
-// 某日数据已存在时的覆盖确认状态
-const showOverwriteConfirm = ref(false)
-const overwriteTargetDate = ref('')
-const overwriteConfirmMessage = ref('')
-const overwritePendingPoints = ref(0)
-const overwritePendingPricePoints = ref(0)
-
-watch([manualSyncMode, manualSyncSpecificDate], () => {
-  // 切换拉取模式或日期时重置覆盖确认框
-  showOverwriteConfirm.value = false
-})
-
-const syncConfig = ref({
-  enabled: true,
-  cron_time: '07:40',
-  retry_interval_minutes: 20,
-  max_retries_per_day: 30,
-  last_sync_date: '',
-  last_run_time: '',
-  last_run_status: 'IDLE',
-  last_run_message: '',
-  next_run_time: '',
-  retry_count_today: 0,
-})
-
-async function openAdminControlModal() {
-  showAdminControlModal.value = true
-  syncFeedbackMsg.value = ''
-  showOverwriteConfirm.value = false
-  // 打开控制台时，若尚未指定日期，默认填入昨日
-  if (!manualSyncSpecificDate.value) {
-    manualSyncSpecificDate.value = yesterdayDateStr.value
-  }
-  await fetchSyncConfig()
-}
-
-async function fetchSyncConfig() {
-  if (!isGlobalAdmin.value) return
-  syncConfigLoading.value = true
-  try {
-    const res = await getSpotElectricitySyncConfig(projectKey)
-    if (res && res.data) {
-      syncConfig.value = { ...syncConfig.value, ...res.data }
-    }
-  } catch (err) {
-    console.error('获取现货同步配置失败:', err)
-  } finally {
-    syncConfigLoading.value = false
-  }
-}
-
-async function handleSaveSyncConfig() {
-  savingSyncConfig.value = true
-  syncFeedbackMsg.value = ''
-  try {
-    const res = await saveSpotElectricitySyncConfig(projectKey, {
-      enabled: Boolean(syncConfig.value.enabled),
-      cron_time: String(syncConfig.value.cron_time || '07:40').trim(),
-      retry_interval_minutes: Number(syncConfig.value.retry_interval_minutes) || 20,
-    })
-    if (res && res.data) {
-      syncConfig.value = { ...syncConfig.value, ...res.data }
-      syncFeedbackMsg.value = res.message || '自动同步配置保存成功并已即时生效！'
-      syncFeedbackType.value = 'success'
-    }
-  } catch (err) {
-    syncFeedbackMsg.value = err.message || '保存配置失败'
-    syncFeedbackType.value = 'error'
-  } finally {
-    savingSyncConfig.value = false
-  }
-}
-
-async function handleManualSync(forceOverwrite = false) {
-  manualSyncLoading.value = true
-  syncFeedbackMsg.value = ''
-  try {
-    // 若用户点击的是确认覆盖，严格锁定待覆盖的目标日期
-    let targetDate = ''
-    if (forceOverwrite && overwriteTargetDate.value) {
-      targetDate = overwriteTargetDate.value
-    } else if (manualSyncMode.value === 'specific') {
-      targetDate = String(manualSyncSpecificDate.value || yesterdayDateStr.value).trim()
-    } else {
-      targetDate = yesterdayDateStr.value
-    }
-
-    const res = await manualSyncSpotElectricity(projectKey, {
-      date: targetDate,
-      overwrite: Boolean(forceOverwrite),
-    })
-
-    // 若数据库中已存在某日数据且未确认覆盖，提示用户并呼出确认选项
-    if (res && res.status === 'ALREADY_EXISTS') {
-      const existDate = res.target_date || targetDate || yesterdayDateStr.value
-      overwriteTargetDate.value = existDate
-      overwriteConfirmMessage.value = res.message || `数据库中已存在【${existDate}】的数据，是否确认覆盖？`
-      overwritePendingPoints.value = res.points_count || 96
-      overwritePendingPricePoints.value = res.price_points || 0
-      showOverwriteConfirm.value = true
-      syncFeedbackMsg.value = `⚠️ 检测到【${existDate}】已存在 ${overwritePendingPricePoints.value} 个电价点位，请在上方确认是否覆盖。`
-      syncFeedbackType.value = 'warning'
-      return
-    }
-
-    if (res && res.ok) {
-      showOverwriteConfirm.value = false
-      syncFeedbackMsg.value = res.message || '手动拉取入库成功！'
-      syncFeedbackType.value = 'success'
-      // 成功后若有目标日期，自动将主看板日期定位至新入库的数据
-      if (res.target_date) {
-        selectedDate.value = res.target_date
-      }
-      await fetchMeta()
-      await fetchData()
-      await fetchSyncConfig()
-    } else {
-      showOverwriteConfirm.value = false
-      syncFeedbackMsg.value = res?.message || '发改委数据尚未发布或接口未返回有效数据'
-      syncFeedbackType.value = 'warning'
-    }
-  } catch (err) {
-    showOverwriteConfirm.value = false
-    syncFeedbackMsg.value = err.message || '手动拉取请求失败，请稍后重试'
-    syncFeedbackType.value = 'error'
-  } finally {
-    manualSyncLoading.value = false
-  }
-}
-
-// 用户确认覆盖
-async function handleConfirmOverwrite() {
-  await handleManualSync(true)
-}
-
-// 用户取消覆盖
-function handleCancelOverwrite() {
-  showOverwriteConfirm.value = false
-  syncFeedbackMsg.value = `已取消对【${overwriteTargetDate.value}】数据的覆盖操作。`
-  syncFeedbackType.value = 'warning'
-}
 
 onMounted(async () => {
   if (route.query.pageName === '电力市场数据') {
@@ -5129,7 +4748,15 @@ onBeforeUnmount(() => {
 .chart-title-wrap {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+}
+
+.chart-meta-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .chart-title {
@@ -5220,6 +4847,8 @@ onBeforeUnmount(() => {
   color: #64748b;
   font-weight: 500;
   margin-right: 2px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .indicator-chip {
@@ -5792,10 +5421,15 @@ onBeforeUnmount(() => {
   /* 底部操作区：负电价勾选与导出按钮 */
   .toolbar-right {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    gap: 10px;
+    gap: 8px 10px;
+  }
+  .plant-sales-filter-group {
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .checkbox-filter {
     font-size: 12px;
@@ -5866,11 +5500,15 @@ onBeforeUnmount(() => {
   .chart-title-wrap {
     flex-direction: column;
     align-items: flex-start;
-    gap: 4px;
+    gap: 6px;
   }
   .chart-title {
     font-size: 14px;
     line-height: 1.4;
+  }
+  .chart-meta-badges {
+    width: 100%;
+    gap: 6px;
   }
   .chart-badge {
     align-self: flex-start;
@@ -5878,11 +5516,13 @@ onBeforeUnmount(() => {
   }
   .chart-indicators-selector {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: flex-start;
-    overflow-x: auto;
-    padding: 4px 2px;
+    padding: 6px 8px;
     gap: 6px;
-    -webkit-overflow-scrolling: touch;
+  }
+  .selector-label {
+    font-size: 11px;
   }
   .indicator-chip {
     padding: 4px 8px;
@@ -5891,10 +5531,10 @@ onBeforeUnmount(() => {
     flex-shrink: 0;
   }
   .chart-wrapper {
-    min-height: 300px;
+    min-height: 350px;
   }
   .main-chart {
-    height: 300px;
+    height: 350px;
     width: 100% !important;
   }
 
@@ -6056,546 +5696,6 @@ onBeforeUnmount(() => {
     font-size: 11px;
     white-space: nowrap;
   }
-}
-
-/* ==========================================================
-   Global_admin 系统控制选项与定时调度弹窗样式
-   ========================================================== */
-.admin-control-btn {
-  background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
-  color: #f8fafc;
-  border: 1px solid #475569;
-  font-weight: 600;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
-  transition: all 0.2s ease;
-}
-.admin-control-btn:hover {
-  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-  color: #38bdf8;
-  border-color: #38bdf8;
-  transform: translateY(-1px);
-}
-
-.admin-modal-backdrop {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-  padding: 20px;
-  animation: modalFadeIn 0.2s ease-out;
-}
-
-@keyframes modalFadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.admin-modal-card {
-  background: #ffffff;
-  border-radius: 12px;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
-  width: 100%;
-  max-width: 640px;
-  max-height: 90vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border: 1px solid #e2e8f0;
-}
-
-.admin-modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 16px 20px;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.admin-modal-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.modal-badge-admin {
-  background: #fee2e2;
-  color: #991b1b;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 9999px;
-  border: 1px solid #fecaca;
-}
-
-.admin-modal-title-wrap h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.modal-close-btn {
-  background: transparent;
-  border: none;
-  font-size: 18px;
-  color: #94a3b8;
-  cursor: pointer;
-  padding: 4px 8px;
-  border-radius: 4px;
-  transition: all 0.15s ease;
-}
-.modal-close-btn:hover {
-  background: #e2e8f0;
-  color: #0f172a;
-}
-
-.admin-modal-body {
-  padding: 20px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-/* 状态概览卡片 */
-.status-summary-card {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.status-indicator-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.indicator-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-}
-
-.pulse-status-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  display: inline-block;
-}
-.dot-online {
-  background-color: #22c55e;
-  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.2);
-}
-.dot-retrying {
-  background-color: #f97316;
-  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.2);
-  animation: pulseDot 1.5s infinite;
-}
-.dot-paused {
-  background-color: #94a3b8;
-}
-
-@keyframes pulseDot {
-  0% { transform: scale(0.95); opacity: 0.8; }
-  50% { transform: scale(1.15); opacity: 1; }
-  100% { transform: scale(0.95); opacity: 0.8; }
-}
-
-.btn-refresh-status {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  font-size: 12px;
-  padding: 4px 10px;
-  cursor: pointer;
-  color: #334155;
-  transition: all 0.15s;
-}
-.btn-refresh-status:hover {
-  border-color: #0284c7;
-  color: #0284c7;
-}
-
-.status-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-  background: #ffffff;
-  padding: 10px 12px;
-  border-radius: 6px;
-  border: 1px solid #edf2f7;
-}
-
-.meta-item {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.meta-label {
-  font-size: 11px;
-  color: #64748b;
-}
-.meta-val {
-  font-size: 13px;
-  font-weight: 600;
-  color: #1e293b;
-  font-family: ui-monospace, monospace;
-}
-.meta-val.highlight {
-  color: #0284c7;
-}
-
-.status-msg-banner {
-  font-size: 12px;
-  color: #475569;
-  background: #eff6ff;
-  border-left: 3px solid #3b82f6;
-  padding: 6px 10px;
-  border-radius: 4px;
-}
-
-/* 控制区块 */
-.control-section {
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 16px;
-  background: #ffffff;
-}
-
-.section-title-row {
-  margin-bottom: 14px;
-}
-.section-title-row h4 {
-  margin: 0 0 4px 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: #0f172a;
-}
-.section-desc {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.control-form-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.form-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 8px 0;
-  border-bottom: 1px dashed #f1f5f9;
-}
-.form-row:last-child {
-  border-bottom: none;
-}
-
-.form-label {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.form-label .label-txt {
-  font-size: 13px;
-  font-weight: 600;
-  color: #1e293b;
-}
-.form-label small {
-  font-size: 11px;
-  color: #64748b;
-}
-
-.form-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* 开关组件 */
-.toggle-switch {
-  position: relative;
-  display: inline-block;
-  width: 44px;
-  height: 24px;
-}
-.toggle-switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-.slider {
-  position: absolute;
-  cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: #cbd5e1;
-  transition: .3s;
-  border-radius: 24px;
-}
-.slider:before {
-  position: absolute;
-  content: "";
-  height: 18px;
-  width: 18px;
-  left: 3px;
-  bottom: 3px;
-  background-color: white;
-  transition: .3s;
-  border-radius: 50%;
-}
-input:checked + .slider {
-  background-color: #0284c7;
-}
-input:checked + .slider:before {
-  transform: translateX(20px);
-}
-.toggle-text {
-  font-size: 13px;
-  font-weight: 600;
-  color: #334155;
-}
-
-.input-time,
-.input-number,
-.input-date {
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  padding: 6px 10px;
-  font-size: 13px;
-  font-family: inherit;
-  color: #1e293b;
-  outline: none;
-  transition: border-color 0.15s;
-}
-.input-time:focus,
-.input-number:focus,
-.input-date:focus {
-  border-color: #0284c7;
-  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.15);
-}
-
-.input-unit-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.input-number {
-  width: 80px;
-}
-.input-unit {
-  font-size: 12px;
-  color: #64748b;
-}
-
-.section-action-row {
-  margin-top: 14px;
-  display: flex;
-  justify-content: flex-end;
-}
-.save-config-btn {
-  font-size: 13px;
-  padding: 7px 16px;
-}
-
-/* 手动拉取区块 */
-.manual-sync-box {
-  background: #f8fafc;
-  border-radius: 6px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.sync-mode-radios {
-  display: flex;
-  gap: 18px;
-}
-.radio-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: #334155;
-  cursor: pointer;
-}
-
-.specific-date-picker-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-}
-.picker-label {
-  font-size: 12px;
-  color: #475569;
-}
-
-.manual-btn-row {
-  display: flex;
-  justify-content: flex-start;
-}
-.manual-trigger-btn {
-  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-  color: #ffffff;
-  border: none;
-  padding: 8px 18px;
-  font-size: 13px;
-  font-weight: 600;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.manual-trigger-btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #0369a1 0%, #075985 100%);
-  transform: translateY(-1px);
-}
-.manual-trigger-btn:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-.btn-spinner {
-  width: 14px;
-  height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  border-top-color: #ffffff;
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-  display: inline-block;
-}
-
-/* 覆盖确认警示框 */
-.overwrite-confirm-box {
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 8px;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  animation: modalFadeIn 0.2s ease-out;
-}
-.confirm-alert-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.confirm-icon {
-  font-size: 16px;
-}
-.confirm-title {
-  font-size: 14px;
-  color: #92400e;
-  font-weight: 700;
-}
-.confirm-desc {
-  font-size: 13px;
-  color: #78350f;
-  line-height: 1.5;
-}
-.confirm-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 4px;
-}
-.btn-confirm-overwrite {
-  background: #dc2626;
-  color: #ffffff;
-  border: none;
-  font-weight: 600;
-  padding: 7px 14px;
-  border-radius: 6px;
-  font-size: 13px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-confirm-overwrite:hover:not(:disabled) {
-  background: #b91c1c;
-}
-.btn-cancel-overwrite {
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  color: #475569;
-  padding: 7px 14px;
-  border-radius: 6px;
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-cancel-overwrite:hover {
-  background: #f1f5f9;
-  color: #1e293b;
-}
-
-/* 反馈横幅 */
-.feedback-alert {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: 6px;
-  font-size: 13px;
-  animation: modalFadeIn 0.2s ease-out;
-}
-.alert-success {
-  background: #f0fdf4;
-  color: #166534;
-  border: 1px solid #bbf7d0;
-}
-.alert-warning {
-  background: #fffbeb;
-  color: #92400e;
-  border: 1px solid #fde68a;
-}
-.alert-error {
-  background: #fef2f2;
-  color: #991b1b;
-  border: 1px solid #fecaca;
-}
-
-.admin-modal-footer {
-  padding: 12px 20px;
-  background: #f8fafc;
-  border-top: 1px solid #e2e8f0;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-.footer-tip {
-  font-size: 11px;
-  color: #64748b;
-  line-height: 1.4;
 }
 </style>
 

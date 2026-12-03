@@ -1,3 +1,11 @@
+## 2026-12-03 优化电力现货电价图在手机窄屏模式下的响应式布局与防重叠 (`SpotElectricityView.vue`, `spotChartResponsive.js`, `spotPlantSalesChart.js`)
+- **`src/projects/daily_report_25_26/utils/spotChartResponsive.js`（新增）**：提供窄屏轴名缩写 `compactYAxisName()`、动态边距 `buildChartGrid()`、隐藏滑块详情 `buildChartDataZoom()`、按模式抽稀与 `hideOverlap` 的 `buildResponsiveXAxisLabel()` 及带 `grace: '10%'` 的 `buildResponsiveYAxis()`。
+- **`src/projects/daily_report_25_26/utils/spotPlantSalesChart.js`**：支持 `isMobile` 选项，窄屏下收紧双右轴 `offset: 42` / `grid.right: 84`、预留 `top: 72` 图例区并开启 `tooltip.confine = true`。
+- **`src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：四大模式图表接入响应式配置与极值胶囊紧凑化（柱状图窄屏隐藏极值标记）、断点变化自动重绘、图头徽标组与指标选择器自动换行并将移动端图表高度增至 `350px`（`spot-chart-responsive.test.mjs` 3/3 通过，`npm run build` 32.09s 通过）。
+
+## 2026-12-03 移除电力现货页重复的「⚙️ 系统控制选项」按钮与弹窗 (`SpotElectricityView.vue`)
+- **`src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：删除与全局管理中心 `SpotElectricitySyncPanel.vue` 重复的「系统控制选项」入口按钮、`showAdminControlModal` 弹窗、相关同步配置状态/函数及专属样式（精简 921 行），统一收口至全局管理中心「⚡ 电力现货数据获取」标签页管理；保留普通查询、导出及 `canImportBills` 日账单导入功能（`npm run build` 28.77s 通过）。
+
 ## 2026-12-03 为电力现货 `LIVE` 模式新增前端静默自动轮询与切回刷新 (`SpotElectricityView.vue`, `spotLivePolling.js`)
 - **`src/projects/daily_report_25_26/utils/spotLivePolling.js`（新增）**：实现 `createLiveAutoRefresher()` 自动刷新控制器（默认 30 秒轮询、10 秒切回标签页过期补刷、隐藏页签跳过与并发防重入）。
 - **`src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：在 `isCurrentDayLive` 为真时自动启用 `refreshLiveDataSilently()`，后台静默刷新 `meta`/`summary`/`points` 并同步重绘 ECharts（含实时最新点脉冲）及 KPI/明细表，同时在 `LIVE` 徽标旁展示可点击的「`自动更新 HH:MM:SS`」标签（`spot-live-autorefresh.test.mjs` 2/2 通过，`npm run build` 30.84s 通过）。

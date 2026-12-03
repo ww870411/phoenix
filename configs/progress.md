@@ -1,5 +1,29 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-03 优化电力现货电价图在手机窄屏模式下的布局与重叠问题 (`SpotElectricityView.vue`, `spotChartResponsive.js`, `spotPlantSalesChart.js`)
+- **缘由与背景**：在手机等窄屏（`<= 768px`）下查看电力现货市场数据页时，ECharts 电价图存在多处元素挤压重叠：顶部 Y 轴名称（`电价 (元/MWh)` / `价差 (元/MWh)` / `上网电量 (MWh)`）与顶部图例、最高值 `markPoint` 胶囊互相遮挡；底部 X 轴时间/日期刻度过密并与 `dataZoom` 滑块悬浮起止文字/最低值 `markPoint` 冲突；图头多枚徽标竖排占行、指标切换标签换行挤压。
+- **改动清单**：
+  - **`frontend/src/projects/daily_report_25_26/utils/spotChartResponsive.js`（新增）**：抽离响应式 ECharts 布局工具函数 `compactYAxisName()`（窄屏缩写 `元/MWh`、`价差`、`MWh`、`点数`、`天数`）、`buildChartGrid()`（动态拉大顶部/右侧边距）、`buildChartDataZoom()`（窄屏关闭 `showDetail` 悬浮标签）、`buildResponsiveXAxisLabel()`（单日/时段按 4 小时间隔抽稀、按日模式转 `MM-DD` 并全部启用 `hideOverlap: true`）与 `buildResponsiveYAxis()`（统一左右对齐与上下 `grace: '10%'` 留白）。
+  - **`frontend/src/projects/daily_report_25_26/utils/spotPlantSalesChart.js`**：新增 `isMobile` 响应式参数，在窄屏下将 `上网电量 (MWh)` 缩写为 `MWh`、双右轴偏移由 `66` 收窄为 `42`（`grid.right` 由 `125` 收窄为 `84`）、顶部预留 `72px` 图例空间、缩小图例尺寸并启用 `tooltip.confine = true` 防止提示框溢出屏幕。
+  - **`frontend/src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：
+    1. 全部 4 种图表模式（单日/连续、按日、按月、按时段）统一接入 `spotChartResponsive.js` 及 `tooltip.confine`；
+    2. 窄屏下压缩 `createMinMaxMarkPoint()` 胶囊尺寸与字号（`9px`）并隐藏柱状图次级极值标记，在视口宽度跨越 `768px` 断点时于 `handleResize()` 自动重绘；
+    3. 图表区增加 `.chart-meta-badges` 横向换行容器、`.chart-indicators-selector` 改为自适应多行换行显示、`.selector-label` 禁止折行、`.toolbar-right` 允许换行，并将移动端图表高度由 `300px` 提升至 `350px`。
+  - **`frontend/tests/spot-chart-responsive.test.mjs`（新增）**：验证窄屏轴标题缩写、双右轴边距、X 轴抽稀防重叠、`dataZoom` 隐藏详情与 `addPlantSalesToOption(..., { isMobile: true })` 行为。
+- **影响面与回滚**：仅优化 `SpotElectricityView.vue` 图表排版与 `<=768px` 窄屏渲染参数，桌面端展示口径保持不变；回滚时恢复上述三个文件即可。
+- **验证结果**：
+  - 前端单测：`node --test frontend/tests/spot-*.test.mjs`（26/27 通过，新增 `spot-chart-responsive.test.mjs` **3/3 通过**；`spot-plant-sales-chart.test.mjs` 第 16 项为既有正则提取多行表达式失败，与本次改动无关）；
+  - 前端构建：`docker exec phoenix_frontend npm run build`（**✓ built in 32.09s**，0 错误）。
+
+## 2026-12-03 移除电力现货市场数据页重复的「系统控制选项」入口与弹窗 (`SpotElectricityView.vue`)
+- **缘由与背景**：全局管理中心（`SpotElectricitySyncPanel.vue`）已提供完整的「电力现货数据获取」管理面板（涵盖发改委 `history` 与 ElecIQ `real` 双源地址配置、自动调度开关、每日启动时间、重试间隔、单日最大重试次数及手动拉取），而电力现货数据页（`SpotElectricityView.vue`）原有的「⚙️ 系统控制选项」按钮与弹窗仅暴露其精简子集，功能重复。
+- **改动清单**：
+  - **`frontend/src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：移除工具栏「⚙️ 系统控制选项」按钮、`showAdminControlModal` 模态框模板、未使用的同步 API 导入（`getSpotElectricitySyncConfig` / `saveSpotElectricitySyncConfig` / `manualSyncSpotElectricity`）、对应响应式状态与处理函数（`openAdminControlModal` / `fetchSyncConfig` / `handleSaveSyncConfig` / `handleManualSync` 等）及弹窗专属 CSS（共精简 921 行）；保留 `auth` 与 `canImportBills`（日账单导入权限判断）不变。
+- **影响面与回滚**：仅精简电力现货展示页重复的同步管理 UI，不影响全局管理中心「电力现货数据获取」标签页与后端同步调度；如需回滚，从 git 恢复对应按钮与弹窗代码即可。
+- **验证结果**：
+  - 前端单测：`node --test frontend/tests/spot-*.test.mjs`（23/24 通过，`spot-plant-sales-chart.test.mjs` 第 13 子测试为既有正则提取多行表达式失败，与本次改动无关）；
+  - 前端构建：`docker exec phoenix_frontend npm run build`（**✓ built in 28.77s**，0 错误）。
+
 ## 2026-12-03 修复电力现货 `LIVE` 模式前端不自动更新图与表问题 (`SpotElectricityView.vue`, `spotLivePolling.js`)
 - **缘由与背景**：`SpotElectricitySyncService` 后台已按配置周期（默认 15 分钟）从 ElecIQ 抓取最新 15 分钟日前/实时电价写入 PostgreSQL（日志可见点位从 40 点推进至 44 点），但前端 `SpotElectricityView.vue` 仅在首次挂载或用户手动切换筛选/点击「查询」时拉取接口，缺少 `LIVE` 模式自动轮询与切回标签页刷新机制，导致停留在页面时图表曲线、KPI 汇总卡与 15 分钟明细表不会自动更新。
 - **改动清单**：
