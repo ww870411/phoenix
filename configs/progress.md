@@ -1,5 +1,55 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-04 「会议排座助手 (`/projects/meeting_seating`)」新增可选自动保存开关（默认不开启） (`MeetingSeatingEntryView.vue`)
+- **缘由与背景**：此前页面在任意布局或座位修改后均无条件在 900ms 后自动覆写后端存档文件 `seating_profiles.json`；用户要求将自动保存改为可选功能，且默认不开启。
+- **改动清单**：
+  - **`frontend/src/projects/meeting_seating/pages/MeetingSeatingEntryView.vue`**：
+    1. 新增 `autoSaveEnabled = ref(false)`，在顶部存档控制条「保存存档」旁新增「自动保存」勾选开关（默认不勾选）；
+    2. 修改 `scheduleAutoSave()`：仅在 `autoSaveEnabled === true` 时才启动 900ms 防抖自动保存；默认关闭状态下仅标记 `saveState = 'dirty'`（顶部显示「有未保存更改（未开启自动保存）」且按钮标为 `保存存档 *`），由用户手动点击「保存存档」写入后端；
+    3. 新增 `onToggleAutoSave()`：关闭时立即取消待触发定时器，开启时若存在未保存更改立即同步一次；
+    4. 完善未开启自动保存时的防误丢/防误覆写保护：切换存档（`onSwitchProfile()`）遇未保存更改时弹窗确认并支持取消回退下拉框；新建存档不再静默覆盖旧存档未保存修改；注册 `beforeunload` 提示在存在未保存更改时阻止误关页面。
+- **验证结果**：
+  - 单元测试：`node --test frontend/src/projects/meeting_seating/tests/seatingLayout.test.mjs`（**4/4 通过**）；
+  - 前端构建：`docker exec phoenix_frontend npm run build`（**✓ built in 26.77s**，0 错误）。
+
+## 2026-12-04 新增「会议排座助手 (`/projects/meeting_seating`)」减少某排座位数时优先删除隐藏座位及人员逻辑 (`seatingLayout.js`, `MeetingSeatingEntryView.vue`, `seatingLayout.test.mjs`)
+- **缘由与背景**：用户在减少某排（组）座位总数时，若该排中存在已隐藏的座位，希望优先删除隐藏座位及其人员，避免误删仍在展示中的可见座位人员。
+- **改动清单**：
+  - **`frontend/src/projects/meeting_seating/utils/seatingLayout.js`**：新增 `shrinkRowSeats(seats, targetCount)`，在缩减座位数时先自后往前删除 `seat.hidden === true` 的隐藏座位，不足时再从末尾删除可见座位，并输出 `indexMap` 映射。
+  - **`frontend/src/projects/meeting_seating/pages/MeetingSeatingEntryView.vue`**：`resizeRow()` 接入 `shrinkRowSeats()` 与 `remapSeatAfterShrink()`，按实际拟删除座位（含隐藏座与可见尾座）给出准确二次确认提示（取消时恢复输入框显示原座位数），执行缩减后自动重映射 `selectedSeat`/`swapSource` 索引，新增座位时亦避免 `id` 碰撞。
+  - **`frontend/src/projects/meeting_seating/tests/seatingLayout.test.mjs`**：新增测试用例验证优先删隐藏座位、隐藏座位删尽后再删可见尾座及无隐藏座位直接删尾座行为。
+- **验证结果**：
+  - 单元测试：`node --test frontend/src/projects/meeting_seating/tests/seatingLayout.test.mjs`（**4/4 通过**）；
+  - 前端构建：`docker exec phoenix_frontend npm run build`（**✓ built in 27.84s**，0 错误）。
+
+## 2026-12-04 修复「会议排座助手 (`/projects/meeting_seating`)」隐藏已录入人员座位后无法找回与选中的问题 (`MeetingSeatingEntryView.vue`, `SeatingCanvas.vue`)
+- **缘由与背景**：用户在 `/projects/meeting_seating` 将某个已录入人员的座位隐藏（`隐藏此座`）后，因画布默认关闭「显示隐藏项（`showHiddenPreview`）」导致该座位立即从平面图中移除，且侧边栏无隐藏座位清单、顶部「已隐藏」统计也不可点击、搜索定位不自动开启预览，从而无法再次选中或恢复该座位。
+- **改动清单**：
+  - **`frontend/src/projects/meeting_seating/pages/MeetingSeatingEntryView.vue`**：
+    1. 新增计算属性 `hiddenSeatsList` 与 `ownHiddenCount`，在「03 · 座位编辑」下方展示「已隐藏座位（N）」清单（含排名称、编号、已录入姓名及「整排隐藏」标识），支持点击条目一键在平面图定位选中、单座「恢复」及「全部恢复单座」；
+    2. 将顶部画布栏「已隐藏」统计徽标升级为可点击按钮（`toggleShowHiddenPreview()`），点击即可一键在平面图显示/隐藏虚线轮廓；
+    3. 升级 `locateSeat()` 为异步定位：定位隐藏座位时自动开启 `showHiddenPreview`、移动端自动切至 `seat` 页签并在 `nextTick()` 后滚动居中且聚焦输入框；在「04 · 批量排座与查找」搜索结果中为隐藏座位追加 `[已隐藏]` 标记。
+  - **`frontend/src/projects/meeting_seating/components/SeatingCanvas.vue`**：优化隐藏座位幽灵态样式（`.is-hidden-ghost` 提升至 `opacity: 0.62` 搭配琥珀色虚线框），即便未开启「显示座位编号」也固定展示「已隐藏」标识，并放行隐藏座位的点击选中事件。
+- **影响面与回滚**：仅修改前端 `meeting_seating` 视图与画布组件，不改变存档 JSON 结构与打印过滤逻辑（打印态 `isPrinting` 下仍隐藏全部隐藏座位）；回滚仅需还原上述两个文件。
+- **验证结果**：
+  - 单元测试：`node --test frontend/src/projects/meeting_seating/tests/seatingLayout.test.mjs`（**3/3 通过**）；
+  - 前端构建：`docker exec phoenix_frontend npm run build`（**✓ built in 27.02s**，0 错误）。
+
+## 2026-12-04 修复供暖期指标竞赛「指标评分测算台」北海热电厂遗漏「北海水炉」口径导致数据有误 (`competition_service.py`, `test_competition_service.py`)
+- **缘由与背景**：用户在 `/projects/monthly_data_show/competition` 的「指标评分测算台」反馈「北海热电厂」数据有误。排查发现 `monthly_data_show` 中北海热电厂由 `北海`（热电联产）与 `北海水炉`（纯供热锅炉）两部分组成，而原 `competition_service.py` 仅映射 `BeiHai -> "北海"`，遗漏了 `北海水炉`，导致 2026-11 北海热电厂耗标煤总量（计划 `25,130.24` / 实际 `21,837.73`，漏计水炉 `4,904.55` / `15,018.95`）、厂内水耗量（`101,743.20` / `51,023.00`，漏计水炉 `1,459.17` / `5,795.00`）及全厂热效率（`82.05%` / `77.05%`）严重失真（核对 `2026-02` 考评意见报告亦验证 `北海 + 北海水炉` 为官方竞赛口径）。
+- **改动清单**：
+  - **`backend/projects/monthly_data_show/services/competition_service.py`**：
+    1. 在 `get_auto_fetch_competition_data()` 调用月报公式计算引擎 `query_month_data_show` 时，新增 `companies=["北海", "北海水炉"]`、`aggregate_companies=True`（并限定 `report_month_from/to`）的聚合请求，将 `耗标煤总量`、`电厂耗水量` 与公式指标 `全厂热效率` 按双口径合并计算存入 `monthly_engine_map[("北海热电厂", item, type)]`；
+    2. 在 `get_monthly_val()` 中针对 `"北海"` 优先读取 `"北海热电厂"` 聚合结果，离线/单测兜底时自动对底表 `"北海"` 与 `"北海水炉"` 求和；同步更新 `_monthly_source_label()`，合并取数时来源标签清晰标注 `月报表 (北海+北海水炉)`。
+  - **`backend/projects/monthly_data_show/tests/test_competition_service.py`**：新增 `test_beihai_merges_cogeneration_and_water_boiler`，验证计算引擎双口径聚合路径与底表兜底求和路径。
+- **影响面与回滚**：仅修正 `monthly_data_show` 竞赛自动取数服务对 `BeiHai` 的月报取数口径，不影响其他 6 家单位、电力现货电价逻辑或前端代码；若页面曾保存过旧草稿/数据库记录，可在页面点击「⚡ 从系统自动取数」或「重置」刷新（回滚仅需还原上述两个文件）。
+- **验证结果**：
+  - 单元测试：`python -m pytest backend/projects/monthly_data_show/tests -v`（**11 passed**）；
+  - 容器实库验证（`phoenix_backend`）：
+    - `2026-11` 北海热电厂：`耗标煤总量` `30,034.79` / `36,856.68` 吨，`厂内水耗量` `103,202.37` / `56,818.00` 吨，`全厂热效率` `83.56%` / `83.01%`；
+    - `2026-12` 北海热电厂：`耗标煤总量` 计划 `58,125.58` 吨，`厂内水耗量` 计划 `107,940.16` 吨，`全厂热效率` 计划 `83.86%`（实际值保持 `null`）；
+    - `2026-02` 北海热电厂：`耗标煤总量` `63,165.00` / `50,038.06` 吨，`厂内水耗量` `118,271.00` / `80,013.00` 吨，`全厂热效率` `83.58%` / `85.57%`（与历史考评报告 `22.00` 满分一致）。
+
 ## 2026-12-03 优化电力现货电价图在手机窄屏模式下的布局与重叠问题 (`SpotElectricityView.vue`, `spotChartResponsive.js`, `spotPlantSalesChart.js`)
 - **缘由与背景**：在手机等窄屏（`<= 768px`）下查看电力现货市场数据页时，ECharts 电价图存在多处元素挤压重叠：顶部 Y 轴名称（`电价 (元/MWh)` / `价差 (元/MWh)` / `上网电量 (MWh)`）与顶部图例、最高值 `markPoint` 胶囊互相遮挡；底部 X 轴时间/日期刻度过密并与 `dataZoom` 滑块悬浮起止文字/最低值 `markPoint` 冲突；图头多枚徽标竖排占行、指标切换标签换行挤压。
 - **改动清单**：

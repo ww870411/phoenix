@@ -475,6 +475,50 @@ export function computeRoomScene(layout, showHidden = false) {
 }
 
 /**
+ * 缩减单排座位数组：优先删除已隐藏座位（按自后往前顺序），不足时再从末尾删除可见座位。
+ * 返回缩减后的座位数组、被删除的座位列表及原索引到新索引的映射（被删为 -1）。
+ */
+export function shrinkRowSeats(seats, targetCount) {
+  const list = Array.isArray(seats) ? seats : []
+  const count = Math.max(0, Math.floor(Number(targetCount) || 0))
+  if (count >= list.length) {
+    return {
+      nextSeats: list.slice(),
+      removedSeats: [],
+      indexMap: list.map((_, idx) => idx),
+    }
+  }
+
+  const removeCount = list.length - count
+  const removeIndices = new Set()
+
+  for (let i = list.length - 1; i >= 0 && removeIndices.size < removeCount; i -= 1) {
+    if (list[i]?.hidden) {
+      removeIndices.add(i)
+    }
+  }
+  for (let i = list.length - 1; i >= 0 && removeIndices.size < removeCount; i -= 1) {
+    if (!removeIndices.has(i)) {
+      removeIndices.add(i)
+    }
+  }
+
+  const nextSeats = []
+  const removedSeats = []
+  const indexMap = new Array(list.length).fill(-1)
+  list.forEach((seat, idx) => {
+    if (removeIndices.has(idx)) {
+      removedSeats.push(seat)
+    } else {
+      indexMap[idx] = nextSeats.length
+      nextSeats.push(seat)
+    }
+  })
+
+  return { nextSeats, removedSeats, indexMap }
+}
+
+/**
  * 仅初始化排座名单：清空全部座位姓名，保留当前各边/排座位数、花盆位置与隐藏状态
  */
 export function resetSeatingNames(currentLayout) {

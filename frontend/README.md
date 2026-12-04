@@ -1,3 +1,14 @@
+## 2026-12-04 「会议排座助手」新增可选自动保存开关（默认不开启） (`MeetingSeatingEntryView.vue`)
+- **`src/projects/meeting_seating/pages/MeetingSeatingEntryView.vue`**：新增 `autoSaveEnabled = ref(false)` 与控制条「自动保存」复选框（默认不开启）；关闭状态下修改仅标示 `saveState = 'dirty'` 与 `保存存档 *` 需手动保存，切换存档增加确认与下拉回退保护，并增加 `beforeunload` 离开提醒；开启时恢复 900ms 防抖自动写入，切换开启瞬间若有未保存更改会立即同步（`seatingLayout.test.mjs` 4/4 通过，`npm run build` 26.77s 通过）。
+
+## 2026-12-04 「会议排座助手」减少排座位数时优先删除隐藏座位及人员 (`seatingLayout.js`, `MeetingSeatingEntryView.vue`, `seatingLayout.test.mjs`)
+- **`src/projects/meeting_seating/utils/seatingLayout.js`**：新增 `shrinkRowSeats(seats, targetCount)`，缩减座位时优先自后往前移除 `hidden` 座位，不足再移除可见尾座，并返回 `indexMap`。
+- **`src/projects/meeting_seating/pages/MeetingSeatingEntryView.vue`**：`resizeRow()` 接入 `shrinkRowSeats()` 与 `remapSeatAfterShrink()`，按实际将被删的隐藏/可见座位给出二次确认，取消时同步回退数字框，删除后重映射 `selectedSeat` / `swapSource` 并防新增座位 `id` 重复（`seatingLayout.test.mjs` 4/4 通过，`npm run build` 27.84s 通过）。
+
+## 2026-12-04 修复「会议排座助手」隐藏已录入人员座位后无法找回与选中的问题 (`MeetingSeatingEntryView.vue`, `SeatingCanvas.vue`)
+- **`src/projects/meeting_seating/pages/MeetingSeatingEntryView.vue`**：新增 `hiddenSeatsList` / `ownHiddenCount` 与「03 · 座位编辑」内「已隐藏座位」管理列表（支持点击定位选中、单座/整排恢复及「全部恢复单座」）；将顶部「已隐藏」统计升级为切换画布隐藏预览的交互按钮（`toggleShowHiddenPreview()`）；搜索结果标注 `[已隐藏]` 且 `locateSeat()` 在定位隐藏座位时自动开启 `showHiddenPreview`、等待 `nextTick()` 后滚动并聚焦输入。
+- **`src/projects/meeting_seating/components/SeatingCanvas.vue`**：在预览态下为 `.is-hidden-ghost` 采用琥珀色虚线框与 `0.62` 透明度、默认显示「已隐藏」标签，并确保点击隐藏座位稳定触发 `select-seat`（`seatingLayout.test.mjs` 3/3 通过，`npm run build` 27.02s 通过）。
+
 ## 2026-12-03 优化电力现货电价图在手机窄屏模式下的响应式布局与防重叠 (`SpotElectricityView.vue`, `spotChartResponsive.js`, `spotPlantSalesChart.js`)
 - **`src/projects/daily_report_25_26/utils/spotChartResponsive.js`（新增）**：提供窄屏轴名缩写 `compactYAxisName()`、动态边距 `buildChartGrid()`、隐藏滑块详情 `buildChartDataZoom()`、按模式抽稀与 `hideOverlap` 的 `buildResponsiveXAxisLabel()` 及带 `grace: '10%'` 的 `buildResponsiveYAxis()`。
 - **`src/projects/daily_report_25_26/utils/spotPlantSalesChart.js`**：支持 `isMobile` 选项，窄屏下收紧双右轴 `offset: 42` / `grid.right: 84`、预留 `top: 72` 图例区并开启 `tooltip.confine = true`。

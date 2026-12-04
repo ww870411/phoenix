@@ -7,6 +7,7 @@ import {
   normalizeOrMigrateLayout,
   resetRoomLayout,
   resetSeatingNames,
+  shrinkRowSeats,
 } from '../utils/seatingLayout.js'
 
 test('默认按边设置座位数：共61席且左右竖边略长于上下横边、双侧窗户、左上设备室与右上外开门', () => {
@@ -124,4 +125,54 @@ test('支持初始化排座、初始化布局（保留/清空姓名）及旧版 
 
   const keptMeta = resetRoomLayout(migrated, { preserveNames: true })
   assert.equal(keptMeta.emptySeatDisplay, 'blank')
+})
+
+test('减少某排座位数时优先删除隐藏座位及人员，再从末尾删除可见座位', () => {
+  const seats = [
+    { id: 'A-1', name: '甲', hidden: false },
+    { id: 'A-2', name: '乙(藏)', hidden: true },
+    { id: 'A-3', name: '丙', hidden: false },
+    { id: 'A-4', name: '丁(藏)', hidden: true },
+    { id: 'A-5', name: '戊', hidden: false },
+  ]
+
+  // 减 1 个：优先删靠后的隐藏座位 A-4
+  const step1 = shrinkRowSeats(seats, 4)
+  assert.deepEqual(
+    step1.nextSeats.map((s) => s.id),
+    ['A-1', 'A-2', 'A-3', 'A-5'],
+  )
+  assert.deepEqual(
+    step1.removedSeats.map((s) => s.id),
+    ['A-4'],
+  )
+  assert.deepEqual(step1.indexMap, [0, 1, 2, -1, 3])
+
+  // 减 3 个：先删完 2 个隐藏座位 (A-4, A-2)，再删末尾可见座位 (A-5)
+  const step2 = shrinkRowSeats(seats, 2)
+  assert.deepEqual(
+    step2.nextSeats.map((s) => s.id),
+    ['A-1', 'A-3'],
+  )
+  assert.deepEqual(
+    step2.removedSeats.map((s) => s.id),
+    ['A-2', 'A-4', 'A-5'],
+  )
+  assert.deepEqual(step2.indexMap, [0, -1, 1, -1, -1])
+
+  // 无隐藏座位时直接从末尾删除
+  const visibleOnly = [
+    { id: 'B-1', name: '一', hidden: false },
+    { id: 'B-2', name: '二', hidden: false },
+    { id: 'B-3', name: '三', hidden: false },
+  ]
+  const step3 = shrinkRowSeats(visibleOnly, 2)
+  assert.deepEqual(
+    step3.nextSeats.map((s) => s.id),
+    ['B-1', 'B-2'],
+  )
+  assert.deepEqual(
+    step3.removedSeats.map((s) => s.id),
+    ['B-3'],
+  )
 })

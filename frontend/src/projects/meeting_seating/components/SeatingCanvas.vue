@@ -476,7 +476,7 @@
           <text
             v-if="seat.displayName"
             :x="mxPoint(seat.x + seat.w / 2)"
-            :y="seat.y + (layout.numbers ? Math.round(seat.h * 0.4) : Math.round(seat.h * 0.52))"
+            :y="seat.y + ((layout.numbers || seat.effectiveHidden) ? Math.round(seat.h * 0.4) : Math.round(seat.h * 0.52))"
             text-anchor="middle"
             dominant-baseline="middle"
             class="seatname"
@@ -487,14 +487,14 @@
             {{ seat.displayName }}
           </text>
           <text
-            v-if="layout.numbers"
+            v-if="layout.numbers || seat.effectiveHidden"
             :x="mxPoint(seat.x + seat.w / 2)"
             :y="seat.y + Math.round(seat.h * 0.77)"
             text-anchor="middle"
             dominant-baseline="middle"
             class="seatno"
           >
-            {{ seat.effectiveHidden ? '隐藏' : seat.code }}
+            {{ seat.effectiveHidden ? '已隐藏' : seat.code }}
           </text>
           <title>{{ seat.rowLabel }} {{ seat.code }} {{ seat.name || '空座' }}</title>
         </g>
@@ -820,7 +820,7 @@ function onSvgPointerCancel() {
 }
 
 function onSeatClick(seat) {
-  if (dragState.value && dragState.value.moved) return
+  if (dragState.value && dragState.value.moved && !seat.effectiveHidden) return
   emit('select-seat', { rowId: seat.rowId, seatIdx: seat.seatIdx })
 }
 </script>
@@ -935,12 +935,28 @@ function onSeatClick(seat) {
 }
 
 .is-hidden-ghost {
-  opacity: 0.35;
+  opacity: 0.62;
 }
 
 .is-hidden-ghost .tableShape,
 .is-hidden-ghost .seatbox {
   stroke-dasharray: 4 3;
+}
+
+.seat.is-hidden-ghost .seatbox {
+  fill: #fef3c7;
+  stroke: #b45309;
+}
+
+.seat.is-hidden-ghost .seatno {
+  fill: #92400e;
+  font-weight: 600;
+}
+
+.seat.is-hidden-ghost.selected .seatbox,
+.seat.is-hidden-ghost:focus .seatbox {
+  stroke: #ca8b23;
+  stroke-width: 2.8;
 }
 
 .mono .fronttag {

@@ -1,3 +1,7 @@
+## 2026-12-04 修复供暖期指标竞赛「北海热电厂」月报自动取数遗漏「北海水炉」口径 (`competition_service.py`, `test_competition_service.py`)
+- **`projects/monthly_data_show/services/competition_service.py`**：`get_auto_fetch_competition_data()` 新增对 `["北海", "北海水炉"]` 调用 `query_month_data_show(..., aggregate_companies=True)`，按合并口径提取 `耗标煤总量`、`电厂耗水量` 并重算 `全厂热效率`；`get_monthly_val()` 对 `"北海"` 优先读取聚合口径并保留底表 `"北海"+"北海水炉"` 兜底求和逻辑；`_monthly_source_label()` 同步标注 `月报表 (北海+北海水炉)`。
+- **`projects/monthly_data_show/tests/test_competition_service.py`**：新增 `test_beihai_merges_cogeneration_and_water_boiler`，验证双口径聚合与底表求和兜底（`monthly_data_show/tests` 共 `11 passed`）。
+
 ## 2026-12-03 增强 `smart_heating_platform` 事实表/字典表自愈初始化以自动补齐缺失序列、主键与唯一约束 (`db_schema.py`, `test_db_schema.py`)
 - **`projects/smart_heating_platform/services/db_schema.py`**：在 `ensure_smart_heating_fact_tables()` 执行 `smart_heating_platform_fact_init.sql` 后新增 `_repair_smart_heating_schema()`（基于 `_TABLE_SPECS` 覆盖全 schema 20 张表），自动检测并补齐已存在表缺失的 `SERIAL`/`BIGSERIAL` 自增序列及 `DEFAULT nextval(...)`（同步推进至 `MAX(pk)+1`）、`PRIMARY KEY` 与 `ON CONFLICT` 依赖的 `UNIQUE` 约束，修复 `fact_collector_run.run_id` 空值报错与后续写入冲突问题。
 - **`projects/smart_heating_platform/tests/test_db_schema.py`（新增）**：覆盖自增序列缺失绑定、落后序列推进、主键与唯一约束幂等补齐单测（`smart_heating_platform/tests` 共 `29 passed`）。

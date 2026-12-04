@@ -297,3 +297,75 @@ def test_save_invalid_status_rejected_and_season_summary_distinguishes_final():
     assert beihai_nov["extraReward"] == 5000.0
     assert beihai_nov["reward"] == 75000.0
 
+
+def test_beihai_merges_cogeneration_and_water_boiler():
+    """北海热电厂需合并“北海”（联产）与“北海水炉”双口径，全厂热效率同步按聚合后口径重算。"""
+    fake_responses = {
+        "monthly": [
+            ("北海", "耗标煤总量", "吨", "plan", 25130.24),
+            ("北海", "耗标煤总量", "吨", "real", 21837.73),
+            ("北海水炉", "耗标煤总量", "吨", "plan", 4904.55),
+            ("北海水炉", "耗标煤总量", "吨", "real", 15018.95),
+            ("北海", "电厂耗水量", "吨", "plan", 101743.20),
+            ("北海", "电厂耗水量", "吨", "real", 51023.00),
+            ("北海水炉", "电厂耗水量", "吨", "plan", 1459.17),
+            ("北海水炉", "电厂耗水量", "吨", "real", 5795.00),
+        ],
+        "complaints": [],
+        "area": [],
+        "spot_rt": [(175.02, date(2026, 11, 30))],
+        "spot_beihai": [(20806.0, 100.0, date(2026, 11, 27))],
+        "spot_xianghai": [(19879.0, 100.0, date(2026, 11, 27))],
+    }
+
+    def _mock_engine(req):
+        if getattr(req, "aggregate_companies", False):
+            assert req.companies == ["北海", "北海水炉"]
+            return SimpleNamespace(
+                rows=[
+                    {"company": "聚合口径", "item": "耗标煤总量", "type": "plan", "value": 30034.79},
+                    {"company": "聚合口径", "item": "耗标煤总量", "type": "real", "value": 36856.68},
+                    {"company": "聚合口径", "item": "电厂耗水量", "type": "plan", "value": 103202.37},
+                    {"company": "聚合口径", "item": "电厂耗水量", "type": "real", "value": 56818.00},
+                    {"company": "聚合口径", "item": "全厂热效率", "type": "plan", "value": 0.8356},
+                    {"company": "聚合口径", "item": "全厂热效率", "type": "real", "value": 0.8301},
+                ]
+            )
+        return SimpleNamespace(
+            rows=[
+                {"company": "北海", "item": "全厂热效率", "type": "plan", "value": 0.8205},
+                {"company": "北海", "item": "全厂热效率", "type": "real", "value": 0.7705},
+            ]
+        )
+
+    with (
+        patch.object(competition_service, "SessionLocal", return_value=_FakeSession(fake_responses)),
+        patch("backend.projects.monthly_data_show.api.workspace.query_month_data_show", side_effect=_mock_engine),
+    ):
+        res = competition_service.get_auto_fetch_competition_data("2026-11")
+
+    beihai = res["units"]["BeiHai"]
+    assert beihai["coal_consumption"]["targetValue"] == 30034.79
+    assert beihai["coal_consumption"]["actualValue"] == 36856.68
+    assert beihai["water_consumption"]["targetValue"] == 103202.37
+    assert beihai["water_consumption"]["actualValue"] == 56818.0
+    assert beihai["heat_efficiency"]["targetValue"] == 83.56
+    assert beihai["heat_efficiency"]["actualValue"] == 83.01
+    assert "北海+北海水炉" in beihai["coal_consumption"]["source"]
+
+    # 引擎未返回聚合行时，底表兜底也应自动求和 北海 + 北海水炉
+    with (
+        patch.object(competition_service, "SessionLocal", return_value=_FakeSession(fake_responses)),
+        patch(
+            "backend.projects.monthly_data_show.api.workspace.query_month_data_show",
+            return_value=SimpleNamespace(rows=[]),
+        ),
+    ):
+        fallback_res = competition_service.get_auto_fetch_competition_data("2026-11")
+
+    fb_beihai = fallback_res["units"]["BeiHai"]
+    assert fb_beihai["coal_consumption"]["targetValue"] == 30034.79
+    assert fb_beihai["coal_consumption"]["actualValue"] == 36856.68
+    assert fb_beihai["water_consumption"]["targetValue"] == 103202.37
+    assert fb_beihai["water_consumption"]["actualValue"] == 56818.0
+

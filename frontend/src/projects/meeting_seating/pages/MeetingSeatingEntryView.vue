@@ -48,7 +48,7 @@
               class="profile-select"
               :value="activeProfileId"
               :disabled="profileBusy"
-              @change="onSwitchProfile($event.target.value)"
+              @change="onSwitchProfile($event.target.value, $event.target)"
             >
               <option v-for="p in profiles" :key="p.id" :value="p.id">
                 {{ p.name }}（{{ p.summary?.assigned_seats ?? 0 }}/{{ p.summary?.total_seats ?? 0 }}席）
@@ -57,8 +57,16 @@
           </div>
 
           <div class="profile-btn-group">
+            <label
+              class="checkline autosave-toggle"
+              :class="{ 'is-enabled': autoSaveEnabled }"
+              title="默认关闭（需手动点击保存存档）；开启后停止编辑约 0.9 秒自动同步至当前存档"
+            >
+              <input v-model="autoSaveEnabled" type="checkbox" @change="onToggleAutoSave" />
+              <span>自动保存</span>
+            </label>
             <button type="button" class="btn sm primary" :disabled="profileBusy || !activeProfileId" @click="saveCurrentProfile(true)">
-              保存存档
+              {{ saveState === 'dirty' ? '保存存档 *' : '保存存档' }}
             </button>
             <button type="button" class="btn sm" :disabled="profileBusy" @click="openProfileModal('create')">
               ＋新建存档
@@ -242,7 +250,7 @@
                   max="24"
                   :value="r.seats.length"
                   :aria-label="`${r.label}座位数`"
-                  @change="resizeRow(r.id, $event.target.value)"
+                  @change="resizeRow(r.id, $event.target.value, $event.target)"
                 />
                 <button type="button" class="btn xxs" :disabled="r.seats.length >= 24" @click="resizeRow(r.id, r.seats.length + 1)">
                   +
@@ -343,6 +351,46 @@
               <button type="button" class="btn sm warn grow" @click="initSeatingOnly">初始化排座（清空名单）</button>
             </div>
             <p class="hint">桌面端可直接拖动两个座位互换人员（含空座）；拖动花盆可调整花盆位置。</p>
+
+            <div v-if="hiddenSeatsList.length" class="sub-box hidden-seats-box">
+              <div class="sub-box-title">
+                <span>已隐藏座位（{{ hiddenSeatsList.length }}）</span>
+                <button
+                  v-if="ownHiddenCount > 0"
+                  type="button"
+                  class="btn xxs"
+                  @click="restoreAllOwnHiddenSeats"
+                >
+                  全部恢复单座
+                </button>
+              </div>
+              <div class="hidden-seats-list">
+                <div
+                  v-for="item in hiddenSeatsList"
+                  :key="`hid-${item.rowId}-${item.seatIdx}`"
+                  class="hidden-seat-item"
+                  :class="{ active: selectedSeat?.rowId === item.rowId && selectedSeat?.seatIdx === item.seatIdx }"
+                >
+                  <button
+                    type="button"
+                    class="hidden-seat-loc"
+                    title="在平面图中显示并选中此座位"
+                    @click="locateSeat(item)"
+                  >
+                    <span class="hidden-seat-main">{{ item.rowLabel }} · {{ item.code }}</span>
+                    <span class="hidden-seat-name">{{ item.name.trim() || '空座' }}</span>
+                    <span v-if="item.rowHidden" class="hidden-seat-tag">整排隐藏</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn xxs warn"
+                    @click="restoreHiddenSeat(item)"
+                  >
+                    {{ item.rowHidden && !item.ownHidden ? '恢复整排' : '恢复' }}
+                  </button>
+                </div>
+              </div>
+            </div>
           </section>
 
           <!-- Tab 4: 批量排座、搜索与参考 -->
@@ -376,7 +424,7 @@
                   class="found-btn"
                   @click="locateSeat(m)"
                 >
-                  {{ m.name || '空座' }} · {{ m.rowLabel }} {{ m.code }}
+                  {{ m.name || '空座' }} · {{ m.rowLabel }} {{ m.code }}{{ m.hidden ? ' [已隐藏]' : '' }}
                 </button>
               </div>
             </div>
@@ -412,9 +460,16 @@
               <div class="stat"><b>{{ stats.totalSeats }}</b><span>总座位</span></div>
               <div class="stat"><b>{{ stats.assignedSeats }}</b><span>已安排</span></div>
               <div class="stat"><b>{{ stats.emptySeats }}</b><span>空座</span></div>
-              <div v-if="stats.hiddenCount > 0" class="stat muted-stat">
-                <b>{{ stats.hiddenCount }}</b><span>已隐藏</span>
-              </div>
+              <button
+                v-if="stats.hiddenCount > 0"
+                type="button"
+                class="stat muted-stat stat-btn"
+                :class="{ 'is-active': layout.showHiddenPreview }"
+                title="点击切换在平面图中显示/隐藏已隐藏座位"
+                @click="toggleShowHiddenPreview"
+              >
+                <b>{{ stats.hiddenCount }}</b><span>已隐藏{{ layout.showHiddenPreview ? '（预览中）' : '' }}</span>
+              </button>
             </div>
 
             <div class="stage-controls">
@@ -610,6 +665,7 @@ import {
   normalizeOrMigrateLayout,
   resetRoomLayout,
   resetSeatingNames,
+  shrinkRowSeats,
 } from '../utils/seatingLayout'
 
 const router = useRouter()
@@ -632,6 +688,7 @@ const layout = ref(buildDefaultLayout())
 const profiles = ref([])
 const activeProfileId = ref('')
 const profileBusy = ref(false)
+const autoSaveEnabled = ref(false)
 const saveState = ref('saved')
 const saveError = ref('')
 
@@ -749,7 +806,9 @@ watch(
 const saveStateClass = computed(() => `state-${saveState.value}`)
 const saveStateText = computed(() => {
   if (saveState.value === 'saving') return '正在写入配置文件…'
-  if (saveState.value === 'dirty') return '有未保存更改'
+  if (saveState.value === 'dirty') {
+    return autoSaveEnabled.value ? '有未保存更改（即将自动保存…）' : '有未保存更改（未开启自动保存）'
+  }
   if (saveState.value === 'error') return `保存失败：${saveError.value || '请重试'}`
   return '已同步至配置文件'
 })
@@ -827,6 +886,9 @@ const searchMatches = computed(() => {
   )
 })
 
+const hiddenSeatsList = computed(() => fullCatalog.value.list.filter((s) => s.hidden))
+const ownHiddenCount = computed(() => hiddenSeatsList.value.filter((s) => s.ownHidden).length)
+
 function pushHistory(snapshot) {
   history.value.push(snapshot)
   if (history.value.length > 80) history.value.shift()
@@ -835,10 +897,32 @@ function pushHistory(snapshot) {
 
 function scheduleAutoSave() {
   saveState.value = 'dirty'
-  if (autoSaveTimer) clearTimeout(autoSaveTimer)
+  if (autoSaveTimer) {
+    clearTimeout(autoSaveTimer)
+    autoSaveTimer = null
+  }
+  if (!autoSaveEnabled.value) return
   autoSaveTimer = setTimeout(() => {
     saveCurrentProfile(false)
   }, 900)
+}
+
+function onToggleAutoSave() {
+  if (autoSaveEnabled.value) {
+    if (saveState.value === 'dirty') {
+      saveCurrentProfile(false)
+    }
+    noticeText.value = '已开启自动保存（停止操作约 0.9 秒将自动同步至配置文件）'
+  } else {
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer)
+      autoSaveTimer = null
+    }
+    noticeText.value =
+      saveState.value === 'dirty'
+        ? '已关闭自动保存（当前有未保存更改，请记得点击「保存存档」）'
+        : '已关闭自动保存（默认手动点击「保存存档」保存）'
+  }
 }
 
 function mutateLayout(mutator) {
@@ -913,10 +997,15 @@ async function saveCurrentProfile(showTip = false) {
   }
 }
 
-async function onSwitchProfile(targetId) {
+async function onSwitchProfile(targetId, selectEl = null) {
   if (!targetId || targetId === activeProfileId.value) return
   if (saveState.value === 'dirty') {
-    await saveCurrentProfile(false)
+    if (autoSaveEnabled.value) {
+      await saveCurrentProfile(false)
+    } else if (!window.confirm('当前存档有未保存的更改，确定放弃未保存更改并切换存档吗？')) {
+      if (selectEl) selectEl.value = activeProfileId.value
+      return
+    }
   }
   profileBusy.value = true
   try {
@@ -958,7 +1047,7 @@ async function submitProfileModal() {
   profileBusy.value = true
   try {
     if (profileModal.value.mode === 'create') {
-      if (saveState.value === 'dirty') {
+      if (saveState.value === 'dirty' && autoSaveEnabled.value) {
         await saveCurrentProfile(false)
       }
       const initialLayout =
@@ -1012,27 +1101,61 @@ async function handleDeleteProfile() {
   }
 }
 
-function resizeRow(rowId, rawCount) {
+function remapSeatAfterShrink(seatRef, rowId, indexMap) {
+  if (!seatRef || seatRef.rowId !== rowId) return seatRef
+  const mappedIdx = indexMap[seatRef.seatIdx]
+  return mappedIdx >= 0 ? { rowId, seatIdx: mappedIdx } : null
+}
+
+function resizeRow(rowId, rawCount, inputEl = null) {
   const row = layout.value.rows.find((r) => r.id === rowId)
   if (!row) return
   const n = clampInt(rawCount, 0, 24)
-  if (
-    n < row.seats.length &&
-    row.seats.slice(n).some((s) => s.name.trim()) &&
-    !window.confirm(`减少座位将清除末尾 ${row.seats.length - n} 个座位及其中姓名，继续？`)
-  ) {
-    return
+  let shrinkPlan = null
+  if (n < row.seats.length) {
+    shrinkPlan = shrinkRowSeats(row.seats, n)
+    const hasNamedRemoved = shrinkPlan.removedSeats.some((s) => String(s?.name || '').trim())
+    if (hasNamedRemoved) {
+      const hiddenRemovedCount = shrinkPlan.removedSeats.filter((s) => s?.hidden).length
+      const visibleRemovedCount = shrinkPlan.removedSeats.length - hiddenRemovedCount
+      let confirmMsg = `减少座位将清除末尾 ${shrinkPlan.removedSeats.length} 个座位及其中姓名，继续？`
+      if (hiddenRemovedCount > 0 && visibleRemovedCount === 0) {
+        confirmMsg = `减少座位将优先删除 ${hiddenRemovedCount} 个隐藏座位及其中姓名，继续？`
+      } else if (hiddenRemovedCount > 0 && visibleRemovedCount > 0) {
+        confirmMsg = `减少座位将优先删除 ${hiddenRemovedCount} 个隐藏座位及末尾 ${visibleRemovedCount} 个可见座位（含已录入姓名），继续？`
+      }
+      if (!window.confirm(confirmMsg)) {
+        if (inputEl) inputEl.value = String(row.seats.length)
+        return
+      }
+    }
   }
   mutateLayout((d) => {
     const target = d.rows.find((r) => r.id === rowId)
     if (!target) return
-    while (target.seats.length < n) {
-      target.seats.push({ id: `${target.id}-${target.seats.length + 1}`, name: '', hidden: false })
-    }
-    if (target.seats.length > n) {
-      target.seats.length = n
+    if (target.seats.length < n) {
+      const existingIds = new Set(target.seats.map((s) => s.id))
+      let seq = target.seats.length + 1
+      while (target.seats.length < n) {
+        while (existingIds.has(`${target.id}-${seq}`)) seq += 1
+        const nextId = `${target.id}-${seq}`
+        existingIds.add(nextId)
+        target.seats.push({ id: nextId, name: '', hidden: false })
+        seq += 1
+      }
+    } else if (target.seats.length > n) {
+      const res = shrinkRowSeats(target.seats, n)
+      target.seats = res.nextSeats
     }
   })
+  if (shrinkPlan) {
+    selectedSeat.value = remapSeatAfterShrink(selectedSeat.value, rowId, shrinkPlan.indexMap)
+    swapSource.value = remapSeatAfterShrink(swapSource.value, rowId, shrinkPlan.indexMap)
+    const hiddenRemovedCount = shrinkPlan.removedSeats.filter((s) => s?.hidden).length
+    if (hiddenRemovedCount > 0) {
+      noticeText.value = `已减少 ${row.label} 座位数，并优先删除 ${hiddenRemovedCount} 个隐藏座位`
+    }
+  }
 }
 
 function openRowRenameModal(row) {
@@ -1210,13 +1333,54 @@ function toggleSwapMode() {
 function toggleSelectedSeatHidden() {
   if (!selectedSeat.value) return
   const { rowId, seatIdx } = selectedSeat.value
+  let nextHidden = false
   mutateLayout((d) => {
     const row = d.rows.find((r) => r.id === rowId)
     if (row?.seats?.[seatIdx]) {
       row.seats[seatIdx].hidden = !row.seats[seatIdx].hidden
+      nextHidden = row.seats[seatIdx].hidden
     }
   })
-  noticeText.value = '已切换该座位显隐状态'
+  noticeText.value = nextHidden
+    ? '已隐藏该座位（可在「03 · 座位编辑」已隐藏列表或点击「已隐藏」统计/「显示隐藏项」找回）'
+    : '已恢复显示该座位'
+}
+
+function toggleShowHiddenPreview() {
+  let nextVal = false
+  mutateLayout((d) => {
+    d.showHiddenPreview = !d.showHiddenPreview
+    nextVal = d.showHiddenPreview
+  })
+  noticeText.value = nextVal
+    ? '已在平面图显示已隐藏座位（虚线框），点击任意隐藏座位即可编辑或恢复'
+    : '已关闭隐藏座位预览'
+}
+
+function restoreHiddenSeat(item) {
+  if (!item) return
+  mutateLayout((d) => {
+    const row = d.rows.find((r) => r.id === item.rowId)
+    if (!row) return
+    if (row.hidden) row.hidden = false
+    if (row.seats?.[item.seatIdx]) {
+      row.seats[item.seatIdx].hidden = false
+    }
+  })
+  selectedSeat.value = { rowId: item.rowId, seatIdx: item.seatIdx }
+  noticeText.value = `已恢复座位 ${item.rowLabel}${item.name.trim() ? `（${item.name.trim()}）` : ''}`
+}
+
+function restoreAllOwnHiddenSeats() {
+  if (ownHiddenCount.value <= 0) return
+  mutateLayout((d) => {
+    ;(d.rows || []).forEach((row) => {
+      ;(row.seats || []).forEach((s) => {
+        if (s.hidden) s.hidden = false
+      })
+    })
+  })
+  noticeText.value = '已恢复全部单独隐藏的座位'
 }
 
 function bulkFillNames() {
@@ -1290,12 +1454,23 @@ function resetToInitial() {
   noticeText.value = '已全部初始化为默认布局'
 }
 
-function locateSeat(item) {
+async function locateSeat(item) {
+  if (!item) return
+  if (item.hidden && !layout.value.showHiddenPreview) {
+    mutateLayout((d) => {
+      d.showHiddenPreview = true
+    })
+  }
   selectedSeat.value = { rowId: item.rowId, seatIdx: item.seatIdx }
+  if (isNarrowViewport.value) {
+    activeTab.value = 'seat'
+  }
+  await nextTick()
   const el = stageBodyRef.value?.querySelector?.(
     `[data-row-id="${CSS.escape(item.rowId)}"][data-seat-idx="${item.seatIdx}"]`,
   )
   el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  personInputRef.value?.focus?.({ preventScroll: true })
 }
 
 function setZoom(next) {
@@ -1400,10 +1575,18 @@ function onGlobalKeydown(e) {
   }
 }
 
+function onBeforeUnload(e) {
+  if (saveState.value === 'dirty' && !autoSaveEnabled.value) {
+    e.preventDefault()
+    e.returnValue = ''
+  }
+}
+
 onMounted(() => {
   loadProfiles()
   window.addEventListener('resize', onWindowResize)
   window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('beforeunload', onBeforeUnload)
 })
 
 onBeforeUnmount(() => {
@@ -1413,6 +1596,7 @@ onBeforeUnmount(() => {
   }
   window.removeEventListener('resize', onWindowResize)
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('beforeunload', onBeforeUnload)
 })
 </script>
 
@@ -1547,6 +1731,23 @@ onBeforeUnmount(() => {
   gap: 6px;
   flex-wrap: wrap;
   align-items: center;
+}
+
+.autosave-toggle {
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid #ccd8d0;
+  border-radius: 7px;
+  background: #f6f8f7;
+  font-size: 12.5px;
+  color: #4b5e54;
+}
+
+.autosave-toggle.is-enabled {
+  background: #edf5ef;
+  border-color: #22644f;
+  color: #153b30;
+  font-weight: 600;
 }
 
 .workspace-grid {
@@ -1947,6 +2148,92 @@ textarea {
   color: #7d8c84;
 }
 
+.stat-btn {
+  border: 1px solid #d5e0da;
+  background: #f5f8f6;
+  border-radius: 7px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font: inherit;
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.stat-btn:hover {
+  background: #fef3c7;
+  border-color: #d97706;
+}
+
+.stat-btn.is-active {
+  background: #fef3c7;
+  border-color: #b45309;
+}
+
+.stat-btn.is-active b,
+.stat-btn.is-active span {
+  color: #92400e;
+}
+
+.hidden-seats-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 176px;
+  overflow-y: auto;
+}
+
+.hidden-seat-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #e0e8e3;
+}
+
+.hidden-seat-item.active {
+  border-color: #ca8b23;
+  background: #fffbeb;
+}
+
+.hidden-seat-loc {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  color: #1f332c;
+}
+
+.hidden-seat-main {
+  color: #5c7066;
+  white-space: nowrap;
+}
+
+.hidden-seat-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hidden-seat-tag {
+  font-size: 10.5px;
+  color: #92400e;
+  background: #fef3c7;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
 .stage-controls {
   display: flex;
   align-items: center;
@@ -2236,6 +2523,11 @@ textarea {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
+  }
+
+  .profile-btn-group .autosave-toggle {
+    grid-column: 1 / -1;
+    justify-content: center;
   }
 
   .profile-btn-group .btn.sm {

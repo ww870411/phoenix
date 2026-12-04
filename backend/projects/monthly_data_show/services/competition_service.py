@@ -98,12 +98,17 @@ def parse_month_date(month_str: str) -> Tuple[date, date]:
     raise ValueError(f"无效的考核月份格式: {month_str}，应为 YYYY-MM")
 
 
-def _monthly_source_label(plan_val: Optional[float], real_val: Optional[float]) -> str:
+def _monthly_source_label(
+    plan_val: Optional[float],
+    real_val: Optional[float],
+    scope_label: str = "monthly_data_show",
+) -> str:
     """根据月报计划值与实际值存在状态生成来源说明。"""
     if real_val is not None:
-        return "月报表 (monthly_data_show)"
+        return f"月报表 ({scope_label})"
     if plan_val is not None:
-        return "月报表 (计划已取 · 实际值待月报出数)"
+        prefix = f"{scope_label} · " if scope_label != "monthly_data_show" else ""
+        return f"月报表 ({prefix}计划已取 · 实际值待月报出数)"
     return "月报表 (暂无当月数据)"
 
 
@@ -200,6 +205,8 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
         req = QueryRequest(
             date_from=start_d.isoformat(),
             date_to=end_d.isoformat(),
+            report_month_from=start_d.isoformat(),
+            report_month_to=end_d.isoformat(),
             companies=["北海", "香海", "供热公司", "主城区", "金州", "北方", "金普", "庄河"],
             items=[
                 "耗标煤总量", "电厂耗水量", "全厂热效率", "外购热量",
@@ -217,6 +224,29 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
             val = r.get("value")
             if val is not None:
                 monthly_engine_map[(comp, item, v_type)] = float(val)
+
+        # 北海热电厂在月报中拆分为“北海”（热电联产）和“北海水炉”（纯供热），需按双口径聚合并重算全厂热效率
+        beihai_req = QueryRequest(
+            date_from=start_d.isoformat(),
+            date_to=end_d.isoformat(),
+            report_month_from=start_d.isoformat(),
+            report_month_to=end_d.isoformat(),
+            companies=["北海", "北海水炉"],
+            items=["耗标煤总量", "电厂耗水量", "全厂热效率"],
+            periods=["month"],
+            types=["plan", "real"],
+            aggregate_companies=True,
+            limit=500,
+        )
+        res_beihai = query_month_data_show(beihai_req)
+        for r in res_beihai.rows:
+            if str(r.get("company") or "") != "聚合口径":
+                continue
+            item = str(r.get("item") or "")
+            v_type = str(r.get("type") or "")
+            val = r.get("value")
+            if val is not None:
+                monthly_engine_map[("北海热电厂", item, v_type)] = float(val)
     except Exception as exc:
         print(f"[competition_service] 调用月报官方计算引擎警告: {exc}")
 
@@ -284,7 +314,18 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
         if mr["value"] is not None:
             monthly_map[(mr["company"], mr["item"], mr["type"])] = mr["value"]
 
-    def get_monthly_val(comp: str, item_name: str, val_type: str) -> Optional[float]:
+    def get_monthly_val(comp: str, item_name: str, val_type: str) -> Tuple[Optional[float], bool]:
+        if comp == "北海":
+            agg_val = monthly_engine_map.get(("北海热电厂", item_name, val_type))
+            if agg_val is not None:
+                return agg_val, True
+            bh_val = monthly_map.get(("北海", item_name, val_type))
+            sl_val = monthly_map.get(("北海水炉", item_name, val_type))
+            if bh_val is not None and sl_val is not None:
+                return bh_val + sl_val, True
+            if sl_val is not None and bh_val is None:
+                return sl_val, True
+
         # 优先从月报官方计算引擎取（包含全厂热效率等公式），若无再查底表
         val = monthly_engine_map.get((comp, item_name, val_type))
         if val is None:
@@ -293,7 +334,7 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
             val = monthly_engine_map.get(("主城区", item_name, val_type))
             if val is None:
                 val = monthly_map.get(("主城区", item_name, val_type))
-        return val
+        return val, False
 
     def build_monthly_item(
         comp: str,
@@ -304,8 +345,9 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
         percent_decimal_auto: bool = False,
     ) -> Dict[str, Any]:
         """从月报提取单个指标；月报无实际值时不回退日报，保持 actualValue 为 None。"""
-        raw_plan = get_monthly_val(comp, item_name, "plan")
-        raw_real = get_monthly_val(comp, item_name, "real")
+        raw_plan, plan_merged = get_monthly_val(comp, item_name, "plan")
+        raw_real, real_merged = get_monthly_val(comp, item_name, "real")
+        scope_label = "北海+北海水炉" if (plan_merged or real_merged) else "monthly_data_show"
 
         def _convert(val: Optional[float]) -> Optional[float]:
             if val is None:
@@ -319,7 +361,7 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
             "unit": unit,
             "targetValue": _convert(raw_plan),
             "actualValue": _convert(raw_real),
-            "source": _monthly_source_label(raw_plan, raw_real),
+            "source": _monthly_source_label(raw_plan, raw_real, scope_label=scope_label),
         }
 
     # 5. 组装 7 家单位指标抽取数据
