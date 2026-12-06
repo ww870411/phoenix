@@ -285,6 +285,7 @@ def compute_price_interval_distribution(
     统计电厂在负电价/低电价/常规基准/高电价四个区间的上网电量分布与加权均价。
     plant_mode: 'all' | 'beihai' | 'xianghai'
     price_basis: 'real_time' | 'day_ahead'
+    说明：实时口径下统一采用辽宁省统一结算点实时电价（real_time_price），确保区间划分与市场负电价点数公允一致。
     """
     buckets: Dict[str, Dict[str, Any]] = {
         key: {"key": key, "label": label, "name": name, "sales": 0.0, "revenue": 0.0, "point_count": 0}
@@ -294,9 +295,7 @@ def compute_price_interval_distribution(
     total_valid_points = 0
 
     for pt in norm_rows:
-        price = pt["day_ahead_price"] if price_basis == "day_ahead" else (
-            pt["bill_real_time_price"] if pt["bill_real_time_price"] is not None else pt["real_time_price"]
-        )
+        price = pt["day_ahead_price"] if price_basis == "day_ahead" else pt["real_time_price"]
         if price is None:
             continue
         total_valid_points += 1

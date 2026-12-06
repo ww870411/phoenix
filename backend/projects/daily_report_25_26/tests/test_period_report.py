@@ -1032,10 +1032,15 @@ class PeriodReportTests(TestCase):
         db = MagicMock()
 
         # 构造 2026-11-01 完整 96 点测试数据，覆盖负电价、低电价、常规、高电价四区间
+        # 第 25 点特意设置 real_time_price > 0 而 bill_real_time_price < 0，用于验证：
+        # 1) 两厂现货电费与加权平均电价采用账单实时电价；
+        # 2) 单价区间分布与时段点数采用辽宁省统一结算点实时电价。
         pts = []
         for idx in range(1, 97):
             if idx <= 24:
                 da_p, rt_p, bill_p, bh1, xh1 = -20.0, -40.0, -35.0, 2.0, 1.0
+            elif idx == 25:
+                da_p, rt_p, bill_p, bh1, xh1 = 150.0, 10.0, -5.0, 5.0, 3.0
             elif idx <= 48:
                 da_p, rt_p, bill_p, bh1, xh1 = 150.0, 120.0, 130.0, 5.0, 3.0
             elif idx <= 72:
@@ -1085,15 +1090,20 @@ class PeriodReportTests(TestCase):
             self.assertAlmostEqual(bh_summary[16], 648.0, places=2)
             # 北海合约电费 = 96 * (4 * 10) = 3840 元
             self.assertAlmostEqual(bh_summary[18], 3840.0, places=2)
-            # 北海实时现货电费 = 24*(2*-35 + 5*130 + 8*290 + 12*460) = 24 * 8420 = 202080 元
-            self.assertAlmostEqual(bh_summary[17], 202080.0, places=2)
-            # 北海总电费收入 = 202080 + 3840 = 205920 元
-            self.assertAlmostEqual(bh_summary[19], 205920.0, places=2)
+            # 北海实时现货电费 = 24*2*-35 + 5*-5 + 23*5*130 + 24*8*290 + 24*12*460 = 201405 元（使用账单实时电价）
+            self.assertAlmostEqual(bh_summary[17], 201405.0, places=2)
+            # 北海加权平均现货电价 = 201405 / 648 ≈ 310.81 元/MWh
+            self.assertAlmostEqual(bh_summary[20], round(201405.0 / 648.0, 2), places=2)
+            # 北海总电费收入 = 201405 + 3840 = 205245 元
+            self.assertAlmostEqual(bh_summary[19], 205245.0, places=2)
             # 北海对实时电价全局正相关 (>0.95)
             self.assertGreater(bh_summary[30], 0.95)
-            # 负电价区间两厂总计电量 = 24*(2+1) = 72 MWh
+            # 负电价区间两厂总计电量 = 24*(2+1) = 72 MWh，覆盖时段点数 = 24（与统一结算实时电价点数一致，不含第25点）
+            mkt_summary = next(r for r in rows9 if r[1] == '全省市场大盘' and r[0] == '本期(11.01-11.01)')
             neg_row = next(r for r in rows9 if r[0] == '本期(11.01-11.01)' and r[1] == '实时电价口径' and r[2] == '两厂总计' and r[4] == '负电价 (<0)')
             self.assertAlmostEqual(neg_row[5], 72.0, places=2)
+            self.assertEqual(neg_row[7], mkt_summary[14])
+            self.assertEqual(neg_row[7], 24)
             # 区块三逐日趋势行存在 2026-11-01
             day_row = next(r for r in rows9 if r[0] == '2026-11-01' and r[1] == 96)
             self.assertAlmostEqual(day_row[11], 648.0, places=2)

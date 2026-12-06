@@ -1,3 +1,6 @@
+## 2026-12-06 为电力现货市场页面主电价走势图新增全屏按钮 (`SpotElectricityView.vue`)
+- **`src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：在主图表容器 `.chart-container-card` 顶部栏新增 `⛶ 全屏` / `✕ 退出全屏` 按钮（覆盖单日、日均、月均、连续 15 分钟原始走势及时段均值全部模式），支持浏览器原生全屏与降级固定全屏，支持 `Esc` 退出并自动撑满高度与调用 `chartInstance.resize()`（`npm --prefix frontend run build` 1120 modules，25.22s 通过）。
+
 ## 2026-12-06 确认前端 Sheet 8 导出说明兼容宽表字段精简（无代码改动）
 - **`src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：后端 Sheet 8 精简为 `日期 / 主体编码 / 单位名称 / ...` 后，前端弹窗中 Sheet 8 说明文案无需改动、保持一致。
 

@@ -1,5 +1,19 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-06 为电力现货市场页面主电价走势图新增全屏展示按钮 (`SpotElectricityView.vue`)
+- **缘由**：用户在使用“电力现货市场数据”页面查看连续 15 分钟原始走势等电价趋势图时，需要全屏放大查看高密曲线及细节。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/SpotElectricityView.vue`：在 `.chart-container-card` 标题栏右侧（`.chart-header-actions`）新增 `⛶ 全屏` / `✕ 退出全屏` 按钮；新增 `chartCardRef`、`isChartFullscreen`、`toggleChartFullscreen()`、`handleChartFullscreenChange()` 及 `Esc` 退出监听，同时兼容原生 Fullscreen API 与内嵌网页固定全屏（`is-chart-fullscreen`），进入/退出全屏自动撑满视口高度并触发 `chartInstance.resize()` 重绘。
+- **验证**：`npm --prefix frontend run build` 构建通过（`1120 modules transformed`，耗时 `25.22s`，0 错误）。
+
+## 2026-12-06 统一电力现货分析区间分布口径为省统一结算实时电价 (`spot_analytics_helper.py`, `test_period_report.py`)
+- **缘由**：按照“计算两厂现货电费、加权平均电价使用账单实时电价，其余行情、区间电价分布及点数统计统一使用辽宁省统一结算点实时电价以示公允”的业务规则，修复 Sheet 9 区块二区间分布优先使用账单电价导致的负电价点数偏差（如自 11.01 起累计出现 1330 点 vs 市场大盘 1331 点）。
+- **改动点**：
+  - `backend/projects/daily_report_25_26/services/spot_analytics_helper.py`：修改 `compute_price_interval_distribution()`，在 `price_basis == "real_time"` 时统一使用 `pt["real_time_price"]`（辽宁省统一结算点实时电价）划分区间、统计覆盖时段点数及计算区间电量分布；`compute_spot_window_summary()` 中两厂现货电费与加权平均电价继续使用 `bill_real_time_price`。
+  - `backend/projects/daily_report_25_26/tests/test_period_report.py`：在 `test_spot_plant_analytics_and_sheet9` 中增加 `real_time_price > 0` 与 `bill_real_time_price < 0` 边界差异点，验证电费/加权均价走账单实时电价、区间分布点数与市场大盘实时负电价点数完全一致。
+  - 同步更新 `backend_data/projects/daily_report_25_26/period_report/12.7_1649_工作流/` 下三份工作流规范文件（`工作流概述.md`、`汇报材料结构与要求.md`、`重点关注.md`）中的电力现货电价口径分工规则及 DOCX 页码格式规范（`—1—`、Times New Roman 四号）。
+- **验证**：`python -m pytest backend/projects/daily_report_25_26/tests/test_period_report.py -k "test_spot_plant_analytics_and_sheet9" -v`（1 passed）与 `python -m pytest backend/projects/daily_report_25_26/tests/test_spot_bill_fees.py -v`（9 passed）。
+
 ## 2026-12-06 精简《每日分主体指标宽表》列结构 (`period_report_export.py`, `test_period_report.py`)
 - **缘由**：按使用反馈精简 Sheet 8 冗余日期对照列，保留纯日期维度即可。
 - **改动点**：

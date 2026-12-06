@@ -1,3 +1,7 @@
+## 2026-12-06 统一电力现货分析区间分布口径为省统一结算实时电价 (`spot_analytics_helper.py`, `test_period_report.py`)
+- **`projects/daily_report_25_26/services/spot_analytics_helper.py`**：修改 `compute_price_interval_distribution()`，在 `real_time` 口径下统一使用 `real_time_price`（辽宁省统一结算点实时电价）进行四档单价区间划分、覆盖时段点数及电量分布统计，确保与全省市场大盘负电价点数一致；`compute_spot_window_summary()` 中两厂现货电费与加权平均电价仍使用 `bill_real_time_price`。
+- **`projects/daily_report_25_26/tests/test_period_report.py`**：增强 `test_spot_plant_analytics_and_sheet9` 边界点差异断言；`test_spot_plant_analytics_and_sheet9`（1 passed）与 `test_spot_bill_fees.py`（9 passed）全部通过。
+
 ## 2026-12-06 精简 Sheet 8《每日分主体指标宽表》表头字段 (`period_report_export.py`, `test_period_report.py`)
 - **`projects/daily_report_25_26/services/period_report_export.py`**：`_write_daily_wide_sheet()` 移除 `对比期别` 与 `对应本期日期` 两列，将 `业务日期` 重命名为 `日期`，同步调整列对齐与 `number_format` 偏移（第 4–7 列为气象指标，第 8 列起为 37 项业务指标），并添加 `seen_days` 防止日期重复；`test_period_report.py` 19 passed（另 2 项既有环境目录测试因本地目录归档名差异失败）。
 

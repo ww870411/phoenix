@@ -609,7 +609,10 @@
       </section>
 
       <!-- 可视化图表区 -->
-      <section class="card elevated chart-container-card">
+      <section
+        ref="chartCardRef"
+        :class="['card', 'elevated', 'chart-container-card', { 'is-chart-fullscreen': isChartFullscreen }]"
+      >
         <div class="chart-header">
           <div class="chart-title-wrap">
             <h3 class="chart-title">
@@ -658,7 +661,8 @@
               </button>
             </div>
           </div>
-          <!-- 动态指标开关选择器：允许自由勾选显隐，默认显示日前与实时电价 -->
+          <!-- 动态指标开关选择器 + 全屏按钮 -->
+          <div class="chart-header-actions">
           <div class="chart-indicators-selector">
             <span class="selector-label">图表指标：</span>
             <!-- 单日模式及区间连续显示模式指标切换 -->
@@ -826,6 +830,15 @@
                 实时负电价天数
               </button>
             </template>
+          </div>
+          <button
+            type="button"
+            :class="['chart-fullscreen-btn', { active: isChartFullscreen }]"
+            :title="isChartFullscreen ? '退出全屏展示 (快捷键: Esc)' : '全屏放大查看电价走势图'"
+            @click="toggleChartFullscreen"
+          >
+            {{ isChartFullscreen ? '✕ 退出全屏' : '⛶ 全屏' }}
+          </button>
           </div>
         </div>
 
@@ -1619,6 +1632,8 @@ const realTimeNegDaysCount = computed(() => {
 const dayAheadNegDaysRatioText = computed(() => formatRatioPercent(dayAheadNegDaysCount.value, totalQueryDays.value))
 const realTimeNegDaysRatioText = computed(() => formatRatioPercent(realTimeNegDaysCount.value, totalQueryDays.value))
 
+const chartCardRef = ref(null)
+const isChartFullscreen = ref(false)
 const chartRef = ref(null)
 let chartInstance = null
 
@@ -3403,6 +3418,76 @@ function initResizeObserver() {
   resizeObserver.observe(chartRef.value)
 }
 
+function resizeMainChartAfterLayout() {
+  nextTick(() => {
+    if (chartInstance && chartRef.value && chartRef.value.clientWidth > 0) {
+      chartInstance.resize()
+    }
+    setTimeout(() => {
+      if (chartInstance && chartRef.value && chartRef.value.clientWidth > 0) {
+        chartInstance.resize()
+      }
+    }, 80)
+  })
+}
+
+function syncBodyOverflowForChartFullscreen(fullscreen) {
+  if (typeof document === 'undefined') return
+  document.body.style.overflow = fullscreen ? 'hidden' : ''
+}
+
+function handleChartFullscreenChange() {
+  const nativeFs = typeof document !== 'undefined' && document.fullscreenElement === chartCardRef.value
+  if (nativeFs) {
+    isChartFullscreen.value = true
+    syncBodyOverflowForChartFullscreen(true)
+    resizeMainChartAfterLayout()
+  } else if (isChartFullscreen.value && typeof document !== 'undefined' && !document.fullscreenElement) {
+    isChartFullscreen.value = false
+    syncBodyOverflowForChartFullscreen(false)
+    resizeMainChartAfterLayout()
+  }
+}
+
+function handleChartFullscreenEsc(e) {
+  if (e.key === 'Escape' && isChartFullscreen.value) {
+    isChartFullscreen.value = false
+    syncBodyOverflowForChartFullscreen(false)
+    if (typeof document !== 'undefined' && document.fullscreenElement === chartCardRef.value) {
+      document.exitFullscreen?.().catch(() => {})
+    }
+    resizeMainChartAfterLayout()
+  }
+}
+
+async function toggleChartFullscreen() {
+  if (isChartFullscreen.value) {
+    isChartFullscreen.value = false
+    syncBodyOverflowForChartFullscreen(false)
+    if (typeof document !== 'undefined' && document.fullscreenElement === chartCardRef.value) {
+      try {
+        await document.exitFullscreen()
+      } catch {
+        // 忽略退出异常
+      }
+    }
+    resizeMainChartAfterLayout()
+    return
+  }
+
+  isChartFullscreen.value = true
+  syncBodyOverflowForChartFullscreen(true)
+  const targetEl = chartCardRef.value
+  if (targetEl?.requestFullscreen) {
+    try {
+      await targetEl.requestFullscreen()
+    } catch {
+      // 若浏览器或内嵌容器禁用原生全屏，保留 CSS 固定全屏兜底
+    }
+  }
+  resizeMainChartAfterLayout()
+}
+
 const auth = useAuthStore()
 const canImportBills = computed(() => String(auth.user?.group || '').trim().toLowerCase() === 'global_admin')
 
@@ -3418,6 +3503,8 @@ onMounted(async () => {
   checkMobileScreen()
   window.addEventListener('resize', handleResize)
   document.addEventListener('visibilitychange', handleLiveVisibilityChange)
+  document.addEventListener('fullscreenchange', handleChartFullscreenChange)
+  document.addEventListener('keydown', handleChartFullscreenEsc)
   initResizeObserver()
   await fetchMeta()
   await fetchData()
@@ -3426,6 +3513,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   liveAutoRefresher.stop()
   document.removeEventListener('visibilitychange', handleLiveVisibilityChange)
+  document.removeEventListener('fullscreenchange', handleChartFullscreenChange)
+  document.removeEventListener('keydown', handleChartFullscreenEsc)
+  syncBodyOverflowForChartFullscreen(false)
   window.removeEventListener('resize', handleResize)
   if (resizeObserver) {
     resizeObserver.disconnect()
@@ -4832,6 +4922,41 @@ onBeforeUnmount(() => {
   }
 }
 
+.chart-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chart-fullscreen-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+}
+
+.chart-fullscreen-btn:hover {
+  border-color: #2563eb;
+  color: #2563eb;
+  background: #eff6ff;
+}
+
+.chart-fullscreen-btn.active {
+  background: #0f3d68;
+  color: #ffffff;
+  border-color: #0f3d68;
+}
+
 .chart-indicators-selector {
   display: flex;
   align-items: center;
@@ -5514,7 +5639,42 @@ onBeforeUnmount(() => {
     align-self: flex-start;
     font-size: 10.5px;
   }
-  .chart-indicators-selector {
+  .chart-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chart-fullscreen-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+}
+
+.chart-fullscreen-btn:hover {
+  border-color: #2563eb;
+  color: #2563eb;
+  background: #eff6ff;
+}
+
+.chart-fullscreen-btn.active {
+  background: #0f3d68;
+  color: #ffffff;
+  border-color: #0f3d68;
+}
+
+.chart-indicators-selector {
     width: 100%;
     flex-wrap: wrap;
     justify-content: flex-start;
@@ -5696,6 +5856,39 @@ onBeforeUnmount(() => {
     font-size: 11px;
     white-space: nowrap;
   }
+}
+
+/* 电价主图表全屏展示模式（兼容原生 Fullscreen API 与内嵌网页兜底全屏） */
+.chart-container-card.is-chart-fullscreen,
+.chart-container-card:fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  border-radius: 0;
+  border: none;
+  padding: 18px 24px;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.chart-container-card.is-chart-fullscreen .chart-wrapper,
+.chart-container-card:fullscreen .chart-wrapper {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chart-container-card.is-chart-fullscreen .main-chart,
+.chart-container-card:fullscreen .main-chart {
+  flex: 1;
+  height: 100% !important;
+  min-height: 0 !important;
 }
 </style>
 
