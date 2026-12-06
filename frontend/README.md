@@ -1,3 +1,15 @@
+## 2026-12-06 确认前端 Sheet 8 导出说明兼容宽表字段精简（无代码改动）
+- **`src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：后端 Sheet 8 精简为 `日期 / 主体编码 / 单位名称 / ...` 后，前端弹窗中 Sheet 8 说明文案无需改动、保持一致。
+
+## 2026-12-06 同步更新生产运行数据导出 9 表与 37 项闭合指标说明 (`PeriodReportView.vue`)
+- **`src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：同步更新操作台下拉条目及导出确认弹窗说明，完整列出 Sheet 1–9（含新增 Sheet 8 `每日分主体指标宽表`、Sheet 9 `电力现货电厂分析`）与 37 项核心指标说明（`npm run build` 1120 modules，30.27s 通过）。
+
+## 2026-12-06 同步更新「每日气温明细」自供暖季 11 月 1 日起导出说明 (`PeriodReportView.vue`)
+- **`src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：同步更新导出弹窗内 Sheet 5 说明文案为「自供暖季 11 月 1 日起至结束日期后7日」（`npm run build` 26.06s 通过）。
+
+## 2026-12-06 周期运行汇报「生产运行数据导出 (XLSX)」弹窗清单升级至 7 个 Sheet / 32 项指标 (`PeriodReportView.vue`)
+- **`src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：同步更新控制台「导出数据 (XLSX)」菜单描述与导出弹窗概览卡片说明——包含 Sheet 1/Sheet 6 新增的工商业售热量、热网补水量与全厂热效率（32 项指标），Sheet 3 扩展为自供暖季 11 月 1 日起含北海/香海分厂上网电量，以及新增 Sheet 7《历周精选指标趋势》（`npm run build` 26.69s 通过）。
+
 ## 2026-12-04 「会议排座助手」新增可选自动保存开关（默认不开启） (`MeetingSeatingEntryView.vue`)
 - **`src/projects/meeting_seating/pages/MeetingSeatingEntryView.vue`**：新增 `autoSaveEnabled = ref(false)` 与控制条「自动保存」复选框（默认不开启）；关闭状态下修改仅标示 `saveState = 'dirty'` 与 `保存存档 *` 需手动保存，切换存档增加确认与下拉回退保护，并增加 `beforeunload` 离开提醒；开启时恢复 900ms 防抖自动写入，切换开启瞬间若有未保存更改会立即同步（`seatingLayout.test.mjs` 4/4 通过，`npm run build` 26.77s 通过）。
 

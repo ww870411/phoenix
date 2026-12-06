@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-03T03:26:19.028890+00:00",
+  "updated_at": "2026-12-05T23:15:57.929348+00:00",
   "biz_date": {
-    "set_biz_date": "2026-11-29"
+    "set_biz_date": "2026-12-04"
   },
   "season": {
     "active_period": "26-27",

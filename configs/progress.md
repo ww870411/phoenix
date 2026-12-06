@@ -1,5 +1,53 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-06 精简《每日分主体指标宽表》列结构 (`period_report_export.py`, `test_period_report.py`)
+- **缘由**：按使用反馈精简 Sheet 8 冗余日期对照列，保留纯日期维度即可。
+- **改动点**：
+  - `backend/projects/daily_report_25_26/services/period_report_export.py`：在 `_write_daily_wide_sheet()` 中删除 `对比期别` 与 `对应本期日期` 列，将 `业务日期` 改名为 `日期`，同步更新居左/居中/右对齐及气象与业务指标 `number_format` 列索引偏移（气象列为第 4–7 列，业务指标从第 8 列起），并增加 `seen_days` 日期去重保护。
+  - `backend/projects/daily_report_25_26/tests/test_period_report.py`：更新 `test_export_new_metrics_and_weekly_trend_sheet` 对 Sheet 8 表头及首行元组断言。
+- **验证**：`python -m pytest backend/projects/daily_report_25_26/tests/test_period_report.py -v` 19 passed（另 2 项既有工作流目录测试因本地目录归档名差异失败）。
+
+## 2026-12-06 修复生产运行导出计划分解与集团投诉率并新增每日宽表及电力现货分析 (`analysis_engine.py`, `spot_analytics_helper.py`, `period_report_export.py`, `PeriodReportView.vue`)
+- **缘由与前置说明**：核查生产运行数据导出（XLSX）结果后，修复跨月区间单耗计划按整月加总偏差与集团级万平方米净投诉量归零缺陷，并进一步补齐 37 项闭合核算指标、新增逐日分主体指标宽表（Sheet 8）及电力现货电厂深度分析（Sheet 9 + Sheet 3 账单实时电价）。
+- **核心改动点**：
+  1. **`backend/projects/daily_report_25_26/services/period_report_export.py`（期间计划分解修复）**：重写 `compute_period_and_month_plans()`，接入 `check_temperature_completeness()` 与 `get_dynamic_daily_decomposition()`，在月度气温完整时直接汇总匹配日期的逐日分解计划值；若月度气温不完整则回退为按 `period_days / month_days` 对月计划（含 `rate_*` 单耗指标）等比例折算。
+  2. **`backend/services/heating_metrics/analysis_engine.py`（投诉率修复与性能优化）**：在 `compute_groups_analysis()` 中补齐 `ZhuChengQu` 与 `Group` 的 `amount_daily_net_complaints_per_10k_m2` 加权重算（净投诉量 / 供热面积）；增加 `_const_period_cache`、`_company_all_cache` 与 `preload_daily_range()` 批量预加载能力，减少宽表与历周导出的数据库查询次数。
+  3. **`backend/projects/daily_report_25_26/services/spot_analytics_helper.py` & `period_report_export.py`（指标闭合、宽表与现货分析）**：
+     - 全量指标白名单 `METRICS_WHITELIST` 扩展至 37 项（补入 `eco_total_cost`、`eco_natural_gas_cost`、`eco_outer_heat_cost`、`eco_inner_purchased_heat_cost`、`eco_inner_heat_supply_income`，并在 `ZhuChengQu`/`Group` 口径将内部热抵消项置零以保证并表闭合）。
+     - Sheet 7（`历周精选指标趋势`）业务指标扩展至 30 项（含发/售/外购电量、边际利润及可比煤价边际利润、直接与分项收入、总成本与分项成本、总投诉量、净投诉量）。
+     - Sheet 3（`电力现货电价走势`）新增 `bill_real_time_price`（`账单实时电价(元/MWh)`）及合约相关字段查询。
+     - 新增 Sheet 8（`每日分主体指标宽表`），导出本期、同期与上期（勾选时）逐日全主体全指标宽表；新增 Sheet 9（`电力现货电厂分析`），输出北海/香海电厂自 11 月 1 日以来的结算统计、曲线对齐 Pearson 相关系数、四档电价区间分布及逐日明细。
+  4. **`backend/projects/daily_report_25_26/api/period_report.py` & `frontend/src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：同步更新后端导出接口文档及前端 9 张工作表、37 项指标说明文案。
+- **影响面与验证**：
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_period_report.py -v`：19 passed（含全部导出、动态分解回退、集团投诉率、Sheet 8 宽表、Sheet 9 现货分析用例），另 2 项既有工作流目录环境测试（`test_display_config_and_space_transfer`、`test_workflow_management_endpoints`）因本地目录名 `11.29_1633_工作流` 差异失败。
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_dynamic_plan_actuals.py backend/projects/daily_report_25_26/tests/test_spot_bill_fees.py -v`：21 passed。
+  - `npm --prefix frontend run build`：构建通过（1120 modules，耗时 30.27s）。
+
+## 2026-12-06 扩展「每日气温明细」工作表自供暖季 11 月 1 日起导出 (`period_report_export.py`, `PeriodReportView.vue`, `test_period_report.py`)
+- **缘由与背景**：用户要求在 XLSX 导出的「每日气温明细」表中显示自供暖季 11 月 1 日起至当前结尾（含结束日期后 7 日）的每日最高、最低、平均气温及同期对应值。
+- **改动清单**：
+  - **`backend/projects/daily_report_25_26/services/period_report_export.py`**：`generate_period_report_xlsx()` 中 Sheet 5（`每日气温明细`）起始日期由 `start` 调整为 `weather_start = min(get_heating_season_nov1(start), start)`、结束日期保持 `weather_end = end + timedelta(days=7)`，同期对应区间扩展为 `get_peer_date(weather_start) ~ get_peer_date(weather_end)`；Sheet 7（`历周精选指标趋势`）直接复用 Sheet 5 批量查询的气温字典，消除重复气温查询。
+  - **`frontend/src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：同步更新导出弹窗内 Sheet 5 说明文案为「自供暖季 11 月 1 日起至结束日期后7日」。
+  - **`backend/projects/daily_report_25_26/tests/test_period_report.py`**：更新 `test_export_daily_weather_preserves_dates_values_and_gaps`、`test_export_daily_weather_leap_day_peer_mapping` 与 `test_export_new_metrics_and_weekly_trend_sheet`，验证自 11 月 1 日起逐日及闰年同期映射。
+- **验证结果**：
+  - 后端单元测试：`python -m pytest backend/projects/daily_report_25_26/tests/test_period_report.py -v`（**16 passed**，另 2 项既有工作流目录环境测试因本地目录归档名差异失败）；
+  - 前端构建：`npm --prefix frontend run build`（**1120 modules transformed，✓ built in 26.06s**，0 错误）。
+
+## 2026-12-06 扩展周期运行汇报「生产运行数据导出 (XLSX)」多维数据与历周趋势表 (`period_report_export.py`, `period_report.py`, `PeriodReportView.vue`)
+- **缘由与背景**：面向后续 AI 模型深度分析并减少前往其他页面二次导出的工作量，用户要求在不增加主观预计算洞察的前提下，补齐周期导出工作簿的数据完整性与历周时间趋势。
+- **改动清单**：
+  - **`backend/projects/daily_report_25_26/services/period_report_export.py`**：
+    1. 扩充 `METRICS_WHITELIST` 至 32 项（覆盖 Sheet 1 与 Sheet 6）：新增 `工商业售热量`（`amount_industrial_commercial_heat_sales`，按 `高温水销售量 + 售汽量 × 2.952` 计算）、`热网补水量`（`consumption_total_network_fill_water`，汇总 `consumption_network_fill_water + consumption_station_fill_water + consumption_network_water`，含主城区一次网电厂补水量与换热站补水量）以及 `全厂热效率`（`rate_overall_efficiency`，`_style_metric_row()` 新增 `is_percent_metric`/`diff_cols` 支持以 `0.00%` 与 `+0.00%;-0.00%;0.00%` 格式化）；
+    2. 升级 **Sheet 3（`电力现货电价走势`）**：查询范围由选定区间扩展为供暖季 11 月 1 日（`get_heating_season_nov1()`）至统计结束日 `end`（10 月区间取 `min(nov1, start)` 兜底），并在右侧追加 `北海上网电量(MWh)`（`beihai_unit1~3_sales` 求和）、`香海上网电量(MWh)`（`xianghai_unit1~4_sales` 求和）与 `两厂合计上网电量(MWh)`（全空留空、部分停机空值按非空相加）；
+    3. 新增 **Sheet 7（`历周精选指标趋势`）**：新增 `build_weekly_periods()` 与 `map_weekly_peer_range()`，严格自供暖季 11 月 1 日-7 日作为首周每 7 天切片（不足 7 天残余天数合并，末尾附本期对照），精确处理闰年双向同期天数差异（本期含 `2.29` 时平年同期少 1 天且起点为 `2.29` 时顺延至 `3.1` 避免重复 `2.28`；同期为闰年且本期横跨 `2.28~3.01` 时同期多 1 天）；采用长表结构输出全部 10 家主体 9 项生产/单耗指标及 `Group` 挂接的气象指标（`平均气温`、`累计 HDD20` 与 `日均 HDD20`，非累加指标由 `HeatingAnalysisEngine` 按周区间聚合重算）。
+  - **`backend/projects/daily_report_25_26/api/period_report.py`**：同步 `/period-report/export-xlsx` 接口注释为 7 个标准 Sheet。
+  - **`frontend/src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：同步控制台下拉项与「生产运行数据导出 (XLSX)」弹窗的 7 个 Sheet 及 32 项指标概览描述。
+  - **`backend/projects/daily_report_25_26/tests/test_period_report.py`**：同步 7 个 Sheet 列表断言与气温调用验证；新增 `test_weekly_periods_and_leap_year_mapping`、`test_export_spot_electricity_from_nov1_with_plant_sales` 与 `test_export_new_metrics_and_weekly_trend_sheet`。
+- **影响面与回滚**：保留前 6 个 Sheet 名称及已有前置列索引不变，仅在 Sheet 3/指标行末尾扩展并与既有接口/工作流保持兼容；回滚仅需还原上述 4 个改动文件。
+- **验证结果**：
+  - 后端单元测试：`python -m pytest backend/projects/daily_report_25_26/tests/test_period_report.py -v`（**16 passed**，覆盖全部导出/周切分/闰年/现货/指标回归；另 2 项既有工作流空间测试 `test_display_config_and_space_transfer` 与 `test_workflow_management_endpoints` 因本地 `backend_data` 工作流目录已归档为 `11.29_1633_工作流` 的历史环境差异失败，与本次改动无关）；
+  - 前端构建：`npm --prefix frontend run build`（**1120 modules transformed，✓ built in 26.69s**，0 错误）。
+
 ## 2026-12-04 「会议排座助手 (`/projects/meeting_seating`)」新增可选自动保存开关（默认不开启） (`MeetingSeatingEntryView.vue`)
 - **缘由与背景**：此前页面在任意布局或座位修改后均无条件在 900ms 后自动覆写后端存档文件 `seating_profiles.json`；用户要求将自动保存改为可选功能，且默认不开启。
 - **改动清单**：

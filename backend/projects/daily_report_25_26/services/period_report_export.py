@@ -4,11 +4,11 @@
 
 功能：
 1. 针对自选起止日期（start ~ end），提取全集团、主城区及下属各单位的生产、经营、单耗、客服与气温指标；
-2. 忠实对齐系统底层物理字段，支持按天拆解的月度计划测算值（标煤耗量、供热量等）；
+2. 忠实对齐系统底层物理字段，支持按天拆解的月度计划测算值（标煤耗量、供热量等）及全厂热效率、工商业售热量、热网补水量；
 3. 严格排除非白名单及用户指定剔除的 9 项指标、瞬时工况与服务中心级细分；
 4. 智能追溯同期值与上期值（支持整月自然月对标与非整月向前等长对标）；
-5. 整合调度主设备运行状态、电力现货 15 分钟 96 点电价走势及调度日志/抢修记录；
-6. 生成标准 6 个 Sheet 的 XLSX 报表（含当月累计完成值与月度计划对标及期间内每日气温），支持直接下载与一键保存至【材料仓库】供 Agent 深度分析。
+5. 整合调度主设备运行状态、自供暖季 11 月 1 日起的电力现货 15 分钟 96 点电价与北海/香海分时上网电量走势及调度日志/抢修记录；
+6. 生成标准 7 个 Sheet 的 XLSX 报表（含当月累计与月度计划对标、每日气温明细及自 11 月 1 日起历周精选指标趋势），支持直接下载与一键保存至【材料仓库】供 Agent 深度分析。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from calendar import monthrange
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -29,12 +29,22 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.config import DATA_DIRECTORY
+from backend.services.dynamic_decomposition_service import (
+    check_temperature_completeness,
+    get_dynamic_daily_decomposition,
+)
 from backend.services.heating_metrics.analysis_engine import HeatingAnalysisEngine
 from backend.services.heating_metrics.daily_engine import DailyDashboardEngine
 from backend.services.heating_metrics.season_utils import get_peer_date, get_season_period
 from .daily_brief import number
 from .period_report import compute_period_plans, compute_period_weather, report_value
 from .period_report_files import format_beijing_time, format_file_size, sanitize_filename
+from .spot_analytics_helper import (
+    compute_price_interval_distribution,
+    compute_spot_daily_series,
+    compute_spot_window_summary,
+    normalize_spot_row,
+)
 
 # 10 家标准主体口径定义（顺序保持一致）
 SUBJECTS: List[Tuple[str, str]] = [
@@ -50,7 +60,25 @@ SUBJECTS: List[Tuple[str, str]] = [
     ("YanJiuYuan", "研究院"),
 ]
 
-# 保留指标白名单（严格排除剔除项，指标名称忠实对齐系统定义）
+# 蒸汽折算热量系数 (GJ/吨) 与派生指标依赖定义
+STEAM_HEAT_FACTOR = 2.952
+WATER_FILL_SOURCE_KEYS: Tuple[str, ...] = (
+    "consumption_network_fill_water",
+    "consumption_station_fill_water",
+    "consumption_network_water",
+)
+DERIVED_EXPORT_KEYS = {
+    "amount_industrial_commercial_heat_sales",
+    "consumption_total_network_fill_water",
+    "eco_total_cost",
+}
+CONSOLIDATED_ZERO_KEYS = {
+    "eco_inner_heat_supply_income",
+    "eco_inner_purchased_heat_cost",
+}
+PERCENT_VALUE_KEYS = {"rate_overall_efficiency"}
+
+# 保留指标白名单（严格排除剔除项，指标名称忠实对齐系统定义，共 37 项）
 # 格式: (类别, 字段键, 中文名称, 单位, 是否计算计划分解测算值, 小数位数)
 METRICS_WHITELIST: List[Tuple[str, str, str, str, bool, int]] = [
     # 生产产销与耗用核心指标（均支持月计划值与期间计划分解测算）
@@ -59,36 +87,84 @@ METRICS_WHITELIST: List[Tuple[str, str, str, str, bool, int]] = [
     ("生产指标", "amount_power_sales", "售电量", "万kWh", True, 2),
     ("生产指标", "amount_hot_water_sales", "高温水销售量", "GJ", True, 2),
     ("生产指标", "amount_steam_sales", "售汽量", "吨", True, 2),
+    ("生产指标", "amount_industrial_commercial_heat_sales", "工商业售热量", "GJ", False, 2),
     ("生产指标", "consumption_std_coal", "标煤耗量", "吨", True, 2),
     ("生产指标", "consumption_amount_raw_coal", "原煤耗量", "吨", True, 2),
     ("生产指标", "consumption_water", "耗水量", "吨", True, 2),
+    ("生产指标", "consumption_total_network_fill_water", "热网补水量", "吨", False, 2),
     ("生产指标", "consumption_purchased_power", "耗电量", "万kWh", True, 2),
     ("生产指标", "consumption_outer_purchased_heat", "外购热量", "GJ", True, 2),
     ("生产指标", "consumption_station_heat", "站内耗热量", "GJ", True, 2),
 
-    # 经营指标
+    # 经营指标（合并口径下内售热收入与内购热成本按内部抵消置 0，确保全口径收支利润守恒）
     ("经营指标", "eco_direct_income", "直接收入", "万元", False, 2),
+    ("经营指标", "eco_total_cost", "总成本", "万元", False, 2),
     ("经营指标", "eco_marginal_profit", "实际边际利润", "万元", False, 2),
     ("经营指标", "eco_comparable_marginal_profit", "可比煤价边际利润", "万元", False, 2),
     ("经营指标", "eco_power_supply_income", "售电收入", "万元", False, 2),
     ("经营指标", "eco_heating_supply_income", "供暖收入", "万元", False, 2),
     ("经营指标", "eco_hot_water_supply_income", "售高温水收入", "万元", False, 2),
     ("经营指标", "eco_steam_supply_income", "售汽收入", "万元", False, 2),
+    ("经营指标", "eco_inner_heat_supply_income", "内售热收入", "万元", False, 2),
     ("经营指标", "eco_coal_cost", "煤成本", "万元", False, 2),
+    ("经营指标", "eco_natural_gas_cost", "天然气成本", "万元", False, 2),
     ("经营指标", "eco_purchased_power_cost", "外购电成本", "万元", False, 2),
     ("经营指标", "eco_purchased_water_cost", "购水成本", "万元", False, 2),
     ("经营指标", "eco_measurable_auxiliary_materials", "可计量辅材成本", "万元", False, 2),
+    ("经营指标", "eco_outer_heat_cost", "外购热成本", "万元", False, 2),
+    ("经营指标", "eco_inner_purchased_heat_cost", "内购热成本", "万元", False, 2),
 
-    # 单耗指标（支持月度考核目标与期间基准）
+    # 单耗与能效指标（支持月度考核目标与期间基准）
     ("单耗指标", "rate_std_coal_per_heat", "供热标煤单耗", "吨/万㎡", True, 3),
     ("单耗指标", "rate_heat_per_10k_m2", "供暖热单耗", "GJ/万㎡", True, 2),
     ("单耗指标", "rate_power_per_10k_m2", "供暖电单耗", "kWh/万㎡", True, 2),
     ("单耗指标", "rate_water_per_10k_m2", "供暖水单耗", "吨/万㎡", True, 2),
+    ("单耗指标", "rate_overall_efficiency", "全厂热效率", "%", False, 4),
 
     # 服务质量指标
     ("服务质量", "amount_daily_net_complaints", "当日净投诉量", "件", False, 0),
     ("服务质量", "amount_daily_service_complaints", "省市平台投诉量", "件", False, 0),
     ("服务质量", "amount_daily_net_complaints_per_10k_m2", "万平方米净投诉量", "件/万㎡", False, 4),
+]
+
+# 周度趋势精选指标清单（天气指标仅在 Group 行展示，其余 30 项覆盖全部 10 家主体）
+WEEKLY_WEATHER_METRICS: List[Tuple[str, str, str, str, int]] = [
+    ("气象指标", "aver_temp_main_city", "平均气温", "℃", 2),
+    ("气象指标", "hdd20_sum", "采暖度日数(累计HDD20)", "℃·日", 2),
+    ("气象指标", "hdd20_avg", "采暖度日数(日均HDD20)", "℃/日", 2),
+]
+
+WEEKLY_BUSINESS_METRICS: List[Tuple[str, str, str, str, int]] = [
+    ("生产指标", "amount_power_generation", "发电量", "万kWh", 2),
+    ("生产指标", "amount_power_sales", "售电量", "万kWh", 2),
+    ("生产指标", "consumption_purchased_power", "外购电量", "万kWh", 2),
+    ("生产指标", "consumption_std_coal", "标煤耗量", "吨", 2),
+    ("生产指标", "consumption_outer_purchased_heat", "外购热量", "GJ", 2),
+    ("生产指标", "amount_hot_water_sales", "高温水销售量", "GJ", 2),
+    ("生产指标", "amount_steam_sales", "售汽量", "吨", 2),
+    ("生产指标", "amount_industrial_commercial_heat_sales", "工商业售热量", "GJ", 2),
+    ("生产指标", "consumption_total_network_fill_water", "热网补水量", "吨", 2),
+    ("单耗指标", "rate_heat_per_10k_m2", "供暖热单耗", "GJ/万㎡", 2),
+    ("单耗指标", "rate_water_per_10k_m2", "供暖水单耗", "吨/万㎡", 2),
+    ("单耗指标", "rate_power_per_10k_m2", "供暖电单耗", "kWh/万㎡", 2),
+    ("经营指标", "eco_direct_income", "直接收入", "万元", 2),
+    ("经营指标", "eco_power_supply_income", "售电收入", "万元", 2),
+    ("经营指标", "eco_heating_supply_income", "供暖收入", "万元", 2),
+    ("经营指标", "eco_hot_water_supply_income", "售高温水收入", "万元", 2),
+    ("经营指标", "eco_steam_supply_income", "售汽收入", "万元", 2),
+    ("经营指标", "eco_inner_heat_supply_income", "内售热收入", "万元", 2),
+    ("经营指标", "eco_total_cost", "总成本", "万元", 2),
+    ("经营指标", "eco_coal_cost", "煤成本", "万元", 2),
+    ("经营指标", "eco_natural_gas_cost", "天然气成本", "万元", 2),
+    ("经营指标", "eco_purchased_power_cost", "外购电成本", "万元", 2),
+    ("经营指标", "eco_purchased_water_cost", "购水成本", "万元", 2),
+    ("经营指标", "eco_measurable_auxiliary_materials", "可计量辅材成本", "万元", 2),
+    ("经营指标", "eco_outer_heat_cost", "外购热成本", "万元", 2),
+    ("经营指标", "eco_inner_purchased_heat_cost", "内购热成本", "万元", 2),
+    ("经营指标", "eco_marginal_profit", "实际边际利润", "万元", 2),
+    ("经营指标", "eco_comparable_marginal_profit", "可比煤价边际利润", "万元", 2),
+    ("服务质量", "amount_daily_service_complaints", "省市平台投诉量", "件", 0),
+    ("服务质量", "amount_daily_net_complaints", "当日净投诉量", "件", 0),
 ]
 
 
@@ -199,19 +275,18 @@ def _apply_styles_to_sheet(ws, title_text: str, header_row_idx: int = 2) -> None
 def compute_period_and_month_plans(
     db: Session,
     start: date,
-    end: date
+    end: date,
+    *,
+    include_period: bool = True,
 ) -> Tuple[Dict[Tuple[str, str], float], Dict[Tuple[str, str], float]]:
     """
-    从 paln_and_real_month_data 读取并计算：
+    从 paln_and_real_month_data 与动态情景分解模型 (dynamic_decomposition_service) 读取并计算：
     1. month_plans: 统计周期跨越各月的月度计划总额（全月目标原值）
-    2. period_plans: 按照周期天数占当月比例折算的本期计划分解测算值
-    
-    层级智能聚合规则：
-    - 主城区 (ZhuChengQu) 成员: BeiHai, XiangHai, GongRe
-    - 集团全口径 (Group) 成员: BeiHai, XiangHai, GongRe, JinZhou, BeiFang, JinPu, ZhuangHe, YanJiuYuan
-    - 若底表中 ZhuChengQu 或 Group 缺失某项产销总量指标（如发电量、售电量、售汽量、高温水销售量、站内耗热量、外购热量等），
-      自动自下而上由各成员单位求和补齐；
-    - 单耗指标（rate_ 开头）采用底表既有基准，不作简单累加。
+    2. period_plans:
+       - 优先调用计划情景分解模型 get_dynamic_daily_decomposition(company, ym, db)，
+         对统计区间 [start, end] 在该月内的重合日期逐日分解值直接求和聚合；
+       - 当某月气温不完整（has_full_month=False）或无法运行模型时，降级按该月重合天数占比 ratio 折算
+         （包含 rate_ 单耗指标同样按 ratio 折算，彻底避免跨月全月单耗直接相加）。
     """
     if db is None:
         return {}, {}
@@ -227,10 +302,13 @@ def compute_period_and_month_plans(
         group_members = ["BeiHai", "XiangHai", "GongRe", "JinZhou", "BeiFang", "JinPu", "ZhuangHe", "YanJiuYuan"]
 
         while cursor <= end:
-            cutoff = min(end, cursor.replace(day=monthrange(cursor.year, cursor.month)[1]))
-            month_days = monthrange(cursor.year, cursor.month)[1]
-            period_days = (cutoff - max(start, cursor)).days + 1
+            month_end = cursor.replace(day=monthrange(cursor.year, cursor.month)[1])
+            overlap_start = max(start, cursor)
+            cutoff = min(end, month_end)
+            month_days = month_end.day
+            period_days = (cutoff - overlap_start).days + 1
             ratio = Decimal(period_days) / Decimal(month_days)
+            ym = cursor.strftime("%Y-%m")
 
             rows = db.execute(text("""
                 SELECT company, item, value, unit FROM paln_and_real_month_data
@@ -246,31 +324,56 @@ def compute_period_and_month_plans(
                 if val is not None:
                     f_val = float(val)
                     cur_m[(c, it)] = f_val
-                    if "rate_" in it:
-                        cur_p[(c, it)] = f_val
-                    else:
-                        prorated = float(Decimal(str(val)) * ratio)
-                        cur_p[(c, it)] = prorated
+                    # 降级均摊时单耗同样按重合天数比例折算，保证与同期/本期天数尺度匹配
+                    cur_p[(c, it)] = float(Decimal(str(val)) * ratio)
 
-            # 智能补齐主城区 (ZhuChengQu) 与全集团 (Group) 产销指标
-            all_items = set(it for (c, it) in cur_m.keys())
+            # 智能补齐主城区 (ZhuChengQu) 与全集团 (Group) 产销总量指标
+            all_items = set(it for (_, it) in cur_m.keys())
             for it in all_items:
                 if "rate_" in it:
                     continue
-                # 补齐主城区
                 if ("ZhuChengQu", it) not in cur_m:
                     sub_m = sum(cur_m.get((c, it), 0.0) for c in zcq_members)
                     sub_p = sum(cur_p.get((c, it), 0.0) for c in zcq_members)
                     if sub_m > 0:
                         cur_m[("ZhuChengQu", it)] = sub_m
                         cur_p[("ZhuChengQu", it)] = sub_p
-                # 补齐集团全口径
                 if ("Group", it) not in cur_m:
                     sub_m = sum(cur_m.get((c, it), 0.0) for c in group_members)
                     sub_p = sum(cur_p.get((c, it), 0.0) for c in group_members)
                     if sub_m > 0:
                         cur_m[("Group", it)] = sub_m
                         cur_p[("Group", it)] = sub_p
+
+            # 若需要期间分解测算且当月全月气温齐全，优先用动态情景分解模型逐日分解并聚合区间值
+            if include_period and cur_m:
+                try:
+                    has_full_month, _, _, _ = check_temperature_completeness(ym, db)
+                except Exception:
+                    has_full_month = False
+
+                if has_full_month is True:
+                    for comp_code, _ in SUBJECTS:
+                        try:
+                            decomp = get_dynamic_daily_decomposition(comp_code, ym, db)
+                        except Exception:
+                            decomp = {}
+                        if not decomp or decomp.get("has_full_month") is not True:
+                            continue
+                        d_list = decomp.get("dates") or []
+                        valid_indices = [
+                            idx for idx, d_str in enumerate(d_list)
+                            if overlap_start <= date.fromisoformat(str(d_str)[:10]) <= cutoff
+                        ]
+                        if not valid_indices:
+                            continue
+                        for m_item in decomp.get("metrics") or []:
+                            it_key = m_item.get("item")
+                            daily_plans = m_item.get("daily_plans") or []
+                            if not it_key or (comp_code, it_key) not in cur_m or len(daily_plans) != len(d_list):
+                                continue
+                            agg_val = sum(float(daily_plans[idx]) for idx in valid_indices)
+                            cur_p[(comp_code, it_key)] = round(agg_val, 4)
 
             for k, v in cur_m.items():
                 month_plans[k] = month_plans.get(k, 0.0) + v
@@ -308,6 +411,193 @@ def list_covered_months(start: date, end: date) -> List[Dict[str, Any]]:
     return months
 
 
+def get_heating_season_nov1(d: date) -> date:
+    """获取日期所属供暖季的 11 月 1 日基准起算点（10 月及以后归入当年，1~9 月归入上一年）。"""
+    season_year = d.year if d.month >= 10 else d.year - 1
+    return date(season_year, 11, 1)
+
+
+def map_weekly_peer_range(w_start: date, w_end: date) -> Tuple[Optional[date], Optional[date], int]:
+    """
+    计算周期区间的去年同期区间（精确处理闰年 2 月 29 日边界）：
+    - 本期为闰年且包含 2.29 时，平年同期少一天（若以 2.29 起始则同期顺延至 3.1，避免与前段 2.28 重复；若仅 2.29 一天则无同期）；
+    - 同期为闰年且本期横跨 2.28~3.01 时，闭区间 [2.28, 3.01+...] 自动包含同期 2.29（多一天）。
+    """
+    is_start_leap_day = (w_start.month == 2 and w_start.day == 29)
+    is_end_leap_day = (w_end.month == 2 and w_end.day == 29)
+    if is_start_leap_day and is_end_leap_day:
+        return None, None, 0
+    if is_start_leap_day:
+        p_start = date(w_start.year - 1, 3, 1)
+    else:
+        p_start = get_peer_date(w_start)
+    p_end = get_peer_date(w_end)
+    if p_start > p_end:
+        return None, None, 0
+    return p_start, p_end, (p_end - p_start).days + 1
+
+
+def build_weekly_periods(start: date, end: date) -> List[Dict[str, Any]]:
+    """
+    构建自本供暖季 11 月 1 日起的历周切片（每 7 天一周，剩余不足 7 天单独成段），
+    并在末尾附带本次分析统计周期 [start, end]。
+    """
+    nov1 = get_heating_season_nov1(start)
+    periods: List[Dict[str, Any]] = []
+    week_idx = 1
+
+    if nov1 < start:
+        w_cursor = nov1
+        while w_cursor < start:
+            w_end = min(w_cursor + timedelta(days=6), start - timedelta(days=1))
+            days_cnt = (w_end - w_cursor).days + 1
+            label = f"第{week_idx}周" if days_cnt == 7 else f"第{week_idx}周(不足7天)"
+            p_start, p_end, p_days = map_weekly_peer_range(w_cursor, w_end)
+            periods.append({
+                "label": label,
+                "start": w_cursor,
+                "end": w_end,
+                "days": days_cnt,
+                "peer_start": p_start,
+                "peer_end": p_end,
+                "peer_days": p_days,
+                "is_current": False,
+            })
+            w_cursor = w_end + timedelta(days=1)
+            week_idx += 1
+
+    curr_days = (end - start).days + 1
+    is_aligned_full_week = (start >= nov1 and (start - nov1).days % 7 == 0 and curr_days == 7)
+    curr_label = f"第{week_idx}周(本期)" if is_aligned_full_week else f"本期({start.strftime('%m.%d')}-{end.strftime('%m.%d')})"
+    cp_start, cp_end, cp_days = map_weekly_peer_range(start, end)
+    periods.append({
+        "label": curr_label,
+        "start": start,
+        "end": end,
+        "days": curr_days,
+        "peer_start": cp_start,
+        "peer_end": cp_end,
+        "peer_days": cp_days,
+        "is_current": True,
+    })
+    return periods
+
+
+def _expand_engine_query_keys(keys: Sequence[str]) -> List[str]:
+    """将对外展示键列表展开为 HeatingAnalysisEngine 所需的底层查询键集合。"""
+    raw_keys: List[str] = [k for k in keys if k not in DERIVED_EXPORT_KEYS]
+    need_set = set(raw_keys)
+    if "amount_industrial_commercial_heat_sales" in keys:
+        for dep in ("amount_hot_water_sales", "amount_steam_sales"):
+            if dep not in need_set:
+                raw_keys.append(dep)
+                need_set.add(dep)
+    if "consumption_total_network_fill_water" in keys:
+        for dep in WATER_FILL_SOURCE_KEYS:
+            if dep not in need_set:
+                raw_keys.append(dep)
+                need_set.add(dep)
+    if "eco_total_cost" in keys:
+        for dep in ("eco_direct_income", "eco_marginal_profit"):
+            if dep not in need_set:
+                raw_keys.append(dep)
+                need_set.add(dep)
+    return raw_keys
+
+
+def _resolve_derived_metric(
+    key: str,
+    calculated: Dict[str, Dict[str, Any]],
+    value_field: str,
+    comp_code: str = "",
+) -> float:
+    """基于引擎返回结果计算报表专属派生指标，并处理合并口径的内部交易抵消。"""
+    if comp_code in ("Group", "ZhuChengQu") and key in CONSOLIDATED_ZERO_KEYS:
+        return 0.0
+    if key == "amount_industrial_commercial_heat_sales":
+        hw = report_value(calculated.get("amount_hot_water_sales", {}).get(value_field))
+        steam = report_value(calculated.get("amount_steam_sales", {}).get(value_field))
+        return round(hw + steam * STEAM_HEAT_FACTOR, 4)
+    if key == "consumption_total_network_fill_water":
+        total_fill = sum(
+            report_value(calculated.get(dep, {}).get(value_field))
+            for dep in WATER_FILL_SOURCE_KEYS
+        )
+        return round(total_fill, 4)
+    if key == "eco_total_cost":
+        direct_income = report_value(calculated.get("eco_direct_income", {}).get(value_field))
+        marginal_profit = report_value(calculated.get("eco_marginal_profit", {}).get(value_field))
+        return round(direct_income - marginal_profit, 4)
+    return report_value(calculated.get(key, {}).get(value_field))
+
+
+def _query_subjects_metrics(
+    engine: HeatingAnalysisEngine,
+    keys: Sequence[str],
+    w_start: date,
+    w_end: date,
+    *,
+    include_peer: bool = False,
+) -> Tuple[Dict[Tuple[str, str], Optional[float]], Dict[Tuple[str, str], Optional[float]]]:
+    """统一通过 HeatingAnalysisEngine 批量计算 10 家主体指定区间的本期（及可选同期）指标值。"""
+    engine_keys = _expand_engine_query_keys(keys)
+    curr_vals: Dict[Tuple[str, str], Optional[float]] = {}
+    peer_vals: Dict[Tuple[str, str], Optional[float]] = {}
+
+    for comp_code, _ in SUBJECTS:
+        try:
+            calculated = engine.compute_analysis_rows(
+                comp_code, engine_keys, w_start, w_end, aggregate=True, clip_to_season=False
+            )
+            for k in keys:
+                curr_vals[(comp_code, k)] = _resolve_derived_metric(k, calculated, "value_biz_date", comp_code)
+                if include_peer:
+                    peer_vals[(comp_code, k)] = _resolve_derived_metric(k, calculated, "value_peer_date", comp_code)
+        except Exception:
+            for k in keys:
+                curr_vals[(comp_code, k)] = 0.0
+                if include_peer:
+                    peer_vals[(comp_code, k)] = 0.0
+
+    return curr_vals, peer_vals
+
+
+def _sum_optional_decimals(vals: Sequence[Any]) -> Optional[float]:
+    """将序列中的非空数值相加；全部为空时返回 None，部分为空时忽略空项。"""
+    non_null = [float(v) for v in vals if v is not None]
+    if not non_null:
+        return None
+    return round(sum(non_null), 4)
+
+
+def _summarize_weather_and_hdd20(
+    daily_map: Dict[date, Dict[str, Any]],
+    w_start: Optional[date],
+    w_end: Optional[date],
+) -> Dict[str, Optional[float]]:
+    """根据逐日气温映射统计区间平均气温、累计 HDD20 (℃·日) 与日均 HDD20 (℃/日)。"""
+    if w_start is None or w_end is None or w_start > w_end:
+        return {"avg_temp": None, "hdd20_sum": None, "hdd20_avg": None}
+    temps: List[float] = []
+    hdds: List[float] = []
+    cur = w_start
+    while cur <= w_end:
+        row = daily_map.get(cur)
+        t_avg = row.get("aver_temp") if row else None
+        if t_avg is not None:
+            t_f = float(t_avg)
+            temps.append(t_f)
+            hdds.append(max(20.0 - t_f, 0.0))
+        cur += timedelta(days=1)
+    if not temps:
+        return {"avg_temp": None, "hdd20_sum": None, "hdd20_avg": None}
+    return {
+        "avg_temp": round(sum(temps) / len(temps), 2),
+        "hdd20_sum": round(sum(hdds), 2),
+        "hdd20_avg": round(sum(hdds) / len(hdds), 2),
+    }
+
+
 def compute_monthly_cumulative_data(
     db: Session,
     engine: HeatingAnalysisEngine,
@@ -319,22 +609,7 @@ def compute_monthly_cumulative_data(
     """
     m_start: date = month_info["month_start"]
     m_cutoff: date = month_info["month_cutoff"]
-    curr_vals: Dict[Tuple[str, str], Optional[float]] = {}
-    peer_vals: Dict[Tuple[str, str], Optional[float]] = {}
-
-    for comp_code, _ in SUBJECTS:
-        try:
-            calculated = engine.compute_analysis_rows(
-                comp_code, keys, m_start, m_cutoff, aggregate=True, clip_to_season=False
-            )
-            for k in keys:
-                item_res = calculated.get(k, {})
-                curr_vals[(comp_code, k)] = report_value(item_res.get("value_biz_date"))
-                peer_vals[(comp_code, k)] = report_value(item_res.get("value_peer_date"))
-        except Exception:
-            for k in keys:
-                curr_vals[(comp_code, k)] = 0.0
-                peer_vals[(comp_code, k)] = 0.0
+    curr_vals, peer_vals = _query_subjects_metrics(engine, keys, m_start, m_cutoff, include_peer=True)
 
     # 复用单月口径提取该月度计划值（含主城区与集团层级自动聚合）
     single_month_plans, _ = compute_period_and_month_plans(db, m_start, m_cutoff)
@@ -384,6 +659,8 @@ def _style_metric_row(
     left_cols: Tuple[int, ...],
     int_cols: Tuple[int, ...] = (),
     signed_percent_cols: Tuple[int, ...] = (),
+    diff_cols: Tuple[int, ...] = (),
+    is_percent_metric: bool = False,
     data_font: Font,
     bold_data_font: Font,
     data_border: Border,
@@ -391,6 +668,10 @@ def _style_metric_row(
     summary_fill: PatternFill,
 ) -> None:
     """统一应用指标对比明细行的字体、底纹、边框、对齐与数字格式。"""
+    align_center = Alignment(horizontal="center", vertical="center")
+    align_left = Alignment(horizontal="left", vertical="center")
+    align_right = Alignment(horizontal="right", vertical="center")
+
     for col_i in range(1, col_count + 1):
         cell = ws.cell(row=row_idx, column=col_i)
         cell.font = bold_data_font if is_summary else data_font
@@ -401,21 +682,377 @@ def _style_metric_row(
             cell.fill = alt_fill
 
         if col_i in center_cols:
-            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.alignment = align_center
         elif col_i in left_cols:
-            cell.alignment = Alignment(horizontal="left", vertical="center")
+            cell.alignment = align_left
         else:
-            cell.alignment = Alignment(horizontal="right", vertical="center")
+            cell.alignment = align_right
             if cell.value is None:
                 continue
             if col_i in signed_percent_cols:
                 cell.number_format = "+0.0%;-0.0%;0.0%"
             elif col_i in percent_cols:
                 cell.number_format = "0.0%"
+            elif is_percent_metric:
+                cell.number_format = "+0.00%;-0.00%;0.00%" if col_i in diff_cols else "0.00%"
             elif col_i in int_cols:
                 cell.number_format = "#,##0"
             else:
                 cell.number_format = "#,##0" if decimals == 0 else f"#,##0.{'0' * decimals}"
+
+
+def _write_daily_wide_sheet(
+    wb: openpyxl.Workbook,
+    *,
+    engine: HeatingAnalysisEngine,
+    keys: Sequence[str],
+    start: date,
+    end: date,
+    peer_start: date,
+    peer_end: date,
+    prev_start: Optional[date],
+    prev_end: Optional[date],
+    has_prev: bool,
+    daily_weather_map: Dict[date, Dict[str, Any]],
+    data_font: Font,
+    bold_data_font: Font,
+    data_border: Border,
+    alt_fill: PatternFill,
+    summary_fill: PatternFill,
+) -> None:
+    """生成 Sheet 8：本期、同期、上期每日 × 全 10 家主体全量指标宽表。"""
+    ws8 = wb.create_sheet(title="每日分主体指标宽表")
+    prev_desc = f" | 上期: {prev_start.isoformat()}~{prev_end.isoformat()}" if (has_prev and prev_start and prev_end) else ""
+    ws8.cell(
+        row=1,
+        column=1,
+        value=(
+            f"供暖集团每日分主体全量指标明细宽表 "
+            f"[本期: {start.isoformat()}~{end.isoformat()} | 同期: {peer_start.isoformat()}~{peer_end.isoformat()}{prev_desc} | "
+            f"气象四列仅在集团全口径汇总行展示]"
+        ),
+    )
+    headers8 = [
+        "日期", "主体编码", "单位名称",
+        "主城区最高气温(℃)", "主城区最低气温(℃)", "主城区平均气温(℃)", "采暖度日数HDD20(℃·日)",
+    ] + [f"{label}({unit})" for _, _, label, unit, _, _ in METRICS_WHITELIST]
+    ws8.append(headers8)
+
+    side_specs: List[Tuple[str, date, date]] = [("本期", start, end), ("同期", peer_start, peer_end)]
+    if has_prev and prev_start and prev_end:
+        side_specs.append(("上期", prev_start, prev_end))
+
+    align_center = Alignment(horizontal="center", vertical="center")
+    align_left = Alignment(horizontal="left", vertical="center")
+    align_right = Alignment(horizontal="right", vertical="center")
+    metric_formats = [
+        "0.00%" if k in PERCENT_VALUE_KEYS else ("#,##0" if dec == 0 else f"#,##0.{'0' * dec}")
+        for _, k, _, _, _, dec in METRICS_WHITELIST
+    ]
+
+    seen_days: set[date] = set()
+    row_idx8 = 3
+    for _, s_start, s_end in side_specs:
+        cur_day = s_start
+        while cur_day <= s_end:
+            if cur_day in seen_days:
+                cur_day += timedelta(days=1)
+                continue
+            seen_days.add(cur_day)
+
+            day_vals, _ = _query_subjects_metrics(engine, keys, cur_day, cur_day, include_peer=False)
+            w_row = daily_weather_map.get(cur_day, {})
+            t_max = w_row.get("max_temp")
+            t_min = w_row.get("min_temp")
+            t_avg = w_row.get("aver_temp")
+            hdd20_day = round(max(20.0 - float(t_avg), 0.0), 2) if t_avg is not None else None
+
+            for comp_code, comp_cn in SUBJECTS:
+                is_summary = comp_code in ("Group", "ZhuChengQu")
+                is_group = comp_code == "Group"
+                row_data8: List[Any] = [
+                    cur_day.isoformat(),
+                    comp_code,
+                    comp_cn,
+                    t_max if is_group else None,
+                    t_min if is_group else None,
+                    t_avg if is_group else None,
+                    hdd20_day if is_group else None,
+                ] + [day_vals.get((comp_code, k)) for k in keys]
+
+                ws8.append(row_data8)
+                for col_i in range(1, len(row_data8) + 1):
+                    cell = ws8.cell(row=row_idx8, column=col_i)
+                    cell.font = bold_data_font if is_summary else data_font
+                    cell.border = data_border
+                    if is_summary:
+                        cell.fill = summary_fill
+                    elif row_idx8 % 2 == 1:
+                        cell.fill = alt_fill
+
+                    if col_i in (1, 2):
+                        cell.alignment = align_center
+                    elif col_i == 3:
+                        cell.alignment = align_left
+                    else:
+                        cell.alignment = align_right
+                        if cell.value is not None:
+                            if col_i <= 7:
+                                cell.number_format = "0.00"
+                            else:
+                                cell.number_format = metric_formats[col_i - 8]
+                row_idx8 += 1
+
+            cur_day += timedelta(days=1)
+
+    _apply_styles_to_sheet(ws8, "每日分主体指标宽表", header_row_idx=2)
+
+
+def _write_spot_plant_analysis_sheet(
+    wb: openpyxl.Workbook,
+    *,
+    norm_spot_rows: Sequence[Dict[str, Any]],
+    start: date,
+    end: date,
+    spot_start: date,
+    data_font: Font,
+    bold_data_font: Font,
+    data_border: Border,
+    alt_fill: PatternFill,
+    summary_fill: PatternFill,
+) -> None:
+    """生成 Sheet 9：电力现货电厂数据分析（两厂结算汇总与波形相关性 + 单价区间分布 + 自 11 月 1 日逐日趋势）。"""
+    ws9 = wb.create_sheet(title="电力现货电厂分析")
+    ws9.cell(
+        row=1,
+        column=1,
+        value=(
+            f"辽宁电力现货市场与热电厂量价深度分析表 "
+            f"[本期窗口: {start.isoformat()}~{end.isoformat()} | 累计窗口: {spot_start.isoformat()}~{end.isoformat()}]"
+        ),
+    )
+
+    period_rows = [
+        r for r in norm_spot_rows
+        if r.get("trade_date_str") and start.isoformat() <= r["trade_date_str"] <= end.isoformat()
+    ]
+    season_summary = compute_spot_window_summary(norm_spot_rows, spot_start, end)
+    period_summary = compute_spot_window_summary(period_rows, start, end)
+
+    section_fill = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+    section_font = Font(name="Microsoft YaHei", size=10, bold=True, color="1F4E79")
+    sub_header_fill = PatternFill(start_color="1F4E79", end_color="1F4E79", fill_type="solid")
+    sub_header_font = Font(name="Microsoft YaHei", size=9, bold=True, color="FFFFFF")
+    align_center = Alignment(horizontal="center", vertical="center")
+    align_left = Alignment(horizontal="left", vertical="center")
+    align_right = Alignment(horizontal="right", vertical="center")
+
+    def _write_section_banner(row_i: int, title: str, col_span: int) -> None:
+        ws9.row_dimensions[row_i].height = 22
+        c = ws9.cell(row=row_i, column=1, value=title)
+        c.font = section_font
+        c.alignment = align_left
+        for ci in range(1, col_span + 1):
+            sc = ws9.cell(row=row_i, column=ci)
+            sc.fill = section_fill
+            sc.border = data_border
+
+    def _write_table_header(row_i: int, headers: Sequence[str]) -> None:
+        ws9.row_dimensions[row_i].height = 24
+        for ci, h in enumerate(headers, start=1):
+            hc = ws9.cell(row=row_i, column=ci, value=h)
+            hc.fill = sub_header_fill
+            hc.font = sub_header_font
+            hc.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            hc.border = data_border
+
+    # -------------------------------------------------------------------------
+    # 区块 1：两厂量价结算与波形相关性汇总
+    # -------------------------------------------------------------------------
+    sec1_headers = [
+        "统计窗口", "分析对象", "覆盖天数", "有效点位数", "预期点位数",
+        "日前均价(元/MWh)", "日前最高(元/MWh)", "日前最低(元/MWh)",
+        "实时均价(元/MWh)", "实时最高(元/MWh)", "实时最低(元/MWh)", "平均价差(元/MWh)",
+        "日前负电价点数", "日前负电价占比", "实时负电价点数", "实时负电价占比",
+        "售电量(MWh)", "现货电费-实时账单(元)", "合约差价电费(元)", "电量电费收入-实时(元)",
+        "平均现货电价-实时(元/MWh)", "较实时均价浮动率",
+        "现货电费-日前测算(元)", "日前较实时电费差额(元)", "电量电费收入-日前测算(元)",
+        "平均现货电价-日前测算(元/MWh)", "日前较实时均价差(元/MWh)",
+        "对日前相关系数(日内去均值)", "对日前相关系数(全局)",
+        "对实时相关系数(日内去均值)", "对实时相关系数(全局)",
+    ]
+    cur_row = 3
+    _write_section_banner(cur_row, f"一、市场均价、两厂量价结算及波形相关性汇总（含本期 {start.isoformat()}~{end.isoformat()} 与自 {spot_start.isoformat()} 起累计）", len(sec1_headers))
+    cur_row += 1
+    _write_table_header(cur_row, sec1_headers)
+    cur_row += 1
+
+    window_bundles = [
+        (f"本期({start.strftime('%m.%d')}-{end.strftime('%m.%d')})", period_summary),
+        (f"自{spot_start.strftime('%m.%d')}起累计", season_summary),
+    ]
+    for w_name, summ in window_bundles:
+        # 市场大盘行
+        mkt_row = [
+            w_name, "全省市场大盘", summ["day_count"], summ["point_count"], summ["expected_points"],
+            summ["avg_da"], summ["max_da"], summ["min_da"],
+            summ["avg_rt"], summ["max_rt"], summ["min_rt"], summ["avg_spread"],
+            summ["da_neg_points"], summ["da_neg_ratio"], summ["rt_neg_points"], summ["rt_neg_ratio"],
+            None, None, None, None, None, None, None, None, None, None, None, None, None, None, None,
+        ]
+        for ci, val in enumerate(mkt_row, start=1):
+            cell = ws9.cell(row=cur_row, column=ci, value=val)
+            cell.font = bold_data_font
+            cell.fill = summary_fill
+            cell.border = data_border
+            cell.alignment = align_center if ci <= 2 else align_right
+            if val is not None and ci > 2:
+                if ci in (3, 4, 5, 13, 15):
+                    cell.number_format = "#,##0"
+                elif ci in (14, 16):
+                    cell.number_format = "0.0%"
+                else:
+                    cell.number_format = "#,##0.00"
+        cur_row += 1
+
+        # 北海热电厂 & 香海热电厂行
+        for plant_key in ("beihai", "xianghai"):
+            p = summ["plants"][plant_key]
+            p_row = [
+                w_name, p["plant_cn"], summ["day_count"], summ["point_count"], summ["expected_points"],
+                None, None, None, None, None, None, None, None, None, None, None,
+                p["sales"], p["spot_fee"], p["contract_fee"], p["revenue_fee"],
+                p["avg_spot_price"], p["diff_rate"],
+                p["da_spot_fee"], p["da_spot_fee_diff"], p["da_revenue_fee"],
+                p["avg_da_spot_price"], p["avg_da_price_diff"],
+                p["corr_da_intraday"], p["corr_da_global"], p["corr_rt_intraday"], p["corr_rt_global"],
+            ]
+            for ci, val in enumerate(p_row, start=1):
+                cell = ws9.cell(row=cur_row, column=ci, value=val)
+                cell.font = data_font
+                if cur_row % 2 == 1:
+                    cell.fill = alt_fill
+                cell.border = data_border
+                cell.alignment = align_center if ci <= 2 else align_right
+                if val is not None and ci > 2:
+                    if ci in (3, 4, 5):
+                        cell.number_format = "#,##0"
+                    elif ci == 22:
+                        cell.number_format = "+0.00%;-0.00%;0.00%"
+                    elif ci in (18, 19, 20, 23, 24, 25):
+                        cell.number_format = "#,##0"
+                    elif ci >= 28:
+                        cell.number_format = "+0.00;-0.00;0.00"
+                    else:
+                        cell.number_format = "#,##0.00"
+            cur_row += 1
+
+    # -------------------------------------------------------------------------
+    # 区块 2：现货单价区间 · 上网电量分布
+    # -------------------------------------------------------------------------
+    cur_row += 1
+    sec2_headers = [
+        "统计窗口", "电价测算基准", "统计对象", "单价区间(元/MWh)", "区间分类",
+        "上网电量(MWh)", "电量占比", "覆盖时段点数", "时段占比", "加权平均电价(元/MWh)",
+    ]
+    _write_section_banner(cur_row, "二、现货单价区间 · 上网电量分布统计（负电价 / 低电价 / 常规基准 / 高电价）", len(sec2_headers))
+    cur_row += 1
+    _write_table_header(cur_row, sec2_headers)
+    cur_row += 1
+
+    dist_windows = [
+        (f"本期({start.strftime('%m.%d')}-{end.strftime('%m.%d')})", period_rows),
+        (f"自{spot_start.strftime('%m.%d')}起累计", norm_spot_rows),
+    ]
+    for w_name, w_rows in dist_windows:
+        for basis_key, basis_cn in (("real_time", "实时电价口径"), ("day_ahead", "日前电价口径")):
+            for plant_key, plant_cn in (("all", "两厂总计"), ("beihai", "北海热电厂"), ("xianghai", "香海热电厂")):
+                is_total_plant = plant_key == "all"
+                for item in compute_price_interval_distribution(w_rows, plant_key, basis_key):
+                    d_row = [
+                        w_name, basis_cn, plant_cn, item["label"], item["name"],
+                        item["sales"], item["sales_ratio"], item["point_count"], item["point_ratio"], item["avg_price"],
+                    ]
+                    for ci, val in enumerate(d_row, start=1):
+                        cell = ws9.cell(row=cur_row, column=ci, value=val)
+                        cell.font = bold_data_font if is_total_plant else data_font
+                        cell.border = data_border
+                        if is_total_plant:
+                            cell.fill = summary_fill
+                        elif cur_row % 2 == 1:
+                            cell.fill = alt_fill
+                        cell.alignment = align_center if ci <= 5 else align_right
+                        if val is not None and ci > 5:
+                            if ci in (7, 9):
+                                cell.number_format = "0.0%"
+                            elif ci == 8:
+                                cell.number_format = "#,##0"
+                            else:
+                                cell.number_format = "#,##0.00"
+                    cur_row += 1
+
+    # -------------------------------------------------------------------------
+    # 区块 3：自 11 月 1 日起逐日电力现货价格与两厂量价明细
+    # -------------------------------------------------------------------------
+    cur_row += 1
+    sec3_headers = [
+        "交易日期", "点位数",
+        "日前均价(元/MWh)", "日前最高(元/MWh)", "日前最低(元/MWh)",
+        "实时均价(元/MWh)", "实时最高(元/MWh)", "实时最低(元/MWh)", "平均价差(元/MWh)",
+        "日前负电价点数", "实时负电价点数",
+        "北海售电量(MWh)", "北海实时现货电费(元)", "北海合约电费(元)", "北海总电费收入(元)", "北海实时加权均价(元/MWh)",
+        "香海售电量(MWh)", "香海实时现货电费(元)", "香海合约电费(元)", "香海总电费收入(元)", "香海实时加权均价(元/MWh)",
+        "两厂合计售电量(MWh)",
+    ]
+    _write_section_banner(cur_row, f"三、逐日电力现货市场价格与两厂量价指标趋势 [{spot_start.isoformat()} ~ {end.isoformat()}]", len(sec3_headers))
+    cur_row += 1
+    _write_table_header(cur_row, sec3_headers)
+    cur_row += 1
+
+    for d_item in compute_spot_daily_series(norm_spot_rows):
+        bh = d_item["beihai"]
+        xh = d_item["xianghai"]
+        daily_row = [
+            d_item["trade_date"], d_item["point_count"],
+            d_item["avg_da"], d_item["max_da"], d_item["min_da"],
+            d_item["avg_rt"], d_item["max_rt"], d_item["min_rt"], d_item["avg_spread"],
+            d_item["da_neg_points"], d_item["rt_neg_points"],
+            bh["sales"], bh["spot_fee"], bh["contract_fee"], bh["revenue_fee"], bh["avg_spot_price"],
+            xh["sales"], xh["spot_fee"], xh["contract_fee"], xh["revenue_fee"], xh["avg_spot_price"],
+            d_item["total_sales"],
+        ]
+        for ci, val in enumerate(daily_row, start=1):
+            cell = ws9.cell(row=cur_row, column=ci, value=val)
+            cell.font = data_font
+            cell.border = data_border
+            if cur_row % 2 == 1:
+                cell.fill = alt_fill
+            cell.alignment = align_center if ci <= 2 else align_right
+            if val is not None and ci > 2:
+                if ci in (10, 11, 13, 14, 15, 18, 19, 20):
+                    cell.number_format = "#,##0"
+                else:
+                    cell.number_format = "#,##0.00"
+        cur_row += 1
+
+    # 统一主标题与列宽自适应
+    ws9.row_dimensions[1].height = 28
+    ws9.cell(row=1, column=1).font = Font(name="Microsoft YaHei", size=13, bold=True, color="1F4E79")
+    ws9.cell(row=1, column=1).alignment = Alignment(vertical="center")
+    for col in ws9.columns:
+        col_letter = get_column_letter(col[0].column)
+        max_len = 0
+        for cell in col:
+            if cell.row == 1:
+                continue
+            val_str = str(cell.value or "")
+            # 跳过横向跨列的分区标题文字测宽
+            if cell.fill == section_fill:
+                continue
+            cell_len = sum(2 if ord(ch) > 127 else 1 for ch in val_str)
+            if cell_len > max_len:
+                max_len = cell_len
+        ws9.column_dimensions[col_letter].width = max(max_len + 3, 13)
 
 
 def generate_period_report_xlsx(
@@ -425,7 +1062,7 @@ def generate_period_report_xlsx(
     include_prev: bool = True
 ) -> io.BytesIO:
     """
-    生成周期运行汇报综合多维数据分析 XLSX 报表（包含 6 个标准 Sheet）。
+    生成周期运行汇报综合多维数据分析 XLSX 报表（包含 9 个标准 Sheet）。
     返回内存中的二进制字节流。
     """
     comp_dates = compute_comparison_dates(start, end, include_prev)
@@ -449,8 +1086,20 @@ def generate_period_report_xlsx(
     alt_fill = PatternFill(start_color="F9FAFB", end_color="F9FAFB", fill_type="solid")
     summary_fill = PatternFill(start_color="F0F4F8", end_color="F0F4F8", fill_type="solid")
 
-    # 3. 提取业务数据（本期、同期、上期与当月累计）
+    # 3. 提取业务数据（预加载供暖季至今及同期底表，极速批量计算本期、同期、上期与当月累计）
     engine = HeatingAnalysisEngine(db)
+    nov1 = get_heating_season_nov1(start)
+    preload_curr_start = min(nov1, start.replace(day=1), prev_start or start)
+    preload_peer_start = min(get_peer_date(nov1), get_peer_date(start.replace(day=1)), peer_start)
+    preload_peer_end = max(peer_end, get_peer_date(end))
+    preload_ranges = [(preload_curr_start, end), (preload_peer_start, preload_peer_end)]
+    if has_prev and prev_start and prev_end and prev_start < preload_curr_start:
+        preload_ranges.append((prev_start, prev_end))
+    try:
+        engine.preload_daily_range(preload_ranges, skip_complaint_counters=True)
+    except Exception:
+        pass
+
     keys = [m[1] for m in METRICS_WHITELIST]
     windows = [("curr", start, end), ("sync", peer_start, peer_end)]
     if has_prev and prev_start and prev_end:
@@ -459,14 +1108,9 @@ def generate_period_report_xlsx(
     # 批量计算各主体、各窗口指标值
     values: Dict[Tuple[str, str, str], Optional[float]] = {}
     for side, w_start, w_end in windows:
-        for comp_code, _ in SUBJECTS:
-            try:
-                calculated = engine.compute_analysis_rows(comp_code, keys, w_start, w_end, aggregate=True, clip_to_season=False)
-                for k in keys:
-                    values[(side, comp_code, k)] = report_value(calculated.get(k, {}).get("value_biz_date"))
-            except Exception:
-                for k in keys:
-                    values[(side, comp_code, k)] = 0.0
+        side_vals, _ = _query_subjects_metrics(engine, keys, w_start, w_end, include_peer=False)
+        for (comp_code, k), val in side_vals.items():
+            values[(side, comp_code, k)] = val
 
     # 计算所跨月份的本期计划分解测算值，以及各自然月的月初至截止日当月累计数据
     _, period_plans = compute_period_and_month_plans(db, start, end)
@@ -561,6 +1205,8 @@ def generate_period_report_xlsx(
                 percent_cols=(9, 13, 17, 20),
                 center_cols=(1, 3, 4, 6),
                 left_cols=(2, 5),
+                diff_cols=(16, 19),
+                is_percent_metric=(key in PERCENT_VALUE_KEYS),
                 data_font=data_font,
                 bold_data_font=bold_data_font,
                 data_border=data_border,
@@ -684,31 +1330,61 @@ def generate_period_report_xlsx(
     _apply_styles_to_sheet(ws2, "设备运行与开停机", header_row_idx=2)
 
     # =========================================================================
-    # Sheet 3: 电力现货电价走势
+    # Sheet 3: 电力现货电价走势（自供暖季 11 月 1 日起至统计结束日，含账单实时电价及北海/香海分时上网电量）
     # =========================================================================
     ws3 = wb.create_sheet(title="电力现货电价走势")
-    ws3.cell(row=1, column=1, value=f"辽宁电力现货 15 分钟日前与实时电价时序明细表 [{start.isoformat()} ~ {end.isoformat()}]")
-    headers3 = ["交易日期", "点位序号", "点位时刻", "日前电价(元/MWh)", "实时电价(元/MWh)", "实时与日前价差(元/MWh)"]
+    spot_start = min(get_heating_season_nov1(start), start)
+    ws3.cell(
+        row=1,
+        column=1,
+        value=(
+            f"辽宁电力现货 15 分钟日前/实时/账单电价与北海香海分时上网电量明细表 "
+            f"[{spot_start.isoformat()} ~ {end.isoformat()}]"
+        ),
+    )
+    headers3 = [
+        "交易日期", "点位序号", "点位时刻",
+        "日前电价(元/MWh)", "实时电价(元/MWh)", "账单实时电价(元/MWh)", "实时与日前价差(元/MWh)",
+        "北海上网电量(MWh)", "香海上网电量(MWh)", "两厂合计上网电量(MWh)",
+    ]
     ws3.append(headers3)
 
     spot_sql = text("""
-        SELECT trade_date, point_index, time_label, day_ahead_price, real_time_price
+        SELECT
+            trade_date, point_index, time_label,
+            day_ahead_price, real_time_price, bill_real_time_price,
+            beihai_unit1_sales, beihai_unit2_sales, beihai_unit3_sales,
+            xianghai_unit1_sales, xianghai_unit2_sales, xianghai_unit3_sales, xianghai_unit4_sales,
+            beihai_unit1_contract_quantity, beihai_unit1_contract_price,
+            beihai_unit2_contract_quantity, beihai_unit2_contract_price,
+            beihai_unit3_contract_quantity, beihai_unit3_contract_price,
+            xianghai_unit1_contract_quantity, xianghai_unit1_contract_price,
+            xianghai_unit2_contract_quantity, xianghai_unit2_contract_price,
+            xianghai_unit3_contract_quantity, xianghai_unit3_contract_price,
+            xianghai_unit4_contract_quantity, xianghai_unit4_contract_price
         FROM public.spot_electricity_15min_data
         WHERE trade_date >= :start AND trade_date <= :end
         ORDER BY trade_date ASC, point_index ASC
     """)
-    spot_rows = db.execute(spot_sql, {"start": start.isoformat(), "end": end.isoformat()}).mappings().all()
+    spot_rows = db.execute(spot_sql, {"start": spot_start.isoformat(), "end": end.isoformat()}).mappings().all()
+    norm_spot_rows = [normalize_spot_row(dict(s_row)) for s_row in spot_rows]
 
+    align_center3 = Alignment(horizontal="center", vertical="center")
+    align_right3 = Alignment(horizontal="right", vertical="center")
     row_idx3 = 3
-    for s_row in spot_rows:
-        t_date = str(s_row["trade_date"])
-        p_idx = s_row["point_index"]
-        t_lbl = s_row["time_label"] or ""
-        da_p = float(s_row["day_ahead_price"]) if s_row["day_ahead_price"] is not None else None
-        rt_p = float(s_row["real_time_price"]) if s_row["real_time_price"] is not None else None
-        spread = round(rt_p - da_p, 2) if (da_p is not None and rt_p is not None) else None
-
-        r_data = [t_date, p_idx, t_lbl, da_p, rt_p, spread]
+    for ns_row in norm_spot_rows:
+        r_data = [
+            ns_row["trade_date_str"],
+            ns_row.get("point_index"),
+            ns_row.get("time_label") or "",
+            ns_row["day_ahead_price"],
+            ns_row["real_time_price"],
+            ns_row["bill_real_time_price"],
+            round(ns_row["price_spread"], 2) if ns_row["price_spread"] is not None else None,
+            ns_row["beihai_display_sales"],
+            ns_row["xianghai_display_sales"],
+            ns_row["total_display_sales"],
+        ]
         ws3.append(r_data)
         for col_i in range(1, len(r_data) + 1):
             cell = ws3.cell(row=row_idx3, column=col_i)
@@ -717,9 +1393,9 @@ def generate_period_report_xlsx(
             if row_idx3 % 2 == 1:
                 cell.fill = alt_fill
             if col_i in (1, 2, 3):
-                cell.alignment = Alignment(horizontal="center", vertical="center")
+                cell.alignment = align_center3
             else:
-                cell.alignment = Alignment(horizontal="right", vertical="center")
+                cell.alignment = align_right3
                 if cell.value is not None:
                     cell.number_format = "#,##0.00"
         row_idx3 += 1
@@ -763,24 +1439,35 @@ def generate_period_report_xlsx(
     _apply_styles_to_sheet(ws4, "调度日志与抢修记录", header_row_idx=2)
 
     # Sheet 5：复用北京时间逐日聚合口径，保留完整日期和缺测空值。
-    # 气温明细单独延伸结束日期后 7 天，不扩大其他工作表的统计范围。
+    # 自供暖季 11 月 1 日起至结束日期后 7 天，覆盖全季至今走势与未来 7 日气温对照，不扩大其他业务工作表的统计范围。
+    weather_start = min(get_heating_season_nov1(start), start)
     weather_end = end + timedelta(days=7)
+    weather_peer_start = get_peer_date(weather_start)
     weather_peer_end = get_peer_date(weather_end)
+    weather_total_days = (weather_end - weather_start).days + 1
     ws5 = wb.create_sheet(title="每日气温明细")
-    ws5.cell(row=1, column=1, value=f"主城区每日气温明细（北京时间） [{start.isoformat()} ~ {weather_end.isoformat()}]；查询期间截至 {end.isoformat()}，另含结束日期后7日本期及同期气温；缺测留空")
+    ws5.cell(
+        row=1,
+        column=1,
+        value=(
+            f"主城区每日气温明细（北京时间） [{weather_start.isoformat()} ~ {weather_end.isoformat()}]；"
+            f"自{weather_start.isoformat()}起至查询结束日({end.isoformat()})及结束日期后7日本期及同期气温；缺测留空"
+        ),
+    )
     ws5.append(["日期", "最高气温(℃)", "最低气温(℃)", "平均气温(℃)",
                 "同期日期", "同期最高气温(℃)", "同期最低气温(℃)", "同期平均气温(℃)"])
     temperature_engine = DailyDashboardEngine(db)
     daily_weather = {
         row["date"]: row
-        for row in temperature_engine.compute_temperature_data(start, weather_end)
+        for row in temperature_engine.compute_temperature_data(weather_start, weather_end)
     }
     peer_daily_weather = {
         row["date"]: row
-        for row in temperature_engine.compute_temperature_data(peer_start, weather_peer_end)
+        for row in temperature_engine.compute_temperature_data(weather_peer_start, weather_peer_end)
     }
-    for offset in range(comp_dates["days_count"] + 7):
-        day = start + timedelta(days=offset)
+    align_center5 = Alignment(horizontal="center", vertical="center")
+    for offset in range(weather_total_days):
+        day = weather_start + timedelta(days=offset)
         weather = daily_weather.get(day, {})
         # 逐日沿用系统同期映射，闰年 2 月 29 日对齐去年 2 月 28 日。
         peer_day = get_peer_date(day)
@@ -790,7 +1477,7 @@ def generate_period_report_xlsx(
         for cell in ws5[ws5.max_row]:
             cell.font = data_font
             cell.border = data_border
-            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.alignment = align_center5
             cell.number_format = "yyyy-mm-dd" if cell.column in (1, 5) else "0.00"
             if cell.row % 2 == 1:
                 cell.fill = alt_fill
@@ -864,6 +1551,8 @@ def generate_period_report_xlsx(
                     left_cols=(7, 10),
                     int_cols=(3, 4),
                     signed_percent_cols=(16,),
+                    diff_cols=(18,),
+                    is_percent_metric=(key in PERCENT_VALUE_KEYS),
                     data_font=data_font,
                     bold_data_font=bold_data_font,
                     data_border=data_border,
@@ -908,6 +1597,176 @@ def generate_period_report_xlsx(
             row_idx6 += 1
 
     _apply_styles_to_sheet(ws6, "当月累计与月计划对标", header_row_idx=2)
+
+    # =========================================================================
+    # Sheet 7: 历周精选指标趋势（自 11 月 1 日起按周切片至本期，含对应同期周数据）
+    # =========================================================================
+    ws7 = wb.create_sheet(title="历周精选指标趋势")
+    weekly_periods = build_weekly_periods(start, end)
+    weekly_nov1 = get_heating_season_nov1(start)
+    ws7.cell(
+        row=1,
+        column=1,
+        value=(
+            f"供暖集团历周精选指标趋势对标表 [自{weekly_nov1.isoformat()}起按7天切分历周并附本期({start.isoformat()}~{end.isoformat()}) | "
+            f"覆盖全部10家主体；工商业售热量=高温水+售汽×{STEAM_HEAT_FACTOR}；热网补水含主城区一次网电厂补水]"
+        ),
+    )
+    headers7 = [
+        "周次", "周期区间", "本期天数", "同期区间", "同期天数",
+        "主体编码", "单位名称", "指标分类", "系统字段名", "指标名称", "单位",
+        "本期周值", "同期周值", "同比增减", "同比增幅",
+    ]
+    ws7.append(headers7)
+
+    # 直接复用 Sheet 5 已查询的 [weather_start, weather_end] 逐日气温与同期气温字典
+    weekly_curr_weather = daily_weather
+    weekly_peer_weather = peer_daily_weather
+
+    weekly_biz_keys = [m[1] for m in WEEKLY_BUSINESS_METRICS]
+    row_idx7 = 3
+    for w_period in weekly_periods:
+        w_label = w_period["label"]
+        w_start_d: date = w_period["start"]
+        w_end_d: date = w_period["end"]
+        w_days: int = w_period["days"]
+        wp_start: Optional[date] = w_period["peer_start"]
+        wp_end: Optional[date] = w_period["peer_end"]
+        wp_days: int = w_period["peer_days"]
+
+        w_range_str = f"{w_start_d.isoformat()} ~ {w_end_d.isoformat()}"
+        wp_range_str = f"{wp_start.isoformat()} ~ {wp_end.isoformat()}" if (wp_start and wp_end) else "—"
+
+        # 业务指标：本期区间直接复用已计算的 values，避免重复查询
+        if w_period["is_current"]:
+            w_curr_vals = {(c, k): values.get(("curr", c, k)) for c, _ in SUBJECTS for k in weekly_biz_keys}
+            # 若本期同期区间与全局 peer_start..peer_end 一致则直接复用，否则按精确同期重算
+            if wp_start == peer_start and wp_end == peer_end:
+                w_sync_vals = {(c, k): values.get(("sync", c, k)) for c, _ in SUBJECTS for k in weekly_biz_keys}
+            elif wp_start is not None and wp_end is not None:
+                w_sync_vals, _ = _query_subjects_metrics(engine, weekly_biz_keys, wp_start, wp_end, include_peer=False)
+            else:
+                w_sync_vals = {}
+        else:
+            w_curr_vals, _ = _query_subjects_metrics(engine, weekly_biz_keys, w_start_d, w_end_d, include_peer=False)
+            if wp_start is not None and wp_end is not None:
+                w_sync_vals, _ = _query_subjects_metrics(engine, weekly_biz_keys, wp_start, wp_end, include_peer=False)
+            else:
+                w_sync_vals = {}
+
+        # 1) 写入该周主城区气温与 HDD20（仅挂于 Group 集团全口径汇总行下）
+        w_weather_curr = _summarize_weather_and_hdd20(weekly_curr_weather, w_start_d, w_end_d)
+        w_weather_peer = _summarize_weather_and_hdd20(weekly_peer_weather, wp_start, wp_end)
+        weather_metric_values = {
+            "aver_temp_main_city": (w_weather_curr["avg_temp"], w_weather_peer["avg_temp"]),
+            "hdd20_sum": (w_weather_curr["hdd20_sum"], w_weather_peer["hdd20_sum"]),
+            "hdd20_avg": (w_weather_curr["hdd20_avg"], w_weather_peer["hdd20_avg"]),
+        }
+        for w_cat, w_key, w_m_label, w_unit, w_dec in WEEKLY_WEATHER_METRICS:
+            wc_val, wp_val = weather_metric_values[w_key]
+            w_diff, w_rate = _calc_diff_and_rate(wc_val, wp_val)
+            # 摄氏度平均气温可能过零且存在正负号，按规范仅保留温差不计算无意义的同比增幅%
+            if w_key == "aver_temp_main_city":
+                w_rate = None
+            row_data7: List[Any] = [
+                w_label, w_range_str, w_days, wp_range_str, wp_days,
+                "Group", "集团全口径汇总", w_cat, w_key, w_m_label, w_unit,
+                wc_val, wp_val, w_diff, w_rate,
+            ]
+            ws7.append(row_data7)
+            _style_metric_row(
+                ws7, row_idx7, len(row_data7),
+                is_summary=True,
+                decimals=w_dec,
+                percent_cols=(15,),
+                center_cols=(1, 2, 3, 4, 5, 6, 8, 9, 11),
+                left_cols=(7, 10),
+                int_cols=(3, 5),
+                diff_cols=(14,),
+                data_font=data_font,
+                bold_data_font=bold_data_font,
+                data_border=data_border,
+                alt_fill=alt_fill,
+                summary_fill=summary_fill,
+            )
+            row_idx7 += 1
+
+        # 2) 写入该周全部 10 家主体的精选生产与单耗指标
+        for comp_code, comp_cn in SUBJECTS:
+            is_summary_comp = comp_code in ("Group", "ZhuChengQu")
+            for b_cat, b_key, b_label, b_unit, b_dec in WEEKLY_BUSINESS_METRICS:
+                bc_val = w_curr_vals.get((comp_code, b_key))
+                bp_val = w_sync_vals.get((comp_code, b_key)) if (wp_start is not None and wp_end is not None) else None
+                b_diff, b_rate = _calc_diff_and_rate(bc_val, bp_val)
+
+                row_data7 = [
+                    w_label, w_range_str, w_days, wp_range_str, wp_days,
+                    comp_code, comp_cn, b_cat, b_key, b_label, b_unit,
+                    bc_val, bp_val, b_diff, b_rate,
+                ]
+                ws7.append(row_data7)
+                _style_metric_row(
+                    ws7, row_idx7, len(row_data7),
+                    is_summary=is_summary_comp,
+                    decimals=b_dec,
+                    percent_cols=(15,),
+                    center_cols=(1, 2, 3, 4, 5, 6, 8, 9, 11),
+                    left_cols=(7, 10),
+                    int_cols=(3, 5),
+                    diff_cols=(14,),
+                    data_font=data_font,
+                    bold_data_font=bold_data_font,
+                    data_border=data_border,
+                    alt_fill=alt_fill,
+                    summary_fill=summary_fill,
+                )
+                row_idx7 += 1
+
+    _apply_styles_to_sheet(ws7, "历周精选指标趋势", header_row_idx=2)
+
+    # =========================================================================
+    # Sheet 8: 每日分主体指标宽表（本期、同期、上期逐日 × 全 10 家主体）
+    # =========================================================================
+    wide_weather_map = dict(daily_weather)
+    wide_weather_map.update(peer_daily_weather)
+    if has_prev and prev_start and prev_end and prev_start < weather_start:
+        for row in temperature_engine.compute_temperature_data(prev_start, min(prev_end, weather_start - timedelta(days=1))):
+            wide_weather_map[row["date"]] = row
+
+    _write_daily_wide_sheet(
+        wb,
+        engine=engine,
+        keys=keys,
+        start=start,
+        end=end,
+        peer_start=peer_start,
+        peer_end=peer_end,
+        prev_start=prev_start,
+        prev_end=prev_end,
+        has_prev=has_prev,
+        daily_weather_map=wide_weather_map,
+        data_font=data_font,
+        bold_data_font=bold_data_font,
+        data_border=data_border,
+        alt_fill=alt_fill,
+        summary_fill=summary_fill,
+    )
+
+    # =========================================================================
+    # Sheet 9: 电力现货电厂分析（结算汇总与波形相关性 + 单价区间分布 + 逐日趋势）
+    # =========================================================================
+    _write_spot_plant_analysis_sheet(
+        wb,
+        norm_spot_rows=norm_spot_rows,
+        start=start,
+        end=end,
+        spot_start=spot_start,
+        data_font=data_font,
+        bold_data_font=bold_data_font,
+        data_border=data_border,
+        alt_fill=alt_fill,
+        summary_fill=summary_fill,
+    )
 
     # 保存至内存流
     output = io.BytesIO()

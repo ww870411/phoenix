@@ -57,35 +57,89 @@ class HeatingAnalysisEngine:
     def __init__(self, session: Session):
         self.session = session
         self._daily_engine = DailyDashboardEngine(session)
+        self._const_period_cache: Dict[str, Dict[Tuple[str, str], float]] = {}
+        self._company_all_cache: Dict[Tuple[Any, ...], List[Dict[str, Any]]] = {}
+        self._preloaded_daily: Dict[Tuple[date, str, str], float] = {}
+        self._preloaded_meta: Dict[Tuple[str, str], Tuple[str, str, str]] = {}
+        self._preloaded_ranges: List[Tuple[date, date]] = []
+        self._skip_complaint_counters: bool = False
+
+    def preload_daily_range(
+        self,
+        ranges: Sequence[Tuple[date, date]],
+        *,
+        skip_complaint_counters: bool = False,
+    ) -> None:
+        """
+        一次性预加载指定日期范围集合内的 daily_basic_data 到实例内存字典，
+        消除大批量周度/逐日导出时的重复 SQL 往返。
+        """
+        valid_ranges = [(min(s, e), max(s, e)) for s, e in ranges if s and e]
+        if not valid_ranges:
+            return
+        self._skip_complaint_counters = self._skip_complaint_counters or skip_complaint_counters
+        where_parts = []
+        params: Dict[str, Any] = {}
+        for idx, (s, e) in enumerate(valid_ranges):
+            where_parts.append(f"(d.date BETWEEN :ps_{idx} AND :pe_{idx})")
+            params[f"ps_{idx}"] = s
+            params[f"pe_{idx}"] = e
+
+        sql = text(f"""
+            SELECT
+                d.date,
+                d.company,
+                MAX(d.company_cn) AS company_cn,
+                d.item,
+                MAX(d.item_cn) AS item_cn,
+                MAX(d.unit) AS unit,
+                COALESCE(SUM(d.value), 0) AS val
+            FROM daily_basic_data d
+            WHERE {' OR '.join(where_parts)}
+            GROUP BY d.date, d.company, d.item
+        """)
+        rows = self.session.execute(sql, params).fetchall()
+        for r in rows:
+            d_val = parse_date(r[0])
+            c = str(r[1])
+            c_cn = str(r[2] or c)
+            item = str(r[3])
+            item_cn = str(r[4] or item)
+            unit = str(r[5] or "")
+            val = float(r[6] or 0.0)
+            self._preloaded_daily[(d_val, c, item)] = val
+            self._preloaded_meta[(c, item)] = (c_cn, item_cn, unit)
+        self._preloaded_ranges.extend(valid_ranges)
+
+    def _is_range_preloaded(self, d_start: date, d_end: date) -> bool:
+        if d_start > d_end:
+            return bool(self._preloaded_ranges)
+        return any(rs <= d_start and d_end <= re for rs, re in self._preloaded_ranges)
 
     def fetch_constants(
         self,
         biz_period: str,
         peer_period: str,
     ) -> Tuple[Dict[Tuple[str, str], float], Dict[Tuple[str, str], float]]:
-        """从 constant_data 加载本期与同期的基准常量。"""
-        sql = text("""
-            SELECT company, item, value, period
-            FROM constant_data
-            WHERE period IN (:biz_period, :peer_period)
-        """)
-        rows = self.session.execute(sql, {
-            "biz_period": biz_period,
-            "peer_period": peer_period,
-        }).fetchall()
+        """从 constant_data 加载本期与同期的基准常量（按供暖期实例级缓存）。"""
+        missing_periods = [p for p in dict.fromkeys((biz_period, peer_period)) if p not in self._const_period_cache]
+        if missing_periods:
+            sql = text("""
+                SELECT company, item, value, period
+                FROM constant_data
+                WHERE period IN :periods
+            """)
+            rows = self.session.execute(sql, {"periods": tuple(missing_periods)}).fetchall()
+            for p in missing_periods:
+                self._const_period_cache.setdefault(p, {})
+            for r in rows:
+                comp = str(r[0])
+                item = str(r[1])
+                val = float(r[2] or 0.0)
+                period = str(r[3])
+                self._const_period_cache.setdefault(period, {})[(comp, item)] = val
 
-        const_biz: Dict[Tuple[str, str], float] = {}
-        const_peer: Dict[Tuple[str, str], float] = {}
-        for r in rows:
-            comp = str(r[0])
-            item = str(r[1])
-            val = float(r[2] or 0.0)
-            period = str(r[3])
-            if period == biz_period:
-                const_biz[(comp, item)] = val
-            if period == peer_period:
-                const_peer[(comp, item)] = val
-        return const_biz, const_peer
+        return dict(self._const_period_cache.get(biz_period, {})), dict(self._const_period_cache.get(peer_period, {}))
 
     def fetch_base_aggregated_range(
         self,
@@ -100,6 +154,45 @@ class HeatingAnalysisEngine:
         拉取底表 daily_basic_data 在指定业务区间与同期区间的合计值。
         键为 (company, item)，值为 {'company_cn': ..., 'item_cn': ..., 'unit': ..., 'biz': float, 'peer': float}。
         """
+        if self._is_range_preloaded(biz_start, biz_end) and self._is_range_preloaded(peer_start, peer_end):
+            comp_filter = set(companies) if companies else None
+            base_dict: Dict[Tuple[str, str], Dict[str, Any]] = {}
+            counter_items = {"sum_month_total_net_complaints", "sum_season_total_net_complaints"}
+
+            for (c, item), (c_cn, item_cn, unit) in self._preloaded_meta.items():
+                if comp_filter is not None and c not in comp_filter:
+                    continue
+                if item in counter_items:
+                    v_biz = self._preloaded_daily.get((biz_end, c, item), 0.0) if biz_start <= biz_end else 0.0
+                    v_peer = self._preloaded_daily.get((peer_end, c, item), 0.0) if peer_start <= peer_end else 0.0
+                else:
+                    v_biz = 0.0
+                    cur = biz_start
+                    while cur <= biz_end:
+                        v_biz += self._preloaded_daily.get((cur, c, item), 0.0)
+                        cur += timedelta(days=1)
+                    v_peer = 0.0
+                    cur = peer_start
+                    while cur <= peer_end:
+                        v_peer += self._preloaded_daily.get((cur, c, item), 0.0)
+                        cur += timedelta(days=1)
+                base_dict[(c, item)] = {
+                    "company_cn": c_cn,
+                    "item_cn": item_cn,
+                    "unit": unit,
+                    "biz": v_biz,
+                    "peer": v_peer,
+                }
+
+            if not self._skip_complaint_counters:
+                from .season_utils import get_season_windows
+                counters = self._daily_engine.get_complaint_counter_values(get_season_windows(counter_anchor or biz_end), base_dict.keys())
+                for key, (biz_value, peer_value) in counters.items():
+                    if key in base_dict:
+                        base_dict[key]["biz"] = biz_value if biz_start <= biz_end else 0.0
+                        base_dict[key]["peer"] = peer_value if peer_start <= peer_end else 0.0
+            return base_dict
+
         params: Dict[str, Any] = {
             "biz_start": biz_start,
             "biz_end": biz_end,
@@ -152,11 +245,12 @@ class HeatingAnalysisEngine:
                 "peer": v_peer,
             }
         # 累计计数器与日报口径一致；区间查询不能带入统计起点之前的累计。
-        from .season_utils import get_season_windows
-        counters = self._daily_engine.get_complaint_counter_values(get_season_windows(counter_anchor or biz_end), base_dict.keys())
-        for key, (biz_value, peer_value) in counters.items():
-            base_dict[key]["biz"] = biz_value if biz_start <= biz_end else 0.0
-            base_dict[key]["peer"] = peer_value if peer_start <= peer_end else 0.0
+        if not self._skip_complaint_counters:
+            from .season_utils import get_season_windows
+            counters = self._daily_engine.get_complaint_counter_values(get_season_windows(counter_anchor or biz_end), base_dict.keys())
+            for key, (biz_value, peer_value) in counters.items():
+                base_dict[key]["biz"] = biz_value if biz_start <= biz_end else 0.0
+                base_dict[key]["peer"] = peer_value if peer_start <= peer_end else 0.0
         return base_dict
 
     def fetch_base_beihai_sub(
@@ -249,6 +343,13 @@ class HeatingAnalysisEngine:
 
         biz_period = get_season_period(requested_end)
         peer_period = get_season_period(get_peer_date(requested_end))
+
+        cache_key = (biz_start, biz_end, peer_start, peer_end, aggregate, clip_to_season, requested_end)
+        if cache_key in self._company_all_cache:
+            cached = self._company_all_cache[cache_key]
+            if target_company:
+                return [r for r in cached if r.get("company") == target_company]
+            return list(cached)
 
         heating_fraction_biz = get_heating_income_fraction(biz_start, biz_end, biz_period)
         heating_fraction_peer = get_heating_income_fraction(peer_start, peer_end, peer_period)
@@ -592,6 +693,8 @@ class HeatingAnalysisEngine:
                 "value_biz_date": eff_b, "value_peer_date": eff_p,
             })
 
+        if target_company is None:
+            self._company_all_cache[cache_key] = list(results)
         return results
 
     def compute_groups_analysis(
@@ -746,7 +849,16 @@ class HeatingAnalysisEngine:
                 "value_biz_date": zc_eff_b, "value_peer_date": zc_eff_p,
             })
 
-            # 6. 单耗比率
+            # 6. 单耗与万㎡投诉比率
+            nc_zc_b, nc_zc_p = _sum_items(ZHUCHENGQU_COMPANIES, "amount_daily_net_complaints")
+            results.append({
+                "company": "ZhuChengQu", "company_cn": "主城区",
+                "item": "amount_daily_net_complaints_per_10k_m2", "item_cn": "万平方米省市净投诉量", "unit": "件/万㎡",
+                "biz_date": biz_end, "peer_date": peer_end,
+                "value_biz_date": (nc_zc_b / zc_area_biz) if zc_area_biz else None,
+                "value_peer_date": (nc_zc_p / zc_area_peer) if zc_area_peer else None,
+            })
+
             results.append({
                 "company": "ZhuChengQu", "company_cn": "主城区",
                 "item": "rate_std_coal_per_heat", "item_cn": "供热标煤单耗", "unit": "吨/万㎡",
@@ -895,7 +1007,16 @@ class HeatingAnalysisEngine:
                 "value_biz_date": grp_eff_b, "value_peer_date": grp_eff_p,
             })
 
-            # 7. 单耗比率 (集团电耗剔除研究院)
+            # 7. 单耗与万㎡投诉比率 (集团电耗剔除研究院)
+            nc_grp_b, nc_grp_p = _sum_items(GROUP_COMPANIES, "amount_daily_net_complaints")
+            results.append({
+                "company": "Group", "company_cn": "集团全口径",
+                "item": "amount_daily_net_complaints_per_10k_m2", "item_cn": "万平方米省市净投诉量", "unit": "件/万㎡",
+                "biz_date": biz_end, "peer_date": peer_end,
+                "value_biz_date": (nc_grp_b / grp_area_biz) if grp_area_biz else None,
+                "value_peer_date": (nc_grp_p / grp_area_peer) if grp_area_peer else None,
+            })
+
             results.append({
                 "company": "Group", "company_cn": "集团全口径",
                 "item": "rate_std_coal_per_heat", "item_cn": "供热标煤单耗", "unit": "吨/万㎡",
@@ -966,6 +1087,13 @@ class HeatingAnalysisEngine:
 
         biz_period = get_season_period(requested_end)
         peer_period = get_season_period(get_peer_date(requested_end))
+
+        cache_key = (biz_start, biz_end, peer_start, peer_end, aggregate, clip_to_season, requested_end)
+        if cache_key in self._company_all_cache:
+            cached = self._company_all_cache[cache_key]
+            if target_company:
+                return [r for r in cached if r.get("company") == target_company]
+            return list(cached)
 
         heating_fraction_biz = get_heating_income_fraction(biz_start, biz_end, biz_period)
         heating_fraction_peer = get_heating_income_fraction(peer_start, peer_end, peer_period)

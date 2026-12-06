@@ -178,7 +178,7 @@ def export_xlsx(
     session: AuthSession = Depends(get_current_session)
 ):
     """
-    导出周期多维生产运行明细 XLSX 报表（包含当月累计与月计划对标、每日气温等 6 个标准 Sheet）。
+    导出周期多维生产运行明细 XLSX 报表（包含当月累计与月计划对标、自 11 月 1 日起每日气温与历周精选趋势、逐日宽表及电力现货电厂深度分析等 9 个标准 Sheet）。
     支持直接浏览器流式下载，或一键保存至【材料仓库】供 Agent 深度分析。
     """
     check_period_report_session(session)

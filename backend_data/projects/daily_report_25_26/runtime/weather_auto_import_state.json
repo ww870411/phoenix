@@ -28,10 +28,8 @@
   "last_failure_time": "2026-12-02 16:00:09",
   "last_failure_trigger": "定时自动 (16:00)",
   "last_failure_message": "气温获取或入库失败：请求 Open-Meteo 失败: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1011)",
-  "executed_slots_date": "2026-12-04",
-  "executed_slots_today": {
-    "16:00": "2026-12-04 16:00:11"
-  },
+  "executed_slots_date": "2026-12-06",
+  "executed_slots_today": {},
   "history": [
     {
       "time": "2026-12-04 16:00:14",

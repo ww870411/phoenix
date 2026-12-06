@@ -122,12 +122,12 @@
                   v-if="isGlobalAdmin"
                   class="dropdown-item"
                   @click="closeConsoleDropdown(); openExportXlsxModal()"
-                  title="导出包含 6 个标准化 Sheet 的多维生产经营明细 XLSX 表格（含当月累计与月计划对标）"
+                  title="导出包含 9 个标准化 Sheet 的多维生产经营明细 XLSX 表格（含情景分解、逐日宽表、历周趋势与电力现货电厂分析）"
                 >
                   <span class="item-icon">📊</span>
                   <div class="item-text">
                     <span class="item-title">导出数据 (XLSX)</span>
-                    <span class="item-desc">生成 10 家主体 × 29 项指标及当月累计对标表</span>
+                    <span class="item-desc">生成 10 家主体 × 37 项指标、逐日宽表及电力现货分析表</span>
                   </div>
                 </button>
 
@@ -1689,7 +1689,7 @@
         <div class="modal-header">
           <div>
             <h3 class="modal-title">📊 生产运行数据导出 (XLSX)</h3>
-            <p class="modal-subtitle">生成包含 6 个标准化 Sheet 的数据明细报表，供后续 AI Agent 自动化分析或本地审阅</p>
+            <p class="modal-subtitle">生成包含 9 个标准化 Sheet 的数据明细报表，供后续 AI Agent 自动化分析或本地审阅</p>
           </div>
           <button class="btn-close" @click="showExportXlsxModal = false">✕</button>
         </div>
@@ -1720,12 +1720,12 @@
 
           <!-- 数据架构清单概览卡片 -->
           <div class="sheets-preview-card">
-            <div class="card-title">📋 导出的报表包含以下 6 个结构化 Sheet：</div>
+            <div class="card-title">📋 导出的报表包含以下 9 个结构化 Sheet：</div>
             <div class="sheet-item">
               <span class="sheet-badge">Sheet 1</span>
               <div>
                 <strong>指标对标全景总表：</strong>
-                <span>10家主体单位 × 29项核心指标（供热量/发电量/售电量/售汽量/高温水/标煤耗量/原煤/单耗/收入/边际利润/净投诉量等，含期间计划分解测算、当月累计实际值、月度计划值、完成率、偏差与同环比对标）。</span>
+                <span>10家主体单位 × 37项全口径核心指标（含全厂热效率、工商业售热量、热网补水量、完整收支分项与总成本；期间计划测算优先按动态情景分解模型逐日聚合，含当月累计、月计划与同环比对标）。</span>
               </div>
             </div>
             <div class="sheet-item">
@@ -1739,7 +1739,7 @@
               <span class="sheet-badge">Sheet 3</span>
               <div>
                 <strong>电力现货电价走势：</strong>
-                <span>辽宁电力现货市场 15 分钟/96 点日前电价、实时电价与价差时序流。</span>
+                <span>自供暖季 11 月 1 日起至统计结束日的辽宁电力现货 15 分钟/96 点日前、实时、账单实时电价、价差及北海/香海分厂分时上网电量时序流。</span>
               </div>
             </div>
             <div class="sheet-item">
@@ -1753,14 +1753,35 @@
               <span class="sheet-badge">Sheet 5</span>
               <div>
                 <strong>每日气温明细：</strong>
-                <span>所选期间及结束日期后7日，每日的本期与去年同期最高、最低、平均气温（℃），含同期日期，按北京时间统计，缺测留空。</span>
+                <span>自供暖季 11 月 1 日起至结束日期后7日，每日的本期与去年同期最高、最低、平均气温（℃），含同期日期，按北京时间统计，缺测留空。</span>
               </div>
             </div>
             <div class="sheet-item">
               <span class="sheet-badge">Sheet 6</span>
               <div>
                 <strong>当月累计与月计划对标：</strong>
-                <span>按所选期间覆盖月份，汇总各主体 × 各指标自月初至统计结束日的当月累计完成值，并与月度计划值、时间进度及去年同期累计值逐项对比。</span>
+                <span>按所选期间覆盖月份，汇总各主体 × 37项全口径指标自月初至统计结束日的当月累计完成值，并与月度计划值、时间进度及去年同期累计值逐项对比。</span>
+              </div>
+            </div>
+            <div class="sheet-item">
+              <span class="sheet-badge">Sheet 7</span>
+              <div>
+                <strong>历周精选指标趋势：</strong>
+                <span>自供暖季 11 月 1 日-7 日首周起逐周切片（不足7天合并，并附本期对照）的 10 家主体 30 项生产/收支/成本/单耗/投诉指标与气象（平均气温、累计/日均 HDD20）及同期周数据。</span>
+              </div>
+            </div>
+            <div class="sheet-item">
+              <span class="sheet-badge">Sheet 8</span>
+              <div>
+                <strong>每日分主体指标宽表：</strong>
+                <span>列出本期、同期及上期（若开启）每一天 × 10 家主体的全部 37 项指标及主城区气温与 HDD20 横向宽表。</span>
+              </div>
+            </div>
+            <div class="sheet-item">
+              <span class="sheet-badge">Sheet 9</span>
+              <div>
+                <strong>电力现货电厂分析：</strong>
+                <span>涵盖本期与自 11 月 1 日起两厂结算量价（实时账单与日前测算）、波形相关系数、负电价/低/中/高单价区间上网电量分布及逐日量价趋势。</span>
               </div>
             </div>
           </div>

@@ -10,15 +10,22 @@ from backend.projects.daily_report_25_26.api.period_report import router
 import io
 import zipfile
 import openpyxl
-from backend.projects.daily_report_25_26.services.period_report_export import compute_comparison_dates, generate_period_report_xlsx
+from backend.projects.daily_report_25_26.services.period_report_export import (
+    build_weekly_periods,
+    compute_comparison_dates,
+    compute_period_and_month_plans,
+    generate_period_report_xlsx,
+    map_weekly_peer_range,
+)
 from backend.projects.daily_report_25_26.services.period_report import validate_period, metric_story, report_value, build_period_report
 
 
 class PeriodReportTests(TestCase):
     def test_export_daily_weather_preserves_dates_values_and_gaps(self):
-        """跨月、负温、零度、部分及整日缺测均按真实值导出，不受环比开关影响。"""
+        """自 11 月 1 日起至结束日期后 7 日，跨月、负温、零度、部分及整日缺测均按真实值导出，不受环比开关影响。"""
         module = 'backend.projects.daily_report_25_26.services.period_report_export'
         start, end = date(2026, 1, 31), date(2026, 2, 2)
+        season_nov1, peer_nov1 = date(2025, 11, 1), date(2024, 11, 1)
         db = MagicMock()
         db.execute.return_value.mappings.return_value.all.return_value = []
         for include_prev in (False, True):
@@ -32,36 +39,45 @@ class PeriodReportTests(TestCase):
                     {'date': date(2026, 2, 9), 'max_temp': 4.0, 'min_temp': -6.0, 'aver_temp': -0.5},
                     {'date': end, 'max_temp': 0.0, 'min_temp': None, 'aver_temp': -1.2345},
                     {'date': start, 'max_temp': 2.5, 'min_temp': -8.0, 'aver_temp': -3.25},
+                    {'date': season_nov1, 'max_temp': 11.0, 'min_temp': 2.0, 'aver_temp': 6.5},
                 ], [
                     {'date': date(2025, 2, 9), 'max_temp': 5.0, 'min_temp': -7.0, 'aver_temp': -1.5},
                     {'date': date(2025, 2, 2), 'max_temp': None, 'min_temp': -5.0, 'aver_temp': 0.0},
                     {'date': date(2025, 1, 31), 'max_temp': 1.5, 'min_temp': -9.0, 'aver_temp': -4.25},
+                    {'date': peer_nov1, 'max_temp': 9.0, 'min_temp': 1.0, 'aver_temp': 5.0},
                 ]]
                 wb = openpyxl.load_workbook(generate_period_report_xlsx(db, start, end, include_prev))
                 self.assertEqual(daily.return_value.compute_temperature_data.call_args_list, [
-                    call(start, date(2026, 2, 9)), call(date(2025, 1, 31), date(2025, 2, 9))])
+                    call(season_nov1, date(2026, 2, 9)), call(peer_nov1, date(2025, 2, 9))])
                 ws = wb['每日气温明细']
                 self.assertEqual(list(ws.values)[1], ('日期', '最高气温(℃)', '最低气温(℃)', '平均气温(℃)',
                                                     '同期日期', '同期最高气温(℃)', '同期最低气温(℃)', '同期平均气温(℃)'))
                 rows = list(ws.values)[2:]
-                self.assertEqual(len(rows), 10)
-                self.assertEqual([r[0].date() for r in rows], [start + timedelta(days=i) for i in range(10)])
-                self.assertEqual([r[4].date() for r in rows], [date(2025, 1, 31) + timedelta(days=i) for i in range(10)])
-                self.assertEqual(rows[-1][1:4], (4, -6, -0.5))
-                self.assertEqual(rows[-1][5:], (5, -7, -1.5))
-                self.assertTrue(all(r[1:4] == (None, None, None) and r[5:] == (None, None, None) for r in rows[3:9]))
+                expected_days = (date(2026, 2, 9) - season_nov1).days + 1
+                self.assertEqual(len(rows), expected_days)
+                self.assertEqual(rows[0][0].date(), season_nov1)
+                self.assertEqual(rows[0][1:4], (11.0, 2.0, 6.5))
+                self.assertEqual(rows[0][4].date(), peer_nov1)
+                self.assertEqual(rows[0][5:], (9.0, 1.0, 5.0))
+                self.assertIn('2025-11-01', ws['A1'].value)
                 self.assertIn('结束日期后7日', ws['A1'].value)
-                rows = rows[:3]
-                self.assertEqual([r[0].date() for r in rows], [start, date(2026, 2, 1), end])
-                self.assertEqual([r[1:4] for r in rows], [(2.5, -8, -3.25), (None, None, None), (0, None, -1.2345)])
-                self.assertEqual([r[4].date() for r in rows], [date(2025, 1, 31), date(2025, 2, 1), date(2025, 2, 2)])
-                self.assertEqual([r[5:] for r in rows], [(1.5, -9, -4.25), (None, None, None), (None, -5, 0)])
+                tail_rows = rows[-10:]
+                self.assertEqual([r[0].date() for r in tail_rows], [start + timedelta(days=i) for i in range(10)])
+                self.assertEqual([r[4].date() for r in tail_rows], [date(2025, 1, 31) + timedelta(days=i) for i in range(10)])
+                self.assertEqual(tail_rows[-1][1:4], (4, -6, -0.5))
+                self.assertEqual(tail_rows[-1][5:], (5, -7, -1.5))
+                self.assertTrue(all(r[1:4] == (None, None, None) and r[5:] == (None, None, None) for r in tail_rows[3:9]))
+                period_rows = tail_rows[:3]
+                self.assertEqual([r[0].date() for r in period_rows], [start, date(2026, 2, 1), end])
+                self.assertEqual([r[1:4] for r in period_rows], [(2.5, -8, -3.25), (None, None, None), (0, None, -1.2345)])
+                self.assertEqual([r[4].date() for r in period_rows], [date(2025, 1, 31), date(2025, 2, 1), date(2025, 2, 2)])
+                self.assertEqual([r[5:] for r in period_rows], [(1.5, -9, -4.25), (None, None, None), (None, -5, 0)])
                 self.assertEqual(ws.freeze_panes, 'A3')
                 self.assertEqual(ws['B5'].number_format, '0.00')
                 self.assertEqual(ws['E5'].number_format, 'yyyy-mm-dd')
 
     def test_export_daily_weather_leap_day_peer_mapping(self):
-        """闰日同期回退到去年 2 月 28 日，次日仍正确对齐 3 月 1 日。"""
+        """闰日同期回退到去年 2 月 28 日，次日仍正确对齐 3 月 1 日（自 11 月 1 日起）。"""
         module = 'backend.projects.daily_report_25_26.services.period_report_export'
         db = MagicMock()
         db.execute.return_value.mappings.return_value.all.return_value = []
@@ -76,12 +92,14 @@ class PeriodReportTests(TestCase):
             ]]
             wb = openpyxl.load_workbook(generate_period_report_xlsx(db, date(2024, 2, 28), date(2024, 3, 1), False))
             rows = list(wb['每日气温明细'].values)[2:]
-            self.assertEqual(len(rows), 10)
-            self.assertEqual(rows[-1][0].date(), date(2024, 3, 8))
-            self.assertEqual(rows[-1][4].date(), date(2023, 3, 8))
-            rows = rows[:3]
-            self.assertEqual([r[4].date() for r in rows], [date(2023, 2, 28), date(2023, 2, 28), date(2023, 3, 1)])
-            self.assertEqual([r[5:] for r in rows], [(3, -2, 0), (3, -2, 0), (4, -1, 1)])
+            self.assertEqual(len(rows), (date(2024, 3, 8) - date(2023, 11, 1)).days + 1)
+            self.assertEqual(rows[0][0].date(), date(2023, 11, 1))
+            tail_rows = rows[-10:]
+            self.assertEqual(tail_rows[-1][0].date(), date(2024, 3, 8))
+            self.assertEqual(tail_rows[-1][4].date(), date(2023, 3, 8))
+            leap_rows = tail_rows[:3]
+            self.assertEqual([r[4].date() for r in leap_rows], [date(2023, 2, 28), date(2023, 2, 28), date(2023, 3, 1)])
+            self.assertEqual([r[5:] for r in leap_rows], [(3, -2, 0), (3, -2, 0), (4, -1, 1)])
 
     def test_missing_metrics_follow_user_zero_convention(self):
         for value in (None, '', float('nan'), float('inf')):
@@ -258,7 +276,13 @@ class PeriodReportTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.headers["content-type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         wb = openpyxl.load_workbook(io.BytesIO(res.content))
-        self.assertEqual(wb.sheetnames, ['指标对标全景总表', '设备运行与开停机', '电力现货电价走势', '调度日志与抢修记录', '每日气温明细', '当月累计与月计划对标'])
+        self.assertEqual(
+            wb.sheetnames,
+            [
+                '指标对标全景总表', '设备运行与开停机', '电力现货电价走势', '调度日志与抢修记录',
+                '每日气温明细', '当月累计与月计划对标', '历周精选指标趋势', '每日分主体指标宽表', '电力现货电厂分析',
+            ],
+        )
 
         # 2. 一键保存至材料仓库空间测试
         save_res = client.get('/period-report/export-xlsx?start=2026-01-16&end=2026-01-24&include_prev=true&save_to_space=true&filename=test_export.xlsx')
@@ -657,3 +681,419 @@ class PeriodReportTests(TestCase):
             renamed_png.unlink()
         if sample_jpg.exists():
             sample_jpg.unlink()
+
+    def test_weekly_periods_and_leap_year_mapping(self):
+        """验证自 11 月 1 日起按 7 天切分历周（残余不足 7 天合并）及闰年同期天数的双向规则。"""
+        # 1. 非整周起始：11.1~11.7、11.8~11.14、11.15~11.17(不足7天) + 本期(11.18~11.24)
+        periods = build_weekly_periods(date(2026, 11, 18), date(2026, 11, 24))
+        self.assertEqual(
+            [(p['label'], p['start'], p['end'], p['days'], p['is_current']) for p in periods],
+            [
+                ('第1周', date(2026, 11, 1), date(2026, 11, 7), 7, False),
+                ('第2周', date(2026, 11, 8), date(2026, 11, 14), 7, False),
+                ('第3周(不足7天)', date(2026, 11, 15), date(2026, 11, 17), 3, False),
+                ('本期(11.18-11.24)', date(2026, 11, 18), date(2026, 11, 24), 7, True),
+            ],
+        )
+
+        # 2. 对齐第 4 周：11.22~11.28
+        aligned = build_weekly_periods(date(2026, 11, 22), date(2026, 11, 28))
+        self.assertEqual(aligned[-1]['label'], '第4周(本期)')
+
+        # 3. 本期为闰年且包含 2.29：平年同期少一天
+        self.assertEqual(
+            map_weekly_peer_range(date(2024, 2, 28), date(2024, 3, 5)),
+            (date(2023, 2, 28), date(2023, 3, 5), 6),
+        )
+        self.assertEqual(
+            map_weekly_peer_range(date(2024, 2, 29), date(2024, 3, 6)),
+            (date(2023, 3, 1), date(2023, 3, 6), 6),
+        )
+        self.assertEqual(
+            map_weekly_peer_range(date(2024, 2, 29), date(2024, 2, 29)),
+            (None, None, 0),
+        )
+
+        # 4. 同期为闰年且本期横跨 2.28~3.01：闰年同期多一天（含 2.29）
+        self.assertEqual(
+            map_weekly_peer_range(date(2025, 2, 28), date(2025, 3, 6)),
+            (date(2024, 2, 28), date(2024, 3, 6), 8),
+        )
+
+    def test_export_spot_electricity_from_nov1_with_plant_sales(self):
+        """验证电力现货 Sheet 3 自 11 月 1 日起导出，且正确求和北海/香海分厂上网电量。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        start, end = date(2026, 11, 22), date(2026, 11, 28)
+        db = MagicMock()
+
+        def fake_execute(sql_obj, params=None):
+            sql_text = str(sql_obj)
+            m = MagicMock()
+            if 'spot_electricity_15min_data' in sql_text:
+                self.assertEqual(params, {'start': '2026-11-01', 'end': '2026-11-28'})
+                m.mappings.return_value.all.return_value = [
+                    {
+                        'trade_date': date(2026, 11, 1),
+                        'point_index': 1,
+                        'time_label': '00:15',
+                        'day_ahead_price': 300.0,
+                        'real_time_price': 250.0,
+                        'bill_real_time_price': 255.0,
+                        'beihai_unit1_sales': 10.5,
+                        'beihai_unit2_sales': None,
+                        'beihai_unit3_sales': 12.0,
+                        'xianghai_unit1_sales': None,
+                        'xianghai_unit2_sales': None,
+                        'xianghai_unit3_sales': None,
+                        'xianghai_unit4_sales': None,
+                    },
+                    {
+                        'trade_date': date(2026, 11, 28),
+                        'point_index': 96,
+                        'time_label': '24:00',
+                        'day_ahead_price': 200.0,
+                        'real_time_price': -50.0,
+                        'bill_real_time_price': -45.0,
+                        'beihai_unit1_sales': 8.0,
+                        'beihai_unit2_sales': 7.0,
+                        'beihai_unit3_sales': 5.0,
+                        'xianghai_unit1_sales': 6.0,
+                        'xianghai_unit2_sales': 4.0,
+                        'xianghai_unit3_sales': None,
+                        'xianghai_unit4_sales': 5.0,
+                    },
+                ]
+            else:
+                m.mappings.return_value.all.return_value = []
+            return m
+
+        db.execute.side_effect = fake_execute
+
+        with patch(module + '.HeatingAnalysisEngine') as analysis, \
+                patch(module + '.compute_period_and_month_plans', return_value=({}, {})), \
+                patch(module + '.compute_period_weather', return_value={}), \
+                patch(module + '.DailyDashboardEngine') as daily:
+            analysis.return_value.compute_analysis_rows.return_value = {}
+            daily.return_value.compute_temperature_data.return_value = []
+
+            wb = openpyxl.load_workbook(generate_period_report_xlsx(db, start, end, False))
+            ws3 = wb['电力现货电价走势']
+            self.assertIn('2026-11-01 ~ 2026-11-28', ws3['A1'].value)
+            rows3 = list(ws3.values)
+            self.assertEqual(
+                rows3[1],
+                (
+                    '交易日期', '点位序号', '点位时刻',
+                    '日前电价(元/MWh)', '实时电价(元/MWh)', '账单实时电价(元/MWh)', '实时与日前价差(元/MWh)',
+                    '北海上网电量(MWh)', '香海上网电量(MWh)', '两厂合计上网电量(MWh)',
+                ),
+            )
+            # 第1行：北海部分机组停机空值按非空相加(22.5)，香海全空留空，两厂合计=22.5
+            self.assertEqual(rows3[2], ('2026-11-01', 1, '00:15', 300.0, 250.0, 255.0, -50.0, 22.5, None, 22.5))
+            # 第2行：北海=20.0，香海=15.0，合计=35.0
+            self.assertEqual(rows3[3], ('2026-11-28', 96, '24:00', 200.0, -50.0, -45.0, -250.0, 20.0, 15.0, 35.0))
+
+    def test_export_new_metrics_and_weekly_trend_sheet(self):
+        """验证全厂热效率、工商业售热量、热网补水量及 Sheet 7 历周精选指标趋势。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        start, end = date(2026, 11, 8), date(2026, 11, 14)
+        db = MagicMock()
+        db.execute.return_value.mappings.return_value.all.return_value = []
+
+        def fake_analysis(company, keys, s, e, **kwargs):
+            # 确认三项补水键已被展开查询
+            if s == date(2026, 11, 1) and e == date(2026, 11, 7) and company == 'Group':
+                return {
+                    'consumption_std_coal': {'value_biz_date': 1000.0},
+                    'amount_hot_water_sales': {'value_biz_date': 200.0},
+                    'amount_steam_sales': {'value_biz_date': 10.0},
+                    'consumption_network_fill_water': {'value_biz_date': 120.0},
+                    'consumption_station_fill_water': {'value_biz_date': 80.0},
+                    'consumption_network_water': {'value_biz_date': 50.0},
+                    'rate_heat_per_10k_m2': {'value_biz_date': 18.5},
+                }
+            if s == date(2025, 11, 1) and e == date(2025, 11, 7) and company == 'Group':
+                return {
+                    'consumption_std_coal': {'value_biz_date': 900.0},
+                    'amount_hot_water_sales': {'value_biz_date': 100.0},
+                    'amount_steam_sales': {'value_biz_date': 10.0},
+                    'consumption_network_fill_water': {'value_biz_date': 100.0},
+                    'consumption_station_fill_water': {'value_biz_date': 50.0},
+                    'consumption_network_water': {'value_biz_date': 50.0},
+                    'rate_heat_per_10k_m2': {'value_biz_date': 17.5},
+                }
+            if company == 'Group' and s == start and e == end:
+                return {
+                    'rate_overall_efficiency': {'value_biz_date': 0.8523},
+                    'amount_hot_water_sales': {'value_biz_date': 300.0},
+                    'amount_steam_sales': {'value_biz_date': 20.0},
+                    'consumption_network_fill_water': {'value_biz_date': 150.0},
+                    'consumption_station_fill_water': {'value_biz_date': 100.0},
+                    'consumption_network_water': {'value_biz_date': 60.0},
+                }
+            if company == 'Group' and s == date(2025, 11, 8) and e == date(2025, 11, 14):
+                return {
+                    'rate_overall_efficiency': {'value_biz_date': 0.8400},
+                    'amount_hot_water_sales': {'value_biz_date': 250.0},
+                    'amount_steam_sales': {'value_biz_date': 10.0},
+                    'consumption_network_fill_water': {'value_biz_date': 140.0},
+                    'consumption_station_fill_water': {'value_biz_date': 90.0},
+                    'consumption_network_water': {'value_biz_date': 50.0},
+                }
+            return {}
+
+        def fake_temp(s, e):
+            if s == date(2026, 11, 1):
+                return [
+                    {'date': date(2026, 11, 1), 'aver_temp': 10.0},
+                    {'date': date(2026, 11, 2), 'aver_temp': 12.0},
+                ]
+            if s == date(2025, 11, 1):
+                return [
+                    {'date': date(2025, 11, 1), 'aver_temp': 8.0},
+                    {'date': date(2025, 11, 2), 'aver_temp': 10.0},
+                ]
+            return []
+
+        with patch(module + '.HeatingAnalysisEngine') as analysis, \
+                patch(module + '.compute_period_and_month_plans', return_value=({}, {})), \
+                patch(module + '.compute_period_weather', return_value={}), \
+                patch(module + '.DailyDashboardEngine') as daily:
+            analysis.return_value.compute_analysis_rows.side_effect = fake_analysis
+            daily.return_value.compute_temperature_data.side_effect = fake_temp
+
+            wb = openpyxl.load_workbook(generate_period_report_xlsx(db, start, end, False))
+
+            # 1. 验证 Sheet 1 新增指标及全厂热效率格式
+            ws1 = wb['指标对标全景总表']
+            rows1 = list(ws1.values)[2:]
+            eff_row = next(r for r in rows1 if r[0] == 'Group' and r[3] == 'rate_overall_efficiency')
+            self.assertAlmostEqual(eff_row[6], 0.8523, places=4)
+            self.assertAlmostEqual(eff_row[14], 0.8400, places=4)
+            self.assertAlmostEqual(eff_row[15], 0.0123, places=4)
+            ic_row = next(r for r in rows1 if r[0] == 'Group' and r[3] == 'amount_industrial_commercial_heat_sales')
+            self.assertAlmostEqual(ic_row[6], 300.0 + 20.0 * 2.952, places=2)
+            wf_row = next(r for r in rows1 if r[0] == 'Group' and r[3] == 'consumption_total_network_fill_water')
+            self.assertAlmostEqual(wf_row[6], 310.0, places=2)
+            # 确认全厂热效率单元格百分比格式
+            eff_row_idx = next(idx for idx, r in enumerate(ws1.iter_rows(min_row=3, values_only=True), start=3)
+                               if r[0] == 'Group' and r[3] == 'rate_overall_efficiency')
+            self.assertEqual(ws1.cell(row=eff_row_idx, column=7).number_format, '0.00%')
+            self.assertEqual(ws1.cell(row=eff_row_idx, column=16).number_format, '+0.00%;-0.00%;0.00%')
+
+            # 2. 验证 Sheet 7 历周精选指标趋势（第1周 + 第2周(本期)）
+            ws7 = wb['历周精选指标趋势']
+            rows7 = list(ws7.values)[2:]
+            # 平均气温：10.0 与 12.0 -> 均值 11.0，同期 9.0，温差 +2.0，无同比增幅%
+            w1_temp = next(r for r in rows7 if r[0] == '第1周' and r[5] == 'Group' and r[8] == 'aver_temp_main_city')
+            self.assertAlmostEqual(w1_temp[11], 11.0, places=2)
+            self.assertAlmostEqual(w1_temp[12], 9.0, places=2)
+            self.assertAlmostEqual(w1_temp[13], 2.0, places=2)
+            self.assertIsNone(w1_temp[14])
+            # HDD20：20-10=10, 20-12=8 -> 累计 18.0，日均 9.0
+            w1_hdd_sum = next(r for r in rows7 if r[0] == '第1周' and r[5] == 'Group' and r[8] == 'hdd20_sum')
+            w1_hdd_avg = next(r for r in rows7 if r[0] == '第1周' and r[5] == 'Group' and r[8] == 'hdd20_avg')
+            self.assertAlmostEqual(w1_hdd_sum[11], 18.0, places=2)
+            self.assertAlmostEqual(w1_hdd_avg[11], 9.0, places=2)
+            # 第1周 Group 工商业售热量 & 热网补水量
+            w1_ic = next(r for r in rows7 if r[0] == '第1周' and r[5] == 'Group' and r[8] == 'amount_industrial_commercial_heat_sales')
+            self.assertAlmostEqual(w1_ic[11], 200.0 + 10.0 * 2.952, places=2)
+            self.assertAlmostEqual(w1_ic[12], 100.0 + 10.0 * 2.952, places=2)
+            w1_wf = next(r for r in rows7 if r[0] == '第1周' and r[5] == 'Group' and r[8] == 'consumption_total_network_fill_water')
+            self.assertAlmostEqual(w1_wf[11], 250.0, places=2)
+            self.assertAlmostEqual(w1_wf[12], 200.0, places=2)
+            # 确认全部 10 家主体均出现在第 1 周与第 2 周(本期)
+            subjects_in_w2 = {r[5] for r in rows7 if r[0] == '第2周(本期)'}
+            self.assertEqual(len(subjects_in_w2), 10)
+            # 确认历周表包含扩展后的收入/成本/利润/发售电/外购电/投诉指标（总计 30 项业务指标 + Group 3 项气象）
+            w1_group_keys = {r[8] for r in rows7 if r[0] == '第1周' and r[5] == 'Group'}
+            self.assertTrue({
+                'amount_power_generation', 'amount_power_sales', 'consumption_purchased_power',
+                'eco_direct_income', 'eco_total_cost', 'eco_marginal_profit', 'eco_comparable_marginal_profit',
+                'eco_natural_gas_cost', 'eco_outer_heat_cost', 'eco_inner_purchased_heat_cost',
+                'amount_daily_service_complaints', 'amount_daily_net_complaints',
+            }.issubset(w1_group_keys))
+
+            # 3. 验证 Sheet 8 每日分主体指标宽表
+            ws8 = wb['每日分主体指标宽表']
+            rows8 = list(ws8.values)[2:]
+            # 7天本期 + 7天同期 = 14天 × 10主体 = 140行
+            self.assertEqual(len(rows8), 140)
+            headers8 = list(ws8.values)[1]
+            self.assertEqual(headers8[:7], (
+                '日期', '主体编码', '单位名称',
+                '主城区最高气温(℃)', '主城区最低气温(℃)', '主城区平均气温(℃)', '采暖度日数HDD20(℃·日)',
+            ))
+            self.assertNotIn('对比期别', headers8)
+            self.assertNotIn('业务日期', headers8)
+            self.assertNotIn('对应本期日期', headers8)
+            self.assertEqual(rows8[0][:3], ('2026-11-08', 'Group', '集团全口径汇总'))
+            self.assertIn('总成本(万元)', headers8)
+            self.assertIn('全厂热效率(%)', headers8)
+
+    def test_period_plan_dynamic_decomposition_and_rate_fallback(self):
+        """验证跨月期间计划测算：优先聚合情景分解模型日计划；缺全月气温时降级按比例折算单耗而非全月相加。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        start, end = date(2026, 11, 29), date(2026, 12, 4)
+        db = MagicMock()
+
+        def fake_execute(sql_obj, params=None):
+            period = (params or {}).get('period')
+            m = MagicMock()
+            if period == '2026-11-01':
+                m.mappings.return_value.all.return_value = [
+                    {'company': 'Group', 'item': 'rate_heat_per_10k_m2', 'value': 300.0, 'unit': 'GJ/万㎡'},
+                    {'company': 'Group', 'item': 'consumption_std_coal', 'value': 30000.0, 'unit': '吨'},
+                ]
+            elif period == '2026-12-01':
+                m.mappings.return_value.all.return_value = [
+                    {'company': 'Group', 'item': 'rate_heat_per_10k_m2', 'value': 620.0, 'unit': 'GJ/万㎡'},
+                    {'company': 'Group', 'item': 'consumption_std_coal', 'value': 62000.0, 'unit': '吨'},
+                ]
+            else:
+                m.mappings.return_value.all.return_value = []
+            return m
+
+        db.execute.side_effect = fake_execute
+
+        # 1. 降级场景（无全月气温）：11月(2/30) + 12月(4/31)
+        with patch(module + '.check_temperature_completeness', return_value=(False, [], ['2026-12-30'], 31)):
+            m_plans, p_plans = compute_period_and_month_plans(db, start, end)
+            self.assertAlmostEqual(m_plans[('Group', 'rate_heat_per_10k_m2')], 920.0, places=2)
+            expected_rate_fallback = 300.0 * (2 / 30) + 620.0 * (4 / 31)
+            self.assertAlmostEqual(p_plans[('Group', 'rate_heat_per_10k_m2')], expected_rate_fallback, places=2)
+            expected_coal_fallback = 30000.0 * (2 / 30) + 62000.0 * (4 / 31)
+            self.assertAlmostEqual(p_plans[('Group', 'consumption_std_coal')], expected_coal_fallback, places=2)
+
+        # 2. 动态情景分解模型场景：按对应日期聚合逐日分解值
+        nov_dates = [f'2026-11-{d:02d}' for d in range(1, 31)]
+        dec_dates = [f'2026-12-{d:02d}' for d in range(1, 32)]
+        nov_rate_daily = [10.0] * 28 + [12.5, 13.5]  # 11.29~11.30 合计 26.0
+        dec_rate_daily = [21.0, 22.0, 23.0, 24.0] + [19.0] * 27  # 12.1~12.4 合计 90.0
+
+        def fake_decomp(comp, ym, _db):
+            if comp != 'Group':
+                return {'has_full_month': True, 'dates': nov_dates if ym == '2026-11' else dec_dates, 'metrics': []}
+            if ym == '2026-11':
+                return {
+                    'has_full_month': True,
+                    'dates': nov_dates,
+                    'metrics': [{'item': 'rate_heat_per_10k_m2', 'daily_plans': nov_rate_daily}],
+                }
+            return {
+                'has_full_month': True,
+                'dates': dec_dates,
+                'metrics': [{'item': 'rate_heat_per_10k_m2', 'daily_plans': dec_rate_daily}],
+            }
+
+        with patch(module + '.check_temperature_completeness', return_value=(True, [], [], 30)), \
+                patch(module + '.get_dynamic_daily_decomposition', side_effect=fake_decomp):
+            _, p_plans_dyn = compute_period_and_month_plans(db, start, end)
+            self.assertAlmostEqual(p_plans_dyn[('Group', 'rate_heat_per_10k_m2')], 26.0 + 90.0, places=4)
+
+    def test_group_complaints_per_10k_m2_and_consolidated_costs(self):
+        """验证 HeatingAnalysisEngine 对集团与主城区的万㎡净投诉量重算非零，以及导出内部抵消总成本闭合。"""
+        from backend.services.heating_metrics.analysis_engine import HeatingAnalysisEngine
+
+        fake_session = MagicMock()
+        engine = HeatingAnalysisEngine(fake_session)
+
+        # 构造 GongRe 与 JinZhou 的底表和常数数据，直接调用 compute_groups_analysis
+        company_rows = [
+            {'company': 'GongRe', 'item': 'amount_daily_net_complaints', 'item_cn': '净投诉', 'unit': '件', 'value_biz_date': 12.0, 'value_peer_date': 18.0},
+            {'company': 'JinZhou', 'item': 'amount_daily_net_complaints', 'item_cn': '净投诉', 'unit': '件', 'value_biz_date': 8.0, 'value_peer_date': 6.0},
+            {'company': 'BeiHai', 'item': 'eco_inner_heat_supply_income', 'item_cn': '内售热收入', 'unit': '万元', 'value_biz_date': 50.0, 'value_peer_date': 40.0},
+            {'company': 'GongRe', 'item': 'eco_inner_purchased_heat_cost', 'item_cn': '内购热成本', 'unit': '万元', 'value_biz_date': 50.0, 'value_peer_date': 40.0},
+            {'company': 'GongRe', 'item': 'eco_heating_supply_income', 'item_cn': '供暖收入', 'unit': '万元', 'value_biz_date': 200.0, 'value_peer_date': 190.0},
+            {'company': 'GongRe', 'item': 'eco_marginal_profit', 'item_cn': '边际利润', 'unit': '万元', 'value_biz_date': 120.0, 'value_peer_date': 110.0},
+        ]
+        const_biz = {
+            ('GongRe', 'amount_heating_fee_area'): 100.0,
+            ('JinZhou', 'amount_heating_fee_area'): 100.0,
+        }
+        const_peer = {
+            ('GongRe', 'amount_heating_fee_area'): 100.0,
+            ('JinZhou', 'amount_heating_fee_area'): 100.0,
+        }
+        with patch.object(engine, 'compute_company_analysis', return_value=company_rows), \
+                patch.object(engine, 'fetch_constants', return_value=(const_biz, const_peer)):
+            grp_rows = engine.compute_groups_analysis(date(2026, 11, 29), date(2026, 12, 4), None, aggregate=True, clip_to_season=False)
+
+        zc_comp = next(r for r in grp_rows if r['company'] == 'ZhuChengQu' and r['item'] == 'amount_daily_net_complaints_per_10k_m2')
+        grp_comp = next(r for r in grp_rows if r['company'] == 'Group' and r['item'] == 'amount_daily_net_complaints_per_10k_m2')
+        self.assertAlmostEqual(zc_comp['value_biz_date'], 12.0 / 100.0, places=4)
+        self.assertAlmostEqual(grp_comp['value_biz_date'], 20.0 / 200.0, places=4)
+        self.assertAlmostEqual(grp_comp['value_peer_date'], 24.0 / 200.0, places=4)
+
+    def test_spot_plant_analytics_and_sheet9(self):
+        """验证电力现货电厂分析指标（电费、加权均价、浮动率、波形相关系数、区间分布）及 Sheet 9 输出。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        start, end = date(2026, 11, 1), date(2026, 11, 1)
+        db = MagicMock()
+
+        # 构造 2026-11-01 完整 96 点测试数据，覆盖负电价、低电价、常规、高电价四区间
+        pts = []
+        for idx in range(1, 97):
+            if idx <= 24:
+                da_p, rt_p, bill_p, bh1, xh1 = -20.0, -40.0, -35.0, 2.0, 1.0
+            elif idx <= 48:
+                da_p, rt_p, bill_p, bh1, xh1 = 150.0, 120.0, 130.0, 5.0, 3.0
+            elif idx <= 72:
+                da_p, rt_p, bill_p, bh1, xh1 = 300.0, 280.0, 290.0, 8.0, 6.0
+            else:
+                da_p, rt_p, bill_p, bh1, xh1 = 450.0, 480.0, 460.0, 12.0, 10.0
+            pts.append({
+                'trade_date': start,
+                'point_index': idx,
+                'time_label': f'{idx:02d}',
+                'day_ahead_price': da_p,
+                'real_time_price': rt_p,
+                'bill_real_time_price': bill_p,
+                'beihai_unit1_sales': bh1, 'beihai_unit2_sales': 0.0, 'beihai_unit3_sales': 0.0,
+                'xianghai_unit1_sales': xh1, 'xianghai_unit2_sales': 0.0, 'xianghai_unit3_sales': 0.0, 'xianghai_unit4_sales': 0.0,
+                'beihai_unit1_contract_quantity': 4.0, 'beihai_unit1_contract_price': 10.0,
+                'beihai_unit2_contract_quantity': 0.0, 'beihai_unit2_contract_price': 0.0,
+                'beihai_unit3_contract_quantity': 0.0, 'beihai_unit3_contract_price': 0.0,
+                'xianghai_unit1_contract_quantity': 3.0, 'xianghai_unit1_contract_price': 10.0,
+                'xianghai_unit2_contract_quantity': 0.0, 'xianghai_unit2_contract_price': 0.0,
+                'xianghai_unit3_contract_quantity': 0.0, 'xianghai_unit3_contract_price': 0.0,
+                'xianghai_unit4_contract_quantity': 0.0, 'xianghai_unit4_contract_price': 0.0,
+            })
+
+        def fake_execute(sql_obj, params=None):
+            m = MagicMock()
+            if 'spot_electricity_15min_data' in str(sql_obj):
+                m.mappings.return_value.all.return_value = pts
+            else:
+                m.mappings.return_value.all.return_value = []
+            return m
+
+        db.execute.side_effect = fake_execute
+
+        with patch(module + '.HeatingAnalysisEngine') as analysis, \
+                patch(module + '.compute_period_and_month_plans', return_value=({}, {})), \
+                patch(module + '.compute_period_weather', return_value={}), \
+                patch(module + '.DailyDashboardEngine') as daily:
+            analysis.return_value.compute_analysis_rows.return_value = {}
+            daily.return_value.compute_temperature_data.return_value = []
+
+            wb = openpyxl.load_workbook(generate_period_report_xlsx(db, start, end, False))
+            ws9 = wb['电力现货电厂分析']
+            rows9 = list(ws9.values)
+            bh_summary = next(r for r in rows9 if r[1] == '北海热电厂' and r[0] == '本期(11.01-11.01)')
+            # 北海售电量 = 24*(2+5+8+12) = 648 MWh
+            self.assertAlmostEqual(bh_summary[16], 648.0, places=2)
+            # 北海合约电费 = 96 * (4 * 10) = 3840 元
+            self.assertAlmostEqual(bh_summary[18], 3840.0, places=2)
+            # 北海实时现货电费 = 24*(2*-35 + 5*130 + 8*290 + 12*460) = 24 * 8420 = 202080 元
+            self.assertAlmostEqual(bh_summary[17], 202080.0, places=2)
+            # 北海总电费收入 = 202080 + 3840 = 205920 元
+            self.assertAlmostEqual(bh_summary[19], 205920.0, places=2)
+            # 北海对实时电价全局正相关 (>0.95)
+            self.assertGreater(bh_summary[30], 0.95)
+            # 负电价区间两厂总计电量 = 24*(2+1) = 72 MWh
+            neg_row = next(r for r in rows9 if r[0] == '本期(11.01-11.01)' and r[1] == '实时电价口径' and r[2] == '两厂总计' and r[4] == '负电价 (<0)')
+            self.assertAlmostEqual(neg_row[5], 72.0, places=2)
+            # 区块三逐日趋势行存在 2026-11-01
+            day_row = next(r for r in rows9 if r[0] == '2026-11-01' and r[1] == 96)
+            self.assertAlmostEqual(day_row[11], 648.0, places=2)

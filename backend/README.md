@@ -1,3 +1,25 @@
+## 2026-12-06 精简 Sheet 8《每日分主体指标宽表》表头字段 (`period_report_export.py`, `test_period_report.py`)
+- **`projects/daily_report_25_26/services/period_report_export.py`**：`_write_daily_wide_sheet()` 移除 `对比期别` 与 `对应本期日期` 两列，将 `业务日期` 重命名为 `日期`，同步调整列对齐与 `number_format` 偏移（第 4–7 列为气象指标，第 8 列起为 37 项业务指标），并添加 `seen_days` 防止日期重复；`test_period_report.py` 19 passed（另 2 项既有环境目录测试因本地目录归档名差异失败）。
+
+## 2026-12-06 生产运行导出计划分解修复、集团投诉率重算、每日宽表与电力现货电厂分析 (`analysis_engine.py`, `spot_analytics_helper.py`, `period_report_export.py`, `period_report.py`, `test_period_report.py`)
+- **`services/heating_metrics/analysis_engine.py`**：在 `compute_groups_analysis()` 中按 `净投诉量 / 供热面积` 补齐 `ZhuChengQu` 与 `Group` 的 `amount_daily_net_complaints_per_10k_m2` 汇总重算；新增实例级缓存 `_const_period_cache`、`_company_all_cache` 与批量预加载方法 `preload_daily_range()`。
+- **`projects/daily_report_25_26/services/spot_analytics_helper.py`（新增）**：提供电力现货结算汇总、双口径（实际/模拟）Pearson 曲线对齐相关性、四档电价区间统计及逐日电厂时序汇总纯函数。
+- **`projects/daily_report_25_26/services/period_report_export.py` & `api/period_report.py`**：
+  - `compute_period_and_month_plans()` 接入 `dynamic_decomposition_service`，气温完整时聚合匹配日期逐日分解值，缺失时按天数比例对含 `rate_*` 在内的月计划折算；
+  - `METRICS_WHITELIST` 扩展至 37 项闭合核算指标并在并表口径抵消内部售/购热成本；Sheet 7 业务指标扩至 30 项；Sheet 3 补齐 `账单实时电价(元/MWh)`；
+  - 新增 Sheet 8（`每日分主体指标宽表`）与 Sheet 9（`电力现货电厂分析`）。
+- **验证**：`test_period_report.py` 19 passed（另 2 项既有工作流目录测试因本地目录归档名差异失败）；`test_dynamic_plan_actuals.py` 与 `test_spot_bill_fees.py` 共 21 passed。
+
+## 2026-12-06 扩展「每日气温明细」导出范围自供暖季 11 月 1 日起至结束日期后 7 日 (`period_report_export.py`, `test_period_report.py`)
+- **`projects/daily_report_25_26/services/period_report_export.py`**：Sheet 5（`每日气温明细`）起止范围扩展为 `weather_start = min(get_heating_season_nov1(start), start)` 至 `weather_end = end + timedelta(days=7)`，同期查询同步从 `get_peer_date(weather_start)` 延至 `get_peer_date(weather_end)`；Sheet 7 直接复用该批量查询的气温字典（`test_period_report.py` 16 passed，另 2 项既有环境目录测试因本地目录归档名差异失败）。
+
+## 2026-12-06 扩展周期运行汇报 XLSX 导出多维指标、11 月 1 日起电力现货分厂电量及历周精选趋势 (`period_report_export.py`, `period_report.py`)
+- **`projects/daily_report_25_26/services/period_report_export.py`**：
+  - 扩充 `METRICS_WHITELIST` 至 32 项（同步作用于 Sheet 1 与 Sheet 6）：新增 `工商业售热量`（`amount_industrial_commercial_heat_sales` = `高温水销售量 + 售汽量 × 2.952`）、`热网补水量`（`consumption_total_network_fill_water` = `consumption_network_fill_water + consumption_station_fill_water + consumption_network_water`）及 `全厂热效率`（`rate_overall_efficiency`，支持 `0.00%` / `+0.00%;-0.00%;0.00%` 格式化），抽离 `_expand_engine_query_keys()`、`_resolve_derived_metric()` 与 `_query_subjects_metrics()` 统一引擎取数与派生计算；
+  - **Sheet 3（`电力现货电价走势`）**：起始日期改为当前供暖季 11 月 1 日（`get_heating_season_nov1()`，10 月区间取 `min(nov1, start)`），新增 `北海上网电量(MWh)`、`香海上网电量(MWh)` 与 `两厂合计上网电量(MWh)`；
+  - **Sheet 7（`历周精选指标趋势`）**：新增 `build_weekly_periods()`、`map_weekly_peer_range()` 与 `_summarize_weather_and_hdd20()`，自 11 月 1 日-7 日首周起每 7 天切分历周（残余不足 7 天合并，末尾附本期对照，含闰年双向天数映射），以长表格式输出 10 家主体 9 项生产/单耗指标及 `Group` 下 `平均气温`、`累计 HDD20` 与 `日均 HDD20` 及其同期对比。
+- **`projects/daily_report_25_26/api/period_report.py` & `tests/test_period_report.py`**：更新 `/period-report/export-xlsx` 文档说明为 7 个 Sheet；新增周切分与闰年映射、11 月 1 日起电力现货及新指标/周趋势单测（`test_period_report.py` 16 passed，另 2 项既有工作流目录环境测试因本地目录归档名差异失败）。
+
 ## 2026-12-04 修复供暖期指标竞赛「北海热电厂」月报自动取数遗漏「北海水炉」口径 (`competition_service.py`, `test_competition_service.py`)
 - **`projects/monthly_data_show/services/competition_service.py`**：`get_auto_fetch_competition_data()` 新增对 `["北海", "北海水炉"]` 调用 `query_month_data_show(..., aggregate_companies=True)`，按合并口径提取 `耗标煤总量`、`电厂耗水量` 并重算 `全厂热效率`；`get_monthly_val()` 对 `"北海"` 优先读取聚合口径并保留底表 `"北海"+"北海水炉"` 兜底求和逻辑；`_monthly_source_label()` 同步标注 `月报表 (北海+北海水炉)`。
 - **`projects/monthly_data_show/tests/test_competition_service.py`**：新增 `test_beihai_merges_cogeneration_and_water_boiler`，验证双口径聚合与底表求和兜底（`monthly_data_show/tests` 共 `11 passed`）。
