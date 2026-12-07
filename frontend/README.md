@@ -1,3 +1,53 @@
+## 2026-12-07 为「📊 指标评分测算台」导航按钮新增浅蓝强调底色 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：为 `calculation` 页签按钮增加 `.tab-btn-important` 样式，默认即以浅蓝底色（`#e0f2fe` / 边框 `#bae6fd`）突出显示核心工作台入口（`npm --prefix frontend run build` 1120 modules，18.78s 通过）。
+
+## 2026-12-07 指标竞赛页面支持刷新后保留原标签页与考核月份 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：通过 `useRoute` / `useRouter` 与 `localStorage`（`competition_active_tab`、`competition_selected_month`）实现 `activeTab` 与 `selectedMonth` 的双向同步（`?tab=...&month=...`），刷新或使用带参数链接打开时可直接回到刚才所在的标签页与月份（含 `season_records` 标签页刷新自动加载汇总台账，`npm --prefix frontend run build` 1120 modules，20.97s 通过）。
+
+## 2026-12-07 指标竞赛实现「📢 发布结果」全页只读锁定与「🔓 解除定稿」恢复编辑 (`HeatingCompetitionView.vue`, `api.js`)
+- **`src/projects/daily_report_25_26/services/api.js`**：新增 `unlockCompetitionRecord(month)` 调用 `POST /monthly-data-show/competition/unlock`。
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：新增 `isFinalLocked` 计算属性、`isUnlockingFinal` 与 `handleUnlockFinal()`；在 `recordStatus === 'final'` 时全面锁定测算台弹窗/还原、手动取消资格、安全考核台账增删改、投诉率与红黑榜开关、全部额外嘉奖（含手动输入单位）及自动取数/重置操作，顶部与状态提示条提供「🔓 解除定稿」按钮退回 `saved` 恢复编辑，同时保留 Excel 报表导出功能（`npm --prefix frontend run build` 1120 modules，25.32s 通过）。
+
+## 2026-12-07 统一服务投诉率与红黑榜算分及测算台展示口径 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：`recalculateAllScores()` 将红榜 `+5` 分直接计入 `服务投诉率` 指标得分（`baseRankScore` + `redBonus`），移除总分汇总中单独重复加分；黑榜单位仍保留排名基础分并计入总分，仅取消当月兑现资格。同步在测算台「运行安全与民生一票否决核查」中移除红榜 `+5` 提示并保留黑榜取消资格显示，同时调整「投诉率排名」页表格与直方图均展示「投诉最终计分」（`npm --prefix frontend run build` 1120 modules，21.85s 通过）。
+
+## 2026-12-07 调整投诉率排名页黑榜单位「最终计入得分」展示为 `-` (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：`complaintRankingList` 对 `isBlackListed` 单位将 `finalScore` 置为 `null`，排名表与横向对比直方图同步将黑榜最终计分展示为 `- (否决)` / `-`（不再展示为 `0` 分），与导出报表附表口径保持一致（`npm --prefix frontend run build` 1120 modules，18.93s 通过）。
+
+## 2026-12-07 指标竞赛「额外嘉奖」新增手动输入任意单位名称卡片并联动总览、兑现记录与导出 (`HeatingCompetitionView.vue`, `api.js`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：在「额外嘉奖」标签页新增 `.custom-extra-card` 手动输入单位名称卡片及 `customExtraRewards` 状态与分组统计逻辑（`customExtraRewardTotal`、`customExtraGroupedUnits`、`unitsExtraRewardTotal`），计入 `totalExtraReward`/`totalSimulatedReward` 及 `{ units, customExtraRewards }` 本地草稿、`summaryPayload.customExtraRewards` 数据库存档、「结果总览」页脚拆分及汇总表、「供暖期兑现记录」分月矩阵行；清理模板重复片段并验证通过。
+- **`src/projects/daily_report_25_26/services/api.js`**：`exportCompetitionExcel()` 新增透传 `custom_extra_rewards` 字段至后端 Excel 导出接口（`npm --prefix frontend run build` 1120 modules，24.20s 通过）。
+
+## 2026-12-07 明确“取消资格单位额外嘉奖照常兑现”结果总览提示文案 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：在核查确认 `baseReward` 归零而 `extraRewardTotal` 独立累加的基础上，优化「🏆 结果总览」排行榜与红线核验区对“取消资格且含额外嘉奖”单位的提示文案为「竞赛奖金归零，额外嘉奖正常兑现」（`npm run build` 1120 modules，22.73s 通过）。
+
+## 2026-12-07 指标竞赛新增手动指定「取消资格」按钮与弹窗 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：在测算台「运行安全与民生一票否决核查」区及「结果总览」操作列新增「🚫 手动取消资格」按钮与 `manualDisqualifyModal` 弹窗（`isManualDisqualified` / `manualDisqualifyReason`），支持填写选填原因将当月竞赛奖金归零并随时恢复资格，同步联动前端总览与 Excel 导出（`npm run build` 1120 modules，17.97s 通过）。
+
+## 2026-12-07 精简测算台指标名列移除已调标签与行内理由显示 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除 `.ind-name-box` 中的「计划已调 / 完成值已调 / 得分已调」徽标及 `.ind-reason-note` 行内理由文字，保持测算台表格行简洁清爽（修改理由与原值仍保留于弹窗、单元格悬停提示及 Excel 导出，且保留整行/单元格标黄高亮；`npm run build` 1120 modules，23.70s 通过）。
+
+## 2026-12-07 修复测算台得分折行串行排版问题 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：为 `.ind-score-badge`、`.ind-val-text`、`.usp-val`、`.mbh-score` 及 `.th-score`（增宽至 `126px`）补齐 `white-space: nowrap` 防折行约束，并将 `.ind-hover-actions` 改为绝对定位悬浮层，彻底避免 `10.00 分` 等得分数值与单位折成两行（`npm run build` 1120 modules，18.31s 通过）。
+
+## 2026-12-07 去除手动调整单元格内嵌「手调」字样仅保留标黄高亮 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除测算台（计划值、完成值、得分）及投诉率排名输入框内的 `手调` 文字角标，保留琥珀色标黄高亮、原值与理由提示及 `↺` 还原按钮；指标名标签精简为「计划已调 / 完成值已调 / 得分已调」（`npm run build` 1120 modules，23.32s 通过）。
+
+## 2026-12-07 锁定指标修正弹窗仅通过关闭按钮关闭 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除 `.ind-edit-modal-backdrop` 遮罩层点击关闭监听（`@click.self`），并将底部取消按钮更名为「关闭」，防止弹窗外误点导致关闭丢失输入（`npm run build` 1120 modules，21.59s 通过）。
+
+## 2026-12-07 指标评分测算台支持无箭头悬浮「修改」弹窗与直接改分留痕还原 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除数字输入上下箭头，将测算台可修改指标的计划值、实际完成值与测算得分改为「只读展示 + 悬浮/点击浮现 `修改` 按钮 + `↺` 还原按钮」；新增 `indicatorEditModal` 修正弹窗，支持修改计划值/完成值/直接锁定得分并必填修改理由、记住原值（`autoTargetValue`/`originalTargetValue`、`autoActualValue`/`originalActualValue`、`formulaScore`/`originalScoreValue`）及随时还原（`npm run build` 1120 modules，19.49s 通过）。
+
+## 2026-12-07 去除安全考核台账联动项在测算台中的「人工调整」黄色标记 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：`syncUnitSafetyIndicators()` 与 `normalizeLoadedUnits()` 将台账联动项 `shutdown` 和 `civic` 的 `isManualActual` 固定设为 `false`，移除测算台对应行、单元格及安全文明只读卡片的琥珀色“人工调整”高亮，改用紫色 `.ledger-deduct-badge` 展示台账扣分（`npm run build` 1120 modules，28.41s 通过）。
+
+## 2026-12-07 精简「安全考核台账」排版并将「投诉率排名」设为红黑榜唯一填报入口 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：精简 `safety_ledger` 标签页为「单行汇总控制栏 + `📝 台账录入 / 📑 汇总对照表` 视图切换 + 单一平铺面板 7 单位紧凑列表」，大幅降低视觉噪点；同步将测算台 `.accident-box` 中的民心网投诉红、黑榜改为只读联动状态并提供 `红黑榜 ✍️` 跳转按钮，收口由「📢 投诉率排名」标签页 `toggleComplaintListFlag()` 作为红黑榜唯一认定来源（`npm run build` 1120 modules，27.21s 通过）。
+
+## 2026-12-07 供暖期指标竞赛新增「🛡️ 安全考核台账」标签页并锁定测算台只读联动 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：新增「🛡️ 安全考核台账」（`safety_ledger`）标签页，按 7 家参评单位统一维护非计划停炉停机（-5分/次，仅热电厂适用）、安全文明生产（-1分/条）、一般安全环保事故（-10分/起）与较大及以上事故（一票否决）精简台账，底部附 7 单位横向扣分对照表；`syncUnitSafetyIndicators()` 与 `recalculateAllScores()` 实时联动测算台分值与事故红线资格（兼容旧归档自动迁移），测算台对应得分与事故开关改为只读展示并支持一键跳转台账维护（`npm run build` 1120 modules，19.49s 通过）。
+
 ## 2026-12-06 为电力现货市场页面主电价走势图新增全屏按钮 (`SpotElectricityView.vue`)
 - **`src/projects/daily_report_25_26/pages/SpotElectricityView.vue`**：在主图表容器 `.chart-container-card` 顶部栏新增 `⛶ 全屏` / `✕ 退出全屏` 按钮（覆盖单日、日均、月均、连续 15 分钟原始走势及时段均值全部模式），支持浏览器原生全屏与降级固定全屏，支持 `Esc` 退出并自动撑满高度与调用 `chartInstance.resize()`（`npm --prefix frontend run build` 1120 modules，25.22s 通过）。
 

@@ -4304,6 +4304,24 @@ export async function saveCompetitionRecord(month, payload = {}, projectKey = 'm
   return response.json()
 }
 
+// 供暖期指标竞赛：解除已发布定稿状态，恢复可编辑
+export async function unlockCompetitionRecord(month, projectKey = 'monthly_data_show') {
+  const url = `${projectPath(projectKey)}/monthly-data-show/competition/unlock`
+  const response = await authAwareFetch(url, {
+    method: 'POST',
+    headers: attachAuthHeaders({
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    }),
+    body: JSON.stringify({ month }),
+  })
+  if (!response.ok) {
+    const errorMsg = await parseErrorDetail(response, '解除竞赛定稿状态失败')
+    throw new Error(errorMsg)
+  }
+  return response.json()
+}
+
 // 供暖期指标竞赛：导出 3-Sheet 联动 Excel 考评报表
 export async function exportCompetitionExcel(month, payload = {}, projectKey = 'monthly_data_show') {
   const url = `${projectPath(projectKey)}/monthly-data-show/competition/export`
@@ -4312,6 +4330,7 @@ export async function exportCompetitionExcel(month, payload = {}, projectKey = '
     month_label: payload.monthLabel ?? payload.month_label ?? month ?? '',
     status_note: payload.statusNote ?? payload.status_note ?? '',
     units_data: payload.unitsData ?? payload.units_data ?? [],
+    custom_extra_rewards: payload.customExtraRewards ?? payload.custom_extra_rewards ?? [],
   }
   const response = await authAwareFetch(url, {
     method: 'POST',

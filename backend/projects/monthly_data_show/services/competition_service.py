@@ -452,13 +452,13 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
                 "source": f"日报表 (截至 {complaint_date} 净投诉 {complaint_count}件 / 面积 {round(area, 2) if area else 0}万㎡)",
             }
 
-        # 7. 手动填报项的缺省值（非停、断管率、安全文明；不与系统表联动）
+        # 7. 台账/手动填报项的缺省值（非停、断管率、安全文明；不与日报/月报系统表联动）
         extracted_indicators["unplanned_outage"] = {
             "name": "非计划停炉停机",
             "unit": "次",
             "targetValue": 0,
             "actualValue": 0,
-            "source": "手动填报 (默认0次)",
+            "source": "安全考核台账 (默认0次)",
         }
         extracted_indicators["pipe_break_rate"] = {
             "name": "停供断管率",
@@ -472,7 +472,7 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
             "unit": "分",
             "targetValue": 10,
             "actualValue": 10,
-            "source": "手动填报 (基准满分10分)",
+            "source": "安全考核台账 (基准满分10分)",
         }
 
         units_extracted[unit_code] = extracted_indicators
@@ -523,6 +523,20 @@ def _extract_unit_extra_total(unit: Dict[str, Any]) -> float:
         if has_valid:
             return total
     return _safe_float(unit.get("extraRewardTotal"), 0.0)
+
+
+def _extract_custom_extra_total(summary_payload: Any) -> float:
+    """从 summary_payload 中汇总非竞赛参评单位（手动输入单位名称）的额外嘉奖金额。"""
+    if not isinstance(summary_payload, dict):
+        return 0.0
+    custom_items = summary_payload.get("customExtraRewards")
+    if not isinstance(custom_items, list):
+        return 0.0
+    total = 0.0
+    for item in custom_items:
+        if isinstance(item, dict) and item.get("amount") not in (None, ""):
+            total += _safe_float(item.get("amount"), 0.0)
+    return round(total, 2)
 
 
 def _extract_units_snapshot(
@@ -604,12 +618,13 @@ def _extract_units_snapshot(
 
 
 def _resolve_reward_breakdown(payload: Dict[str, Any]) -> Tuple[float, float, float]:
-    """解析或从 data_payload 汇总 base_reward、extra_reward 与 total_reward。"""
+    """解析或从 data_payload / summary_payload 汇总 base_reward、extra_reward 与 total_reward。"""
     data_payload = payload.get("data_payload") or []
     summary_payload = payload.get("summary_payload") or {}
     units = _extract_units_snapshot(data_payload, summary_payload)
     computed_base = round(sum(u["baseReward"] for u in units), 2)
-    computed_extra = round(sum(u["extraReward"] for u in units), 2)
+    computed_custom_extra = _extract_custom_extra_total(summary_payload)
+    computed_extra = round(sum(u["extraReward"] for u in units) + computed_custom_extra, 2)
 
     base_reward = (
         _safe_float(payload["base_reward"], computed_base)
@@ -670,6 +685,18 @@ def save_competition_record(month_str: str, payload: Dict[str, Any]) -> Dict[str
     """)
 
     with SessionLocal() as session:
+        existing_row = session.execute(
+            text("""
+                SELECT status
+                FROM competition_monthly_records
+                WHERE project_key = :project_key
+                  AND report_month = :report_month
+            """),
+            {"project_key": PROJECT_KEY, "report_month": start_d},
+        ).fetchone()
+        if existing_row and str(existing_row[0] or "").lower() == "final":
+            raise ValueError(f"{month_str} 已正式发布定稿 (final)，请先解除定稿状态后再修改或重新保存")
+
         result = session.execute(
             upsert_sql,
             {
@@ -698,6 +725,64 @@ def save_competition_record(month_str: str, payload: Dict[str, Any]) -> Dict[str
             "published_at": str(result[2]) if (result and result[2]) else None,
             "updated_at": str(result[3]) if (result and result[3]) else None,
             "message": f"成功{action_label} {month_str} 指标竞赛打分测算数据至系统数据库",
+        }
+
+
+def unlock_competition_record(month_str: str) -> Dict[str, Any]:
+    """
+    解除指定月份的竞赛正式定稿（final -> saved），恢复为可编辑状态。
+    """
+    ensure_competition_table()
+    start_d, _ = parse_month_date(month_str)
+
+    select_sql = text("""
+        SELECT id, status, updated_at
+        FROM competition_monthly_records
+        WHERE project_key = :project_key
+          AND report_month = :report_month
+    """)
+    unlock_sql = text("""
+        UPDATE competition_monthly_records
+        SET status = 'saved',
+            published_at = NULL,
+            updated_at = NOW()
+        WHERE project_key = :project_key
+          AND report_month = :report_month
+        RETURNING id, status, published_at, updated_at;
+    """)
+
+    with SessionLocal() as session:
+        existing = session.execute(
+            select_sql,
+            {"project_key": PROJECT_KEY, "report_month": start_d},
+        ).fetchone()
+        if not existing:
+            raise ValueError(f"{month_str} 尚未归档，无需解除定稿")
+
+        if str(existing[1] or "").lower() != "final":
+            return {
+                "ok": True,
+                "id": existing[0],
+                "month": month_str,
+                "status": str(existing[1] or "saved").lower(),
+                "published_at": None,
+                "updated_at": str(existing[2]) if existing[2] else None,
+                "message": f"{month_str} 当前已处于可编辑（暂存）状态",
+            }
+
+        row = session.execute(
+            unlock_sql,
+            {"project_key": PROJECT_KEY, "report_month": start_d},
+        ).fetchone()
+        session.commit()
+        return {
+            "ok": True,
+            "id": row[0] if row else existing[0],
+            "month": month_str,
+            "status": str(row[1] if row else "saved").lower(),
+            "published_at": None,
+            "updated_at": str(row[3]) if (row and row[3]) else None,
+            "message": f"已解除 {month_str} 正式定稿状态，现已恢复为可编辑 (saved)",
         }
 
 
@@ -819,7 +904,8 @@ def get_competition_records_summary(months: Optional[List[str]] = None) -> Dict[
         summary_payload = row[7]
         units = _extract_units_snapshot(data_payload, summary_payload)
         computed_base = round(sum(u["baseReward"] for u in units), 2)
-        computed_extra = round(sum(u["extraReward"] for u in units), 2)
+        custom_extra_val = _extract_custom_extra_total(summary_payload)
+        computed_extra = round(sum(u["extraReward"] for u in units) + custom_extra_val, 2)
 
         # 兼容历史记录：若未写入 base_reward/extra_reward 字段（均为 0 且 total_reward > 0），由快照回算
         db_base = float(row[2]) if row[2] is not None else 0.0
@@ -839,6 +925,7 @@ def get_competition_records_summary(months: Optional[List[str]] = None) -> Dict[
             "status": status,
             "base_reward": round(base_val, 2),
             "extra_reward": round(extra_val, 2),
+            "custom_extra_reward": round(custom_extra_val, 2),
             "total_reward": round(total_val, 2),
             "disqualified_count": int(row[5] or 0),
             "published_at": str(row[8]) if row[8] else None,

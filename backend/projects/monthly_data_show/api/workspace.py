@@ -3342,11 +3342,36 @@ def post_competition_save_record(payload: SaveCompetitionRecordRequest):
         raise HTTPException(status_code=500, detail=f"保存竞赛测算记录失败: {exc}") from exc
 
 
+class UnlockCompetitionRecordRequest(BaseModel):
+    month: str
+
+
+@router.post(
+    "/monthly-data-show/competition/unlock",
+    summary="解除月度指标竞赛正式定稿状态并恢复可编辑",
+)
+@public_router.post(
+    "/monthly-data-show/competition/unlock",
+    summary="解除月度指标竞赛正式定稿状态并恢复可编辑（公开通道）",
+)
+def post_competition_unlock_record(payload: UnlockCompetitionRecordRequest):
+    """
+    将指定月份已发布定稿（final）的竞赛记录退回为已保存暂存（saved），以恢复可编辑状态。
+    """
+    try:
+        return competition_service.unlock_competition_record(payload.month)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"解除竞赛定稿失败: {exc}") from exc
+
+
 class ExportCompetitionExcelRequest(BaseModel):
     month: str
     month_label: str = ""
     status_note: str = ""
     units_data: List[Dict[str, Any]] = []
+    custom_extra_rewards: List[Dict[str, Any]] = []
 
 
 @router.post(

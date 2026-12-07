@@ -1,3 +1,30 @@
+## 2026-12-07 指标竞赛后端新增已定稿写保护校验与解除定稿接口 (`workspace.py`, `competition_service.py`, `test_competition_service.py`)
+- **`projects/monthly_data_show/services/competition_service.py` & `api/workspace.py`**：`save_competition_record()` 在写入前检查库内现有 `status`，若月份已为 `'final'` 则拒绝直接覆盖并抛出 `ValueError`（接口返回 `422`）；新增 `unlock_competition_record()` 与 `POST /monthly-data-show/competition/unlock`（含公开通道），将记录退回 `'saved'` 并置空 `published_at`。
+- **`projects/monthly_data_show/tests/test_competition_service.py`**：新增 `test_final_record_locked_until_unlocked` 验证定稿写保护与解锁流程（`monthly_data_show/tests` 共 `17 passed`）。
+
+## 2026-12-07 统一 Excel 导出投诉率最终计分与红黑榜不重复计分口径 (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py`**：`_build_complaint_ranking()` 与 `_build_detail_sheet()`/`_build_rate_and_process()` 对黑榜单位保留排名基础分作为「投诉最终计分」，对红榜单位在基础分上 `+5`；Sheet 3 主表「服务投诉率」直接输出 `投诉最终计分`，并将「红黑榜奖惩」行分值设为 `0.00` 以避免 Sheet 2/Sheet 3 合计公式重复加分。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：更新 `test_generate_complete_3_sheet_workbook` 断言校验黑榜（`12.0 -> 12.0`）与红榜（`20.0 -> 25.0`，红黑榜奖惩 `0.0`）（`monthly_data_show/tests` 共 `16 passed`）。
+
+## 2026-12-07 调整 Excel 导出投诉率附表中黑榜单位「投诉最终计分」展示为 `-` (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py`**：`_build_complaint_ranking()` 对 `isBlackListed` 单位将 `finalScore` 置为 `None`，`_build_detail_sheet()` 在「附表：供热单位服务投诉率横向排名计算依据（5 家参评供热单位）」保留 `排名基础分`，并将黑榜单位「投诉最终计分」列改为居中显示 `"-"`（不再输出 `0.00`）。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：补充 `test_generate_complete_3_sheet_workbook` 对黑榜单位附表 `"-"` 展示的断言（`monthly_data_show/tests` 共 `16 passed`）。
+
+## 2026-12-07 指标竞赛支持手动输入非竞赛单位名称的额外嘉奖入库汇总与 Excel 导出 (`workspace.py`, `competition_service.py`, `competition_export_service.py`, `tests`)
+- **`projects/monthly_data_show/api/workspace.py`**：`ExportCompetitionExcelRequest` 新增 `custom_extra_rewards` 列表字段。
+- **`projects/monthly_data_show/services/competition_service.py`**：新增 `_extract_custom_extra_total()`，更新 `_resolve_reward_breakdown()` 与 `get_competition_records_summary()` 将 `summary_payload.customExtraRewards` 纳入月度及供暖期 `extra_reward`/`total_reward` 并返回 `custom_extra_reward`。
+- **`projects/monthly_data_show/services/competition_export_service.py` & `tests/`**：新增 `_get_custom_extra_rewards()`，扩展 Sheet 1《考评兑现汇总》按自定义单位分组追加行与动态 `SUM` 公式，以及 Sheet 3《计算过程明细》附表二明细；新增 `test_custom_unit_extra_rewards_export` 与 `test_season_summary_includes_custom_extra_rewards`（`monthly_data_show/tests` 共 `16 passed`）。
+
+## 2026-12-07 优化取消资格且含额外嘉奖单位的汇总表着色并补充回归单测 (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py` & `tests/test_competition_export.py`**：`_build_summary_sheet()` 中对“取消资格但存在额外嘉奖”的单位仅标红 E/H 列、保留 G 列（奖励合计）正常加粗样式；新增 `test_disqualified_unit_still_keeps_extra_rewards` 验证黑榜与手动取消资格单位的额外嘉奖正常保留并入合计（`monthly_data_show/tests` 共 `14 passed`）。
+
+## 2026-12-07 指标竞赛报表导出支持计划值/得分直接修正与修改理由输出 (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py` & `tests/test_competition_export.py`**：Sheet 3《计算过程明细》新增对 `isManualTarget`、`isManualScore`、`targetModifyReason`、`actualModifyReason`、`scoreModifyReason` 与 `formulaScore` 的浅琥珀色标注及计算过程说明；新增 `test_manual_target_and_score_override_reasons_export`（`monthly_data_show/tests` 共 `13 passed`）。
+
+## 2026-12-07 供暖期指标竞赛报表导出接入安全考核台账明细 (`competition_export_service.py`, `competition_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_service.py`**：`get_auto_fetch_competition_data()` 中 `unplanned_outage` 与 `safety_production` 默认来源标签更新为 `安全考核台账`。
+- **`projects/monthly_data_show/services/competition_export_service.py` & `tests/test_competition_export.py`**：新增 `_get_unit_safety_records()`，在 Sheet 3《计算过程明细》中联动展示非停、安全文明生产及安全环保事故（含多起一般事故扣分）的台账摘要，并在存在台账数据时于底部输出「附表三：各单位安全考核台账明细」；新增 `test_safety_records_populate_detail_sheet_and_appendix`（`monthly_data_show/tests` 共 `12 passed`）。
+
 ## 2026-12-06 统一电力现货分析区间分布口径为省统一结算实时电价 (`spot_analytics_helper.py`, `test_period_report.py`)
 - **`projects/daily_report_25_26/services/spot_analytics_helper.py`**：修改 `compute_price_interval_distribution()`，在 `real_time` 口径下统一使用 `real_time_price`（辽宁省统一结算点实时电价）进行四档单价区间划分、覆盖时段点数及电量分布统计，确保与全省市场大盘负电价点数一致；`compute_spot_window_summary()` 中两厂现货电费与加权平均电价仍使用 `bill_real_time_price`。
 - **`projects/daily_report_25_26/tests/test_period_report.py`**：增强 `test_spot_plant_analytics_and_sheet9` 边界点差异断言；`test_spot_plant_analytics_and_sheet9`（1 passed）与 `test_spot_bill_fees.py`（9 passed）全部通过。

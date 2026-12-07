@@ -369,3 +369,119 @@ def test_beihai_merges_cogeneration_and_water_boiler():
     assert fb_beihai["water_consumption"]["targetValue"] == 103202.37
     assert fb_beihai["water_consumption"]["actualValue"] == 56818.0
 
+
+def test_season_summary_includes_custom_extra_rewards():
+    """其他单位（手动输入单位名称）的额外嘉奖应计入月度/供暖期 extra_reward 与 total_reward，并输出 custom_extra_reward。"""
+    class _CustomExtraSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def execute(self, sql, params=None):
+            return _FakeResult([
+                (
+                    date(2026, 11, 1),
+                    "final",
+                    None,
+                    None,
+                    None,
+                    0,
+                    [
+                        {
+                            "code": "BeiHai",
+                            "name": "北海热电厂",
+                            "score": 100.0,
+                            "baseReward": 70000.0,
+                            "extraRewards": [{"title": "竞赛内专项", "amount": 2000}],
+                            "calculatedReward": 72000.0,
+                            "eligible": True,
+                        }
+                    ],
+                    {
+                        "customExtraRewards": [
+                            {"unitName": "调度中心", "title": "保供抢险嘉奖", "amount": 3500},
+                            {"unitName": "检修公司", "title": "应急支援", "amount": 1500},
+                        ]
+                    },
+                    "2026-12-01T10:00:00",
+                    "2026-12-01T10:00:00",
+                ),
+            ])
+
+    with (
+        patch.object(competition_service, "ensure_competition_table"),
+        patch.object(competition_service, "SessionLocal", return_value=_CustomExtraSession()),
+    ):
+        res = competition_service.get_competition_records_summary(["2026-11"])
+
+    assert res["ok"] is True
+    rec = res["records"][0]
+    assert rec["base_reward"] == 70000.0
+    assert rec["custom_extra_reward"] == 5000.0
+    assert rec["extra_reward"] == 7000.0
+    assert rec["total_reward"] == 77000.0
+    assert res["final_summary"] == {
+        "count": 1,
+        "base_reward": 70000.0,
+        "extra_reward": 7000.0,
+        "total_reward": 77000.0,
+    }
+
+
+def test_final_record_locked_until_unlocked():
+    """已发布定稿 (final) 禁止直接覆盖保存；解除定稿 (saved) 后恢复可保存。"""
+    import pytest
+
+    state = {"status": "final", "committed": False}
+
+    class _LockFlowSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def execute(self, sql, params=None):
+            sql_text = str(sql)
+            if "SELECT status" in sql_text:
+                return _FakeResult([(state["status"],)] if state["status"] else [])
+            if "SELECT id, status, updated_at" in sql_text:
+                return _FakeResult([(101, state["status"], "2026-12-07T15:00:00")] if state["status"] else [])
+            if "UPDATE competition_monthly_records" in sql_text:
+                state["status"] = "saved"
+                return _FakeResult([(101, "saved", None, "2026-12-07T15:30:00")])
+            if "INSERT INTO competition_monthly_records" in sql_text:
+                state["status"] = params["status"]
+                return _FakeResult([(101, params["status"], None, "2026-12-07T15:31:00")])
+            return _FakeResult([])
+
+        def commit(self):
+            state["committed"] = True
+
+    with (
+        patch.object(competition_service, "ensure_competition_table"),
+        patch.object(competition_service, "SessionLocal", return_value=_LockFlowSession()),
+    ):
+        # 1) 已定稿时不允许直接 save 或覆盖
+        with pytest.raises(ValueError, match="解除定稿"):
+            competition_service.save_competition_record("2026-11", {"status": "saved", "data_payload": []})
+
+        # 2) 解除定稿将状态退回 saved
+        unlock_res = competition_service.unlock_competition_record("2026-11")
+        assert unlock_res["ok"] is True
+        assert unlock_res["status"] == "saved"
+        assert unlock_res["published_at"] is None
+        assert state["committed"] is True
+
+        # 3) 解除后可重新保存
+        save_res = competition_service.save_competition_record("2026-11", {"status": "saved", "data_payload": []})
+        assert save_res["ok"] is True
+        assert save_res["status"] == "saved"
+
+        # 4) 未归档月份不允许解除定稿
+        state["status"] = None
+        with pytest.raises(ValueError, match="尚未归档"):
+            competition_service.unlock_competition_record("2026-12")
+

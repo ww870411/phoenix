@@ -129,6 +129,21 @@ def _build_rate_and_process(
         rank_info = complaint_rank_map.get(unit_code)
         if rank_info:
             rank_num, total_cnt = rank_info
+            base_s = _to_num(ind.get("baseRankScore"))
+            if base_s is None:
+                base_s = max(0.0, 20.0 - (rank_num - 1) * 2.0)
+            is_red = bool(ind.get("_isRedListed"))
+            is_black = bool(ind.get("_isBlackListed"))
+            if is_red:
+                return (
+                    f"第 {rank_num} 名 (共{total_cnt}家)",
+                    f"5家供热单位投诉率升序第{rank_num}名：基础分 {base_s:.2f}分 + 红榜奖励 5.00分 = {score:.2f}分",
+                )
+            if is_black:
+                return (
+                    f"第 {rank_num} 名 (共{total_cnt}家)",
+                    f"5家供热单位投诉率升序第{rank_num}名 → 20 - ({rank_num}-1)×2 = {score:.2f}分（进入黑榜仅取消兑现资格，排名分仍计入总分）",
+                )
             return (
                 f"第 {rank_num} 名 (共{total_cnt}家)",
                 f"5家供热单位投诉率升序第{rank_num}名 → 20 - ({rank_num}-1)×2 = {score:.2f}分",
@@ -211,6 +226,47 @@ def _build_rate_and_process(
     return "-", f"核算得分 {score:.2f}分" if score is not None else "-"
 
 
+def _get_custom_extra_rewards(raw_items: Any) -> List[Dict[str, Any]]:
+    """提取手动输入单位名称的额外嘉奖明细。"""
+    if not isinstance(raw_items, list):
+        return []
+    items: List[Dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        unit_name = str(item.get("unitName") or item.get("unit_name") or "").strip()
+        title = str(item.get("title") or "").strip()
+        remark = str(item.get("remark") or "").strip()
+        amt = _to_num(item.get("amount"))
+        if not unit_name and not title and amt is None:
+            continue
+        items.append({
+            "unitName": unit_name or "其他单位",
+            "title": title or "其他专项嘉奖",
+            "amount": float(amt) if amt is not None else 0.0,
+            "remark": remark,
+        })
+    return items
+
+
+def _get_unit_safety_records(unit: Dict[str, Any]) -> List[Dict[str, str]]:
+    """提取并规范化单位安全考核台账明细（非停 / 安全文明生产 / 一般及较大及以上事故）。"""
+    raw = unit.get("safetyRecords")
+    if not isinstance(raw, list):
+        return []
+    valid_cats = {"civic", "shutdown", "general_accident", "major_accident"}
+    items: List[Dict[str, str]] = []
+    for rec in raw:
+        if not isinstance(rec, dict):
+            continue
+        cat = str(rec.get("category") or "civic").strip()
+        if cat not in valid_cats:
+            cat = "civic"
+        desc = str(rec.get("description") or "").strip()
+        items.append({"category": cat, "description": desc})
+    return items
+
+
 def _get_unit_by_code(units_data: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     """按标准单位代码索引。"""
     unit_map: Dict[str, Dict[str, Any]] = {}
@@ -231,10 +287,17 @@ def _build_complaint_ranking(units_data: List[Dict[str, Any]]) -> List[Dict[str,
         if not c_ind:
             continue
         val = _to_num(c_ind.get("actualValue"))
-        base_score = _to_num(c_ind.get("score"))
+        raw_score = _to_num(c_ind.get("score"))
+        explicit_base = _to_num(c_ind.get("baseRankScore"))
         is_black = bool(unit.get("isBlackListed"))
         is_red = bool(unit.get("isRedListed"))
-        final_score = 0.0 if is_black else ((base_score or 0.0) + (5.0 if is_red else 0.0) if base_score is not None else None)
+        if explicit_base is not None:
+            base_score = explicit_base
+            final_score = raw_score if raw_score is not None else (base_score + (5.0 if is_red else 0.0))
+        else:
+            base_score = raw_score
+            # 1) 进入黑榜时仍为排名基础分；2) 进入红榜时在排名基础分基础上 +5 分
+            final_score = (base_score + 5.0) if (is_red and base_score is not None) else base_score
         rows.append({
             "code": str(unit.get("code") or ""),
             "name": str(unit.get("name") or ""),
@@ -280,6 +343,7 @@ def _build_detail_sheet(
     units_data: List[Dict[str, Any]],
     complaint_rows: List[Dict[str, Any]],
     now_str: str,
+    custom_extra_items: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[Dict[Tuple[str, str], str], Dict[str, str]]:
     """
     构建 Sheet 3《计算过程明细》，返回：
@@ -292,6 +356,7 @@ def _build_detail_sheet(
     complaint_rank_map: Dict[str, Tuple[int, int]] = {
         r["code"]: (r["rank"], len(complaint_rows)) for r in complaint_rows
     }
+    complaint_row_map: Dict[str, Dict[str, Any]] = {r["code"]: r for r in complaint_rows}
 
     # 标题
     ws.merge_cells("A1:K1")
@@ -338,6 +403,12 @@ def _build_detail_sheet(
         unit_name = str(unit.get("name") or unit_code)
         unit_start_row = cur_row
 
+        safety_records = _get_unit_safety_records(unit)
+        shutdown_records = [r for r in safety_records if r["category"] == "shutdown"]
+        civic_records = [r for r in safety_records if r["category"] == "civic"]
+        general_records = [r for r in safety_records if r["category"] == "general_accident"]
+        major_records = [r for r in safety_records if r["category"] == "major_accident"]
+
         # 1) 运营指标
         op_inds = [
             i for i in (unit.get("indicators") or [])
@@ -349,10 +420,44 @@ def _build_detail_sheet(
             target = _to_num(ind.get("targetValue")) if ind.get("hasTarget") else (0.0 if ind.get("calcType") == "shutdown" else None)
             actual = _to_num(ind.get("actualValue"))
             score = _to_num(ind.get("score"))
+            ind_ctx = ind
+            if ind.get("calcType") == "complaint_rank":
+                cr_row = complaint_row_map.get(unit_code)
+                if cr_row is not None and cr_row.get("finalScore") is not None:
+                    score = float(cr_row["finalScore"])
+                ind_ctx = {
+                    **ind,
+                    "score": score,
+                    "baseRankScore": (cr_row.get("baseScore") if cr_row is not None else ind.get("baseRankScore")),
+                    "_isRedListed": bool(unit.get("isRedListed")),
+                    "_isBlackListed": bool(unit.get("isBlackListed")),
+                }
+            is_manual_target = bool(ind.get("isManualTarget"))
             is_manual_actual = bool(ind.get("isManualActual"))
-            rate_str, proc_str = _build_rate_and_process(ind, complaint_rank_map, unit_code)
+            is_manual_score = bool(ind.get("isManualScore"))
+            target_reason = str(ind.get("targetModifyReason") or "").strip()
+            actual_reason = str(ind.get("actualModifyReason") or "").strip()
+            score_reason = str(ind.get("scoreModifyReason") or "").strip()
+            rate_str, proc_str = _build_rate_and_process(ind_ctx, complaint_rank_map, unit_code)
+            if ind.get("calcType") == "shutdown" and shutdown_records:
+                sd_notes = [r["description"] for r in shutdown_records if r["description"]]
+                if sd_notes:
+                    proc_str = f"{proc_str}（台账：{'；'.join(sd_notes)}）"
+            if is_manual_score and score is not None:
+                orig_f_score = _to_num(ind.get("formulaScore"))
+                orig_txt = f"{orig_f_score:.2f}分" if orig_f_score is not None else "待出数"
+                reason_suffix = f"；理由：{score_reason}" if score_reason else ""
+                proc_str = f"人工直接锁定得分：{score:.2f}分（原公式得分：{orig_txt}{reason_suffix}）"
+            else:
+                reason_notes: List[str] = []
+                if is_manual_target and target_reason:
+                    reason_notes.append(f"计划修正：{target_reason}")
+                if is_manual_actual and actual_reason:
+                    reason_notes.append(f"完成值修正：{actual_reason}")
+                if reason_notes:
+                    proc_str = f"{proc_str}（{'；'.join(reason_notes)}）"
             source_text = str(ind.get("sourceLabel") or "")
-            if is_manual_actual and "人工调整" not in source_text:
+            if (is_manual_actual or is_manual_target or is_manual_score) and "人工调整" not in source_text:
                 source_text = f"{source_text}【人工调整】" if source_text else "人工调整"
 
             row_vals = [
@@ -373,9 +478,14 @@ def _build_detail_sheet(
                 cell = ws.cell(row=cur_row, column=c_idx, value=val)
                 cell.font = _FONT_TD_BOLD if c_idx == 10 else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD)
                 cell.border = _BORDER_ALL
-                if is_manual_actual and c_idx in (6, 11):
+                if (
+                    (is_manual_target and c_idx == 5)
+                    or (is_manual_actual and c_idx == 6)
+                    or (is_manual_score and c_idx == 10)
+                    or ((is_manual_target or is_manual_actual or is_manual_score) and c_idx == 11)
+                ):
                     cell.fill = _FILL_MANUAL
-                    cell.font = _FONT_TD_MANUAL if c_idx == 6 else _FONT_MANUAL_TAG
+                    cell.font = _FONT_TD_MANUAL if c_idx in (5, 6, 10) else _FONT_MANUAL_TAG
                 if c_idx in (1, 2, 4, 7, 8):
                     cell.alignment = _ALIGN_CENTER
                 elif c_idx in (5, 6, 10):
@@ -417,13 +527,16 @@ def _build_detail_sheet(
         # 2) 安全文明生产
         civic_ind = next(
             (i for i in (unit.get("indicators") or []) if isinstance(i, dict) and i.get("calcType") == "civic"),
-            {"name": "安全文明生产", "weight": 10, "unit": "分", "targetValue": 10, "actualValue": 10, "score": 10, "calcType": "civic", "sourceLabel": "手动填报"},
+            {"name": "安全文明生产", "weight": 10, "unit": "分", "targetValue": 10, "actualValue": 10, "score": 10, "calcType": "civic", "sourceLabel": "安全考核台账"},
         )
         civic_actual = _to_num(civic_ind.get("actualValue"))
         civic_score = _to_num(civic_ind.get("score"))
         civic_is_manual = bool(civic_ind.get("isManualActual"))
         _, civic_proc = _build_rate_and_process(civic_ind, complaint_rank_map, unit_code)
-        civic_source = str(civic_ind.get("sourceLabel") or "手动填报")
+        if civic_records:
+            civic_s_val = civic_score if civic_score is not None else max(0.0, 10.0 - len(civic_records))
+            civic_proc = f"基准10分，安全考核台账扣减{len(civic_records)}条共{len(civic_records)}分 → {civic_s_val:.2f}分（详见附表三）"
+        civic_source = str(civic_ind.get("sourceLabel") or "安全考核台账")
         if civic_is_manual and "人工调整" not in civic_source:
             civic_source = f"{civic_source}【人工调整】"
         civic_vals = [
@@ -448,19 +561,23 @@ def _build_detail_sheet(
         cur_row += 1
 
         # 3) 安全环保事故
-        has_major = bool(unit.get("hasMajorAccident"))
-        has_general = bool(unit.get("hasGeneralAccident"))
-        acc_score = -10.0 if has_general else 0.0
+        general_cnt = len(general_records) if general_records else (1 if unit.get("hasGeneralAccident") else 0)
+        has_major = bool(unit.get("hasMajorAccident")) or len(major_records) > 0
+        has_general = general_cnt > 0
+        acc_score = -10.0 * general_cnt if has_general else 0.0
+        acc_notes = [r["description"] for r in (general_records + major_records) if r["description"]]
+        acc_note_suffix = f"（{'；'.join(acc_notes)}）" if acc_notes else ""
         if has_major and has_general:
-            acc_status, acc_proc = "较大及以上+一般事故", "一般事故扣10分，且较大及以上事故触发一票否决（取消当月资格）"
+            acc_status, acc_proc = "较大及以上+一般事故", f"一般事故{general_cnt}起扣{general_cnt * 10}分，且较大及以上事故触发一票否决（取消当月资格）{acc_note_suffix}"
         elif has_major:
-            acc_status, acc_proc = "较大及以上事故", "触发一票否决（取消当月奖金兑现资格）"
+            acc_status, acc_proc = "较大及以上事故", f"触发一票否决（取消当月奖金兑现资格）{acc_note_suffix}"
         elif has_general:
-            acc_status, acc_proc = "一般安全事故", "发生一般安全事故，综合得分扣减 10.00 分"
+            acc_status, acc_proc = f"一般安全事故({general_cnt}起)" if general_cnt > 1 else "一般安全事故", f"发生一般安全事故{general_cnt}起，综合得分扣减 {general_cnt * 10:.2f} 分{acc_note_suffix}"
         else:
             acc_status, acc_proc = "无异常", "未发生安全环保事故 → 0.00分"
 
-        acc_vals = [unit_name, "管理指标", "安全环保事故", "-", "-", acc_status, "-", "-", acc_proc, acc_score, "手动认定"]
+        acc_source = "安全考核台账" if (general_records or major_records) else "手动认定"
+        acc_vals = [unit_name, "管理指标", "安全环保事故", "-", "-", acc_status, "-", "-", acc_proc, acc_score, acc_source]
         ws.row_dimensions[cur_row].height = 21
         for c_idx, val in enumerate(acc_vals, start=1):
             cell = ws.cell(row=cur_row, column=c_idx, value=val)
@@ -472,16 +589,16 @@ def _build_detail_sheet(
         indicator_coord_map[(unit_code, "accident")] = f"J{cur_row}"
         cur_row += 1
 
-        # 4) 红黑榜奖惩
+        # 4) 红黑榜奖惩（红榜+5分已计入“服务投诉率”指标，此处不再重复计分，仅记录核查状态）
         is_red = bool(unit.get("isRedListed"))
         is_black = bool(unit.get("isBlackListed"))
-        rb_score = 5.0 if is_red else 0.0
+        rb_score = 0.0
         if is_black and is_red:
-            rb_status, rb_proc = "红榜+黑榜", "进入民心网黑榜触发一票否决（取消当月资格）；红榜+5.00分"
+            rb_status, rb_proc = "红榜+黑榜", "进入民心网黑榜触发一票否决（取消当月资格）；红榜+5.00分已计入“服务投诉率”"
         elif is_black:
-            rb_status, rb_proc = "民心网黑榜", "进入民心网投诉黑榜，一票否决取消当月兑现资格"
+            rb_status, rb_proc = "民心网黑榜", "进入民心网投诉黑榜，一票否决取消当月兑现资格（服务投诉率仍按排名计分）"
         elif is_red:
-            rb_status, rb_proc = "民心网红榜", "进入民心网投诉红榜，额外奖励 +5.00 分"
+            rb_status, rb_proc = "民心网红榜", "进入民心网投诉红榜（+5.00分已计入“服务投诉率”指标最终得分，不在此重复计分）"
         else:
             rb_status, rb_proc = "无", "未进入民心网红黑榜 → 0.00分"
 
@@ -577,7 +694,7 @@ def _build_detail_sheet(
                     cell.number_format = "0.00"
             cur_row += 1
 
-    # 底部附表二：各单位手动填报额外嘉奖明细
+    # 底部附表二：各单位手动填报额外嘉奖明细（含 7 家竞赛单位及其他手动输入单位）
     extra_rows: List[Tuple[str, str, float, str]] = []
     for unit_code in STANDARD_UNIT_ORDER:
         unit_obj = next((u for u in units_data if str(u.get("code") or "") == unit_code), None)
@@ -587,6 +704,8 @@ def _build_detail_sheet(
         _, items = _get_unit_extra_rewards(unit_obj)
         for item in items:
             extra_rows.append((u_name, item["title"], item["amount"], item["remark"]))
+    for c_item in custom_extra_items or []:
+        extra_rows.append((c_item["unitName"], c_item["title"], c_item["amount"], c_item["remark"]))
 
     if extra_rows:
         cur_row += 1
@@ -644,6 +763,62 @@ def _build_detail_sheet(
         ws.cell(row=cur_row, column=5).number_format = "#,##0"
         ws.cell(row=cur_row, column=6).alignment = _ALIGN_LEFT
         cur_row += 1
+
+    # 底部附表三：各单位安全考核台账明细（非停 / 安全文明生产 / 安全环保事故）
+    safety_cat_meta = {
+        "shutdown": ("非计划停炉停机", "-5分/次"),
+        "civic": ("安全文明生产", "-1分/条"),
+        "general_accident": ("一般安全环保事故", "-10分/起"),
+        "major_accident": ("较大及以上事故", "一票否决"),
+    }
+    safety_rows: List[Tuple[str, str, str, str]] = []
+    for unit_code in STANDARD_UNIT_ORDER:
+        unit_obj = next((u for u in units_data if str(u.get("code") or "") == unit_code), None)
+        if not unit_obj:
+            continue
+        u_name = str(unit_obj.get("name") or unit_code)
+        for s_item in _get_unit_safety_records(unit_obj):
+            cat_label, impact_label = safety_cat_meta.get(s_item["category"], ("安全文明生产", "-1分/条"))
+            safety_rows.append((u_name, cat_label, impact_label, s_item["description"] or "-"))
+
+    if safety_rows:
+        cur_row += 1
+        ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=9)
+        ws.cell(row=cur_row, column=1, value="附表三：各单位安全考核台账明细（非停 / 安全文明生产 / 安全环保事故）")
+        ws.cell(row=cur_row, column=1).font = _FONT_TH
+        ws.cell(row=cur_row, column=1).alignment = _ALIGN_LEFT
+        ws.row_dimensions[cur_row].height = 22
+        cur_row += 1
+
+        s_headers = ["序号", "参评单位", "考核分类", "扣分 / 影响", "情况说明 / 问题描述"]
+        ws.row_dimensions[cur_row].height = 22
+        ws.merge_cells(start_row=cur_row, start_column=3, end_row=cur_row, end_column=4)
+        ws.merge_cells(start_row=cur_row, start_column=6, end_row=cur_row, end_column=9)
+        s_col_positions = [1, 2, 3, 5, 6]
+        for h_idx, h in enumerate(s_headers):
+            c_idx = s_col_positions[h_idx]
+            ws.cell(row=cur_row, column=c_idx, value=h)
+        _style_range(ws, 1, cur_row, 9, cur_row, font=_FONT_TH, fill=_FILL_HEADER, border=_BORDER_ALL, alignment=_ALIGN_CENTER)
+        cur_row += 1
+
+        for idx_s, (u_name, cat_label, impact_label, desc_text) in enumerate(safety_rows, start=1):
+            ws.row_dimensions[cur_row].height = 20
+            ws.merge_cells(start_row=cur_row, start_column=3, end_row=cur_row, end_column=4)
+            ws.merge_cells(start_row=cur_row, start_column=6, end_row=cur_row, end_column=9)
+            ws.cell(row=cur_row, column=1, value=idx_s)
+            ws.cell(row=cur_row, column=2, value=u_name)
+            ws.cell(row=cur_row, column=3, value=cat_label)
+            ws.cell(row=cur_row, column=5, value=impact_label)
+            ws.cell(row=cur_row, column=6, value=desc_text)
+            _style_range(ws, 1, cur_row, 9, cur_row, font=_FONT_TD, border=_BORDER_ALL)
+            ws.cell(row=cur_row, column=1).alignment = _ALIGN_CENTER
+            ws.cell(row=cur_row, column=2).alignment = _ALIGN_CENTER
+            ws.cell(row=cur_row, column=3).alignment = _ALIGN_CENTER
+            ws.cell(row=cur_row, column=5).alignment = _ALIGN_CENTER
+            if impact_label == "一票否决":
+                ws.cell(row=cur_row, column=5).font = _FONT_TD_RED
+            ws.cell(row=cur_row, column=6).alignment = _ALIGN_LEFT
+            cur_row += 1
 
     col_widths = {1: 14, 2: 11, 3: 18, 4: 10, 5: 15, 6: 15, 7: 11, 8: 16, 9: 54, 10: 12, 11: 30}
     for col_idx, width in col_widths.items():
@@ -830,6 +1005,7 @@ def _build_summary_sheet(
     units_data: List[Dict[str, Any]],
     matrix_total_coord: Dict[str, str],
     now_str: str,
+    custom_extra_items: Optional[List[Dict[str, Any]]] = None,
 ) -> None:
     """
     构建 Sheet 1《考评兑现汇总》，完全参照《考评意见报告》正文兑现表样式：
@@ -901,7 +1077,11 @@ def _build_summary_sheet(
         for c_idx, val in enumerate(vals, start=1):
             cell = ws.cell(row=row_num, column=c_idx, value=val)
             cell.border = _BORDER_ALL
-            cell.font = _FONT_TD_RED if (not eligible and c_idx in (5, 7, 8)) else (_FONT_TD_BOLD if c_idx in (4, 7) else _FONT_TD)
+            cell.font = (
+                _FONT_TD_RED
+                if (not eligible and (c_idx in (5, 8) or (c_idx == 7 and extra_total == 0)))
+                else (_FONT_TD_BOLD if c_idx in (4, 7) else _FONT_TD)
+            )
             if not eligible:
                 cell.fill = _FILL_DISQUALIFIED
             cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 8) else _ALIGN_RIGHT
@@ -910,8 +1090,41 @@ def _build_summary_sheet(
             elif c_idx == 4:
                 cell.number_format = "0.00"
 
+    # 按自定义单位名称归并其他单位额外嘉奖
+    custom_unit_groups: List[Tuple[str, float, List[Dict[str, Any]]]] = []
+    group_map: Dict[str, int] = {}
+    for c_item in custom_extra_items or []:
+        u_name = c_item["unitName"]
+        if u_name not in group_map:
+            group_map[u_name] = len(custom_unit_groups)
+            custom_unit_groups.append((u_name, 0.0, []))
+        g_idx = group_map[u_name]
+        old_name, old_total, old_items = custom_unit_groups[g_idx]
+        old_items.append(c_item)
+        custom_unit_groups[g_idx] = (old_name, old_total + c_item["amount"], old_items)
+
+    cur_summary_row = 5 + len(sorted_units)
+    for u_name, c_total, c_items in custom_unit_groups:
+        row_num = cur_summary_row
+        desc_parts = [
+            f"{it['title']} ¥{it['amount']:,.0f}" if it["amount"] == int(it["amount"]) else f"{it['title']} ¥{it['amount']:,.2f}"
+            for it in c_items
+        ]
+        extra_summary_notes.append(f"{u_name}（{'、'.join(desc_parts)}）")
+        extra_cell_val = _normalize_excel_money(c_total) if c_total != 0 else 0
+        c_vals = ["-", u_name, 0, "-", 0, extra_cell_val, f"=E{row_num}+F{row_num}", "非竞赛单位（仅额外嘉奖）"]
+        ws.row_dimensions[row_num].height = 23
+        for c_idx, val in enumerate(c_vals, start=1):
+            cell = ws.cell(row=row_num, column=c_idx, value=val)
+            cell.border = _BORDER_ALL
+            cell.font = _FONT_TD_BOLD if c_idx == 7 else (_FONT_TD_MUTED if c_idx == 8 else _FONT_TD)
+            cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 4, 8) else _ALIGN_RIGHT
+            if c_idx in (3, 5, 6, 7):
+                cell.number_format = "#,##0.00" if (c_idx == 6 and isinstance(val, float)) else "#,##0"
+        cur_summary_row += 1
+
     # 合计行
-    sum_row = 5 + len(sorted_units)
+    sum_row = cur_summary_row
     ws.row_dimensions[sum_row].height = 24
     sum_vals = [
         "",
@@ -938,7 +1151,7 @@ def _build_summary_sheet(
     ws.cell(
         row=note_row,
         column=1,
-        value="注：1. 复制 A4:G12 区域即可直接粘贴至《考评意见报告》正文；“指标得分矩阵”工作表可直接截图作为报告附图。",
+        value=f"注：1. 复制 A4:G{sum_row} 区域即可直接粘贴至《考评意见报告》正文；“指标得分矩阵”工作表可直接截图作为报告附图。",
     )
     ws.cell(row=note_row, column=1).font = _FONT_TD_MUTED
     ws.cell(row=note_row, column=1).alignment = _ALIGN_LEFT
@@ -985,6 +1198,7 @@ def generate_competition_excel(payload: Dict[str, Any]) -> Tuple[bytes, str]:
     units_data = payload.get("units_data") or []
     if not isinstance(units_data, list) or len(units_data) == 0:
         raise ValueError("缺少有效的参评单位测算数据，无法导出报表")
+    custom_extra_items = _get_custom_extra_rewards(payload.get("custom_extra_rewards"))
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
     wb = openpyxl.Workbook()
@@ -1001,6 +1215,7 @@ def generate_competition_excel(payload: Dict[str, Any]) -> Tuple[bytes, str]:
         units_data=units_data,
         complaint_rows=complaint_rows,
         now_str=now_str,
+        custom_extra_items=custom_extra_items,
     )
     matrix_total_coord = _build_matrix_sheet(
         wb=wb,
@@ -1014,6 +1229,7 @@ def generate_competition_excel(payload: Dict[str, Any]) -> Tuple[bytes, str]:
         units_data=units_data,
         matrix_total_coord=matrix_total_coord,
         now_str=now_str,
+        custom_extra_items=custom_extra_items,
     )
 
     buf = io.BytesIO()
