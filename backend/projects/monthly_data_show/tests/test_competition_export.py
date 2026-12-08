@@ -661,6 +661,13 @@ class CompetitionExportTests(unittest.TestCase):
         self.assertEqual(unapproved_custom_row[3], "未批准")
         self.assertEqual(unapproved_custom_row[4], "未予批准的原始申报记录")
 
+        # 额外嘉奖明细表全部非空单元格文字统一为纯黑色 (00000000)，保障黑白打印效果
+        for r in range(1, ws_extra.max_row + 1):
+            for c in range(1, 8):
+                cell = ws_extra.cell(row=r, column=c)
+                if cell.value is not None:
+                    self.assertEqual(cell.font.color.rgb, "00000000")
+
 
 if __name__ == "__main__":
     unittest.main()

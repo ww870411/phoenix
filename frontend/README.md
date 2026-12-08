@@ -1,3 +1,9 @@
+## 2026-12-08 全面优化指标竞赛专题全页面组手机窄屏响应式排版 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：构建 `1024px / 768px / 640px` 三层响应式与触屏 `(hover: none)` 适配体系——顶部 Hero 操作组改 2 列等宽网格、7 页签导航改横向顺滑滚动条、KPI 卡片收拢为 2 列紧凑网格、测算台「快速定位单位」改为防溢出的紧凑换行药丸（`min-width: 0; max-width: 100%`）且触屏隐藏遮挡数字的悬浮编辑按钮、安全考核台账表格手机端卡片化两行录入、投诉率直方图改两行卡片条、额外嘉奖卡片统计 3 列栅格与单条满宽分行排版、7 家参评单位排名总览表（`.overview-leaderboard-table`）等全部宽表在 `<= 900px` 赋予 `min-width` 与关键列 `white-space: nowrap` 避免挤压串行（`npm --prefix frontend run build` 1120 modules，20.30s 通过）。
+
+## 2026-12-08 「嘉奖申请理由及内容」输入框支持内容自适应高度且隐藏滚动条 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：新增 `vAutoResize` 局部指令、`resizeTextareaEl()`、`resizeAllExtraTextareas()` 与 `onExtraRewardReasonInput()`（挂载/更新/输入/窗口 `resize` 时实时按 `scrollHeight` 自动撑高，最小 `76px`，`onBeforeUnmount` 清理监听），并将 `.extra-textarea` 设为 `overflow: hidden; resize: none;` 彻底取消内部滚动条（`npm --prefix frontend run build` 1120 modules，22.13s 通过）。
+
 ## 2026-12-08 优化「额外嘉奖」标签页移除填写说明并重构单位卡片辨识度 (`HeatingCompetitionView.vue`)
 - **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除 `tab=extra_rewards` 顶部 `.extra-notice-bar` 填写说明；新增 `.extra-quick-nav` 快捷单位定位栏（`01`~`08` 胶囊显示已申报金额与条数并支持 `scrollToExtraUnit()` 平滑定位）；重构 `.extra-unit-card` 与 `.custom-extra-card` 为通栏渐变头部（含序号徽标、单位类型、`已报 X 项` 状态胶囊）+ 左侧 `5px` 辨识竖条（全站 8 张卡片统一为有申报 `.has-extra-items` 时才高亮琥珀金，未申报保持冷灰，`.custom-extra-card` 仅保留虚线边框区分）+ 独立主体边距与更大卡片间距（`npm --prefix frontend run build` 1120 modules，29.90s 通过）。
 

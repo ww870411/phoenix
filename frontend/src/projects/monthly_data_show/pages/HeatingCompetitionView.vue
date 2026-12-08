@@ -1863,10 +1863,11 @@
                     <textarea
                       v-else
                       v-model="item.reason"
+                      v-auto-resize
                       rows="3"
                       class="extra-input extra-textarea"
                       placeholder="请填写该单位申报额外嘉奖的具体工作内容、亮点事迹、量化成效或审批理由（支持换行与大段文本）"
-                      @input="onExtraRewardChange"
+                      @input="onExtraRewardReasonInput"
                     ></textarea>
                   </div>
                 </div>
@@ -2027,10 +2028,11 @@
                   <textarea
                     v-else
                     v-model="cItem.reason"
+                    v-auto-resize
                     rows="3"
                     class="extra-input extra-textarea"
                     placeholder="请填写申报额外嘉奖的具体工作内容、亮点事迹、量化成效或审批理由（支持换行与大段文本）"
-                    @input="onExtraRewardChange"
+                    @input="onExtraRewardReasonInput"
                   ></textarea>
                 </div>
               </div>
@@ -2125,7 +2127,7 @@
           </div>
 
           <div class="table-responsive">
-            <table class="leaderboard-table modern-table">
+            <table class="leaderboard-table overview-leaderboard-table modern-table">
               <thead>
                 <tr>
                   <th class="th-rank">排名</th>
@@ -2322,7 +2324,7 @@
             <button type="button" class="btn-lb-jump" @click="activeTab = 'extra_rewards'">前往额外嘉奖编辑 ✍️</button>
           </div>
           <div class="table-responsive">
-            <table class="leaderboard-table modern-table">
+            <table class="leaderboard-table custom-extra-ov-table modern-table">
               <thead>
                 <tr>
                   <th style="width: 60px;">序号</th>
@@ -2854,7 +2856,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppHeader from '../../daily_report_25_26/components/AppHeader.vue'
 import Breadcrumbs from '../../daily_report_25_26/components/Breadcrumbs.vue'
@@ -4183,6 +4185,33 @@ function removeCustomExtraRewardItem(idx) {
   onExtraRewardChange()
 }
 
+function resizeTextareaEl(el) {
+  if (!el || typeof el.scrollHeight !== 'number') return
+  el.style.height = 'auto'
+  el.style.height = `${Math.max(76, el.scrollHeight + 2)}px`
+}
+
+function resizeAllExtraTextareas() {
+  if (typeof document === 'undefined') return
+  document.querySelectorAll('.extra-textarea').forEach((el) => resizeTextareaEl(el))
+}
+
+const vAutoResize = {
+  mounted(el) {
+    nextTick(() => resizeTextareaEl(el))
+  },
+  updated(el) {
+    nextTick(() => resizeTextareaEl(el))
+  },
+}
+
+function onExtraRewardReasonInput(event) {
+  if (event && event.target) {
+    resizeTextareaEl(event.target)
+  }
+  onExtraRewardChange()
+}
+
 function onExtraRewardChange() {
   if (isFinalLocked.value) return
   recalculateAllScores()
@@ -5063,6 +5092,11 @@ onMounted(() => {
   if (activeTab.value === 'season_records') {
     loadSeasonRecords()
   }
+  window.addEventListener('resize', resizeAllExtraTextareas)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', resizeAllExtraTextareas)
 })
 </script>
 
@@ -5079,6 +5113,7 @@ onMounted(() => {
   flex: 1;
   max-width: 1600px;
   width: 100%;
+  min-width: 0;
   margin: 0 auto;
   padding: 1rem 1.5rem 3rem;
   box-sizing: border-box;
@@ -5829,6 +5864,7 @@ onMounted(() => {
 .table-responsive {
   width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .modern-table {
@@ -6159,6 +6195,7 @@ onMounted(() => {
   border-bottom: 1px solid #cbd5e1;
   border-right: 1px solid #e2e8f0;
   font-size: 0.8rem;
+  white-space: nowrap;
 }
 
 .leaderboard-table td {
@@ -6194,6 +6231,7 @@ onMounted(() => {
 .lb-unit-name {
   font-size: 0.95rem;
   color: #0f172a;
+  white-space: nowrap;
 }
 
 .lb-score-cell {
@@ -6207,6 +6245,7 @@ onMounted(() => {
   display: flex;
   align-items: baseline;
   gap: 0.35rem;
+  white-space: nowrap;
 }
 
 .lb-score-val {
@@ -7078,6 +7117,7 @@ onMounted(() => {
   font-weight: 800;
   background: #f1f5f9;
   color: #475569;
+  white-space: nowrap;
 }
 
 .rank-chip.rank-1, .uvc-rank-badge.rank-1 {
@@ -7148,6 +7188,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
+  white-space: nowrap;
 }
 
 .reward-num {
@@ -7964,11 +8005,13 @@ onMounted(() => {
 }
 
 .extra-textarea {
-  resize: vertical;
+  resize: none;
+  overflow: hidden;
   min-height: 76px;
   line-height: 1.6;
   font-family: inherit;
   white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .extra-reason-readonly {
@@ -9096,7 +9139,7 @@ onMounted(() => {
   word-break: break-word;
 }
 
-/* 响应式适配 */
+/* 响应式适配：平板过渡与手机窄屏全页面组深度排版优化 */
 @media (max-width: 1200px) {
   .calc-kpi-grid {
     grid-template-columns: repeat(3, 1fr);
@@ -9106,12 +9149,34 @@ onMounted(() => {
   }
 }
 
+@media (max-width: 1024px) {
+  .mgmt-grid,
+  .overview-analytics-grid {
+    grid-template-columns: 1fr;
+  }
+  .oa-stat-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .competition-tabs {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .competition-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .tab-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+}
+
 @media (max-width: 900px) {
   .rules-overview-grid {
     grid-template-columns: 1fr;
   }
   .calc-kpi-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, 1fr);
   }
   .base-reward-grid {
     grid-template-columns: repeat(2, 1fr);
@@ -9123,6 +9188,671 @@ onMounted(() => {
   .hero-right {
     width: 100%;
     justify-content: space-between;
+  }
+
+  /* 宽表在窄屏下保持最小列宽并在 .table-responsive 内部横向滚动，彻底消除内容串行折行 */
+  .overview-leaderboard-table {
+    min-width: 860px;
+  }
+  .overview-leaderboard-table th,
+  .overview-leaderboard-table td,
+  .overview-leaderboard-table .lb-actions-group {
+    white-space: nowrap;
+    flex-wrap: nowrap;
+  }
+  .custom-extra-ov-table {
+    min-width: 580px;
+  }
+  .custom-extra-ov-table th,
+  .custom-extra-ov-table td:nth-child(1),
+  .custom-extra-ov-table td:nth-child(2),
+  .custom-extra-ov-table td:nth-child(4) {
+    white-space: nowrap;
+  }
+  .matrix-table {
+    min-width: 880px;
+  }
+  .unit-ind-table {
+    min-width: 780px;
+  }
+  .unit-ind-table th,
+  .unit-ind-table td:not(:nth-child(8)) {
+    white-space: nowrap;
+  }
+  .complaints-table {
+    min-width: 900px;
+  }
+  .complaints-table th,
+  .complaints-table td:not(:nth-child(9)) {
+    white-space: nowrap;
+  }
+  .season-table {
+    min-width: 820px;
+  }
+  .season-table th,
+  .season-table td {
+    white-space: nowrap;
+  }
+  .season-matrix-table {
+    min-width: 680px;
+  }
+  .season-matrix-table th,
+  .season-matrix-table td {
+    white-space: nowrap;
+  }
+  .safety-summary-table {
+    min-width: 720px;
+  }
+  .safety-summary-table th,
+  .safety-summary-table td:nth-child(1),
+  .safety-summary-table td:nth-child(2),
+  .safety-summary-table td:nth-child(6) {
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 768px) {
+  .competition-page {
+    overflow-x: clip;
+  }
+
+  .competition-main {
+    padding: 0.7rem 0.75rem 2.25rem;
+  }
+
+  /* 顶部 Hero 与操作按钮组 */
+  .topbar-hero {
+    padding: 0.95rem 1rem;
+    border-radius: 12px;
+    gap: 0.85rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .title-with-badge {
+    gap: 0.75rem;
+    align-items: flex-start;
+  }
+
+  .trophy-icon {
+    width: 40px;
+    height: 40px;
+    font-size: 1.55rem;
+    border-radius: 10px;
+    flex-shrink: 0;
+  }
+
+  .title-row {
+    gap: 0.45rem;
+  }
+
+  .title-row h2 {
+    font-size: 1.15rem;
+    line-height: 1.3;
+  }
+
+  .hero-sub {
+    font-size: 0.76rem;
+    line-height: 1.4;
+  }
+
+  .hero-right {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
+  }
+
+  .month-selector-card {
+    width: 100%;
+    box-sizing: border-box;
+    justify-content: space-between;
+    padding: 0.45rem 0.75rem;
+  }
+
+  .month-select-inner {
+    flex: 1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .month-label {
+    margin-bottom: 0;
+    font-size: 0.76rem;
+    white-space: nowrap;
+  }
+
+  .month-select {
+    flex: 1;
+    max-width: 220px;
+  }
+
+  .hero-actions {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.48rem;
+    width: 100%;
+  }
+
+  .btn-hero {
+    width: 100%;
+    justify-content: center;
+    padding: 0.52rem 0.6rem;
+    font-size: 0.78rem;
+    white-space: nowrap;
+  }
+
+  .fetch-badge-live {
+    display: none;
+  }
+
+  /* 状态条与锁定条 */
+  .status-ribbon-bar {
+    padding: 0.6rem 0.85rem;
+    margin-bottom: 0.8rem;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .status-ribbon-inner {
+    flex-wrap: wrap;
+    width: 100%;
+    font-size: 0.78rem;
+    line-height: 1.45;
+  }
+
+  .status-ribbon-lock {
+    width: 100%;
+    box-sizing: border-box;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    border-radius: 8px;
+    padding: 0.4rem 0.65rem;
+    gap: 0.45rem;
+  }
+
+  /* 主导航标签栏：横向流畅滑动 */
+  .competition-tabs {
+    padding: 0.3rem;
+    gap: 0.35rem;
+    margin-bottom: 0.9rem;
+    border-radius: 10px;
+  }
+
+  .tab-btn {
+    padding: 0.5rem 0.85rem;
+    font-size: 0.82rem;
+    gap: 0.35rem;
+  }
+
+  .tab-icon {
+    font-size: 0.92rem;
+  }
+
+  .tab-amount-chip,
+  .tab-safety-chip {
+    font-size: 0.68rem;
+    padding: 0.1rem 0.4rem;
+  }
+
+  /* 通用内容块与标题区 */
+  .content-block,
+  .overview-block,
+  .oa-card,
+  .unit-vertical-card {
+    padding: 0.9rem 0.85rem;
+    margin-bottom: 0.9rem;
+    border-radius: 10px;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .unit-vertical-card {
+    padding: 0;
+  }
+
+  .block-header,
+  .table-control-header,
+  .sub-section-title {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .tch-left {
+    gap: 0.35rem;
+  }
+
+  .tch-left h4,
+  .bh-left h4,
+  .oa-header h4 {
+    font-size: 0.96rem;
+  }
+
+  .sst-hint-group {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  /* 规则页与评分测算台卡片 */
+  .rule-card {
+    padding: 0.95rem 0.9rem;
+  }
+
+  .rules-detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .units-nav-toolbar {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 0.75rem 0.85rem;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
+  }
+
+  .unt-left {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.45rem;
+  }
+
+  .unt-pills {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .unt-pill-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0.3rem 0.58rem;
+  }
+
+  .unt-right {
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  /* 测算台单位卡片 Header */
+  .uvc-header {
+    padding: 0.75rem 0.85rem;
+    gap: 0.65rem;
+  }
+
+  .uvc-title {
+    font-size: 1.02rem;
+  }
+
+  .uvc-header-right {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+
+  .uvc-stat-pill {
+    width: 100%;
+    box-sizing: border-box;
+    justify-content: space-between;
+  }
+
+  .btn-toggle-expand {
+    grid-column: 1 / -1;
+    justify-content: center;
+    width: 100%;
+  }
+
+  .uvc-body {
+    padding: 0.75rem 0.85rem;
+  }
+
+  .mgmt-box {
+    padding: 0.85rem;
+  }
+
+  .civic-input-row {
+    gap: 0.45rem;
+  }
+
+  .btn-goto-ledger-pill {
+    margin-left: 0;
+  }
+
+  /* 弹窗移动端适配 */
+  .ind-edit-modal-backdrop {
+    padding: 0.65rem;
+  }
+
+  .ind-edit-modal {
+    max-width: 100%;
+    border-radius: 12px;
+  }
+
+  .iem-head,
+  .iem-body,
+  .iem-foot {
+    padding-left: 0.95rem;
+    padding-right: 0.95rem;
+  }
+
+  .iem-tabs {
+    padding-left: 0.95rem;
+    padding-right: 0.95rem;
+    flex-wrap: wrap;
+  }
+}
+
+/* 触屏或窄屏下避免悬停“修改”浮层遮挡数值，仅保留可直接点按的 ↺ 还原按钮 */
+@media (max-width: 768px), (hover: none) {
+  .ind-display-cell .btn-float-edit,
+  .ind-score-cell-wrap .btn-float-edit,
+  .ind-locked-complaint-cell .ind-hover-actions {
+    display: none;
+  }
+
+  .ind-display-cell.ind-manual-cell .ind-hover-actions,
+  .ind-score-cell-wrap.is-manual-score .ind-hover-actions {
+    position: static;
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+    margin-left: 0.15rem;
+  }
+}
+
+@media (max-width: 640px) {
+  /* 手机窄屏 KPI 双列紧凑网格 */
+  .calc-kpi-grid,
+  .extra-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.6rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .calc-kpi-grid:not(.extra-kpi-grid) .calc-kpi-card:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .calc-kpi-card {
+    padding: 0.72rem 0.75rem;
+    gap: 0.55rem;
+    border-radius: 10px;
+  }
+
+  .kpi-icon {
+    width: 32px;
+    height: 32px;
+    font-size: 1.05rem;
+    border-radius: 8px;
+  }
+
+  .kpi-label {
+    font-size: 0.7rem;
+  }
+
+  .kpi-val {
+    font-size: 1.05rem;
+  }
+
+  .kpi-sub {
+    font-size: 0.66rem;
+    line-height: 1.3;
+  }
+
+  .base-reward-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.55rem;
+  }
+
+  .base-reward-grid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  /* 安全考核台账手机端卡片化重排 */
+  .sl-toolbar {
+    padding: 0.85rem;
+    gap: 0.65rem;
+  }
+
+  .sl-stats-inline {
+    flex-wrap: wrap;
+    font-size: 0.74rem;
+    gap: 0.3rem;
+  }
+
+  .sl-toolbar-right,
+  .sl-view-switch {
+    width: 100%;
+    display: flex;
+  }
+
+  .sl-switch-btn {
+    flex: 1;
+    text-align: center;
+    padding: 0.42rem 0.5rem;
+  }
+
+  .sl-unit-block {
+    padding: 0.75rem 0.85rem;
+  }
+
+  .sl-records-table,
+  .sl-records-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .sl-records-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.55rem 0;
+    border-bottom: 1px dashed #e2e8f0;
+  }
+
+  .sl-records-table tr:last-child {
+    border-bottom: none;
+  }
+
+  .sl-records-table td {
+    display: block;
+    padding: 0;
+  }
+
+  .sl-col-cat {
+    flex: 1 1 calc(100% - 68px);
+    width: auto;
+    padding-right: 0 !important;
+  }
+
+  .sl-col-act {
+    width: auto;
+    flex: 0 0 auto;
+  }
+
+  .sl-col-desc {
+    flex: 1 1 100%;
+    width: 100%;
+    padding-right: 0 !important;
+  }
+
+  /* 投诉率排名直方图在手机端改为两行卡片 */
+  .complaint-bar-row {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.55rem 0.65rem;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+  }
+
+  .cbar-unit-info {
+    width: auto;
+    flex: 1;
+  }
+
+  .cbar-score-pill {
+    margin-left: auto;
+    font-size: 0.8rem;
+  }
+
+  .cbar-track-wrap {
+    order: 3;
+    flex: 0 0 100%;
+    width: 100%;
+    height: 24px;
+  }
+
+  /* 额外嘉奖手机窄屏排版 */
+  .extra-quick-nav {
+    padding: 0.5rem 0.6rem;
+    gap: 0.4rem;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .extra-quick-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .extra-nav-pill {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.76rem;
+  }
+
+  .extra-units-grid {
+    gap: 0.9rem;
+  }
+
+  .extra-unit-head {
+    padding: 0.75rem 0.85rem;
+    gap: 0.65rem;
+  }
+
+  .euh-name {
+    font-size: 1rem;
+  }
+
+  .euh-right {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+
+  .euh-stat {
+    align-items: flex-start;
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 0.32rem 0.45rem;
+  }
+
+  .euh-stat-total {
+    padding-left: 0.45rem;
+    border-left: 1px solid #e2e8f0;
+  }
+
+  .euh-label {
+    font-size: 0.66rem;
+  }
+
+  .btn-add-extra {
+    grid-column: 1 / -1;
+    width: 100%;
+    text-align: center;
+    padding: 0.48rem 0.75rem;
+  }
+
+  .extra-unit-body {
+    padding: 0.75rem 0.85rem 0.9rem;
+  }
+
+  .extra-empty-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.4rem;
+  }
+
+  .extra-record-card {
+    padding: 0.68rem 0.72rem;
+  }
+
+  .extra-record-top {
+    gap: 0.5rem;
+  }
+
+  .extra-row-idx {
+    margin-top: 0;
+  }
+
+  .extra-field-unit,
+  .extra-field-title,
+  .extra-field-remark {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .extra-field-amount {
+    flex: 1 1 120px;
+    min-width: 110px;
+  }
+
+  .extra-field-approve,
+  .extra-field-action {
+    flex: 0 0 auto;
+  }
+
+  /* 结果总览与弹窗按钮 */
+  .oa-stat-row {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.5rem;
+  }
+
+  .oa-issue-reward {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .iem-foot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .iem-foot-right {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+  }
+
+  .iem-btn-cancel,
+  .iem-btn-confirm,
+  .iem-btn-restore,
+  .iem-btn-danger {
+    width: 100%;
+    text-align: center;
   }
 }
 </style>

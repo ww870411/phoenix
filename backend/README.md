@@ -1,3 +1,6 @@
+## 2026-12-08 统一导出报表《额外嘉奖明细》全表文字为纯黑色 (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py`**：新增 `_FONT_BLACK_TITLE` / `_FONT_BLACK` / `_FONT_BLACK_BOLD`（`color="000000"`），将 `_build_extra_rewards_appendix_sheet()` 中标题、说明、数据行（不论是否批准）、审批状态与合计行统一调整为纯黑色，提升黑白打印清晰度；`test_competition_export.py` 补充全表字体颜色 `00000000` 校验（`monthly_data_show/tests` 共 `20 passed`）。
+
 ## 2026-12-08 竞赛 Excel 导出拆分附表为独立子工作表并优化打印格式 (`competition_export_service.py`, `test_competition_export.py`)
 - **`projects/monthly_data_show/services/competition_export_service.py`**：将《计算过程明细》底部的附表拆分为《投诉率排名依据》《额外嘉奖明细》（含独立「审批状态」列）与《安全考核台账明细》三个独立子工作表（按需生成），并更新主表注记引导；新增 `_configure_print_sheet()` 统一设置 A4 横向、1 页宽自适应、紧凑页边距、水平居中、页脚自动页码（`第 &P 页 / 共 &N 页`）、长表跨页重复标题行（`1:4`）与明细动态行高适配。
 - **`projects/monthly_data_show/tests/test_competition_export.py`**：更新全部导出测试覆盖独立子工作表断言与打印属性校验（`monthly_data_show/tests` 共 `20 passed`）。

@@ -1,5 +1,34 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-08 全面优化供暖期指标竞赛页面组手机窄屏响应式排版与触屏体验 (`HeatingCompetitionView.vue`)
+- **缘由**：此前仅设 `1200px` 与 `900px` 两个简略断点，手机端下存在操作按钮组溢出、7 页签横向撑宽、KPI 单列占屏过长、安全台账与额外嘉奖录入行窄挤、投诉率直方图串行及触屏悬浮层遮挡数值等问题。
+- **改动点**：
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`：
+    1. **全局顶栏与导航**：`<= 768px` 收紧外边距与 Hero 字体尺寸，月份选择栏全宽对齐、操作按钮组改为 2 列等宽网格；`.competition-tabs` 升级为横向顺滑滚动胶囊条（`scrollbar-width: none; white-space: nowrap`）；状态条与定稿解锁区自动纵向对齐。
+    2. **7 大标签页手机窄屏重构（`<= 1024px` / `<= 768px` / `<= 640px`）**：
+       - 通用 KPI 卡片改为 **2 列紧凑网格**（5 张卡片最后 1 张满宽铺齐）；`.rules-detail-grid` 收为单列、`.base-reward-grid` 末项偶数/奇数满宽对齐；
+       - 测算台（`calculation`）：`.competition-main`、`content-block`、`units-nav-toolbar` 与 `.unt-left` 补齐 `min-width: 0; max-width: 100%;` 防溢出，移动端 `.units-nav-toolbar` 取消 `sticky` 且 `.unt-pills` 改为紧凑换行药丸（`1. 北海热电厂` 同行不折行且全收于视口内），卡片 Header 右侧统计收为 2 列网格+全宽展开按钮，`.mgmt-grid` 转单列；新增 `(hover: none)` 触屏适配，隐藏冗余悬浮“修改”按钮防遮挡数字，保留可直接点击的 `↺` 还原钮；
+       - 安全考核台账（`safety_ledger`）：`.sl-records-table` 在手机端转卡片化堆叠（第一行「分类下拉 + 删除」，第二行「全宽情况说明」）；
+       - 投诉率排名（`complaints`）：`.complaint-bar-row` 改为上下两行卡片条（上行单位名+得分，下行满宽横条）；
+       - 额外嘉奖（`extra_rewards`）：快捷导航支持横向滑动，单位头部统计改 3 列紧凑方格+全宽添加按钮，填报项在窄屏下实现名称/备注满宽换行与金额+审批+删除同排对齐；
+       - 结果总览与宽表防串行（`overview` / 全页宽表）：为 `.overview-leaderboard-table`（7 家单位排名总览表）、`.matrix-table`、`.unit-ind-table`、`.complaints-table`、`.season-table`、`.season-matrix-table`、`.safety-summary-table` 与 `.custom-extra-ov-table` 在窄屏下补充最小列宽与关键列 `white-space: nowrap`，通过 `.table-responsive` 横滑浏览彻底杜绝列内容挤压串行；`.oa-stat-row` 改 2 列，弹窗按钮等宽对齐。
+- **验证**：`npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 20.30s**（0 错误）。
+
+## 2026-12-08 「嘉奖申请理由及内容」文本域改为自适应内容高度且不显示滚动条 (`HeatingCompetitionView.vue`)
+- **缘由**：原多行文本域 `<textarea>` 固定高度后超过 3 行会出现内部滚动条，不利于直接浏览大段申报内容。
+- **改动点**：
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`：
+    1. 新增 `resizeTextareaEl()`、`resizeAllExtraTextareas()`、`onExtraRewardReasonInput()` 与局部指令 `vAutoResize`（在 `mounted`/`updated` 及窗口 `resize` 时重算高度，确保最低 `76px`、文本越多自动撑得越高），并在 `onBeforeUnmount` 清理监听器。
+    2. 为 7 家参评单位与第 8 张“其他单位” cards 内的 `<textarea>` 挂载 `v-auto-resize`；CSS 将 `.extra-textarea` 改为 `resize: none; overflow: hidden; word-break: break-word;`，彻底消除内部滚动条。
+- **验证**：`npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 22.13s**（0 错误）。
+
+## 2026-12-08 统一导出报表《额外嘉奖明细》全表文字为纯黑色以适配黑白打印 (`competition_export_service.py`, `test_competition_export.py`)
+- **缘由**：此前《额外嘉奖明细》工作表中副标题使用中灰（`475569`）、已批准状态使用绿色（`15803D`）、未批准条目使用浅灰（`64748B`），正文为深灰蓝（`111827`），黑白打印机输出时文字偏浅不清晰。
+- **改动点**：
+  - `backend/projects/monthly_data_show/services/competition_export_service.py`：新增纯黑印刷字体 `_FONT_BLACK_TITLE`、` _FONT_BLACK` 与 `_FONT_BLACK_BOLD`（`color="000000"`），将 `_build_extra_rewards_appendix_sheet()` 内标题、口径说明、正文、审批状态（无论是否批准）、核定金额与合计行全部统一设为纯黑色（仍以文字 `已批准 / 未批准` 与 `【未批准】` 前缀清晰区分状态）。
+  - `backend/projects/monthly_data_show/tests/test_competition_export.py`：在 `test_unapproved_extra_rewards_excluded_from_payout_but_kept_in_appendix` 中追加全表非空单元格 `font.color.rgb == "00000000"` 断言。
+- **验证**：`python -m pytest backend/projects/monthly_data_show/tests -v`：**20 passed**（in 7.32s）。
+
 ## 2026-12-08 精简「额外嘉奖」页面移除填写说明并增强各单位卡片辨识度 (`HeatingCompetitionView.vue`)
 - **缘由**：原“额外嘉奖”标签页顶部填写说明文字过长且各单位卡片缺乏明显视觉边界、编号与状态区分，浏览时难一眼分辨不同单位与已申报状态。
 - **改动点**：

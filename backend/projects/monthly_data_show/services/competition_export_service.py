@@ -54,6 +54,9 @@ _FONT_TD_RED = Font(name=_FONT_FAMILY, size=10, bold=True, color="B91C1C")
 _FONT_TD_GREEN = Font(name=_FONT_FAMILY, size=10, bold=True, color="15803D")
 _FONT_TD_MANUAL = Font(name=_FONT_FAMILY, size=10, bold=True, color="92400E")
 _FONT_MANUAL_TAG = Font(name=_FONT_FAMILY, size=9, bold=True, color="B45309")
+_FONT_BLACK_TITLE = Font(name=_FONT_FAMILY, size=14, bold=True, color="000000")
+_FONT_BLACK = Font(name=_FONT_FAMILY, size=10, color="000000")
+_FONT_BLACK_BOLD = Font(name=_FONT_FAMILY, size=10, bold=True, color="000000")
 
 _ALIGN_CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
 _ALIGN_LEFT = Alignment(horizontal="left", vertical="center", wrap_text=True)
@@ -848,13 +851,13 @@ def _build_extra_rewards_appendix_sheet(
 
     ws.merge_cells("A1:G1")
     ws["A1"] = f"{month_label} 各单位额外嘉奖项目及金额明细表"
-    ws["A1"].font = _FONT_TITLE
+    ws["A1"].font = _FONT_BLACK_TITLE
     ws["A1"].alignment = _ALIGN_CENTER
     ws.row_dimensions[1].height = 28
 
     ws.merge_cells("A2:G2")
     ws["A2"] = f"口径说明：保留全部申报记录；未批准项核定金额计 0 元（不计入兑现汇总）   |   导出：{now_str}"
-    ws["A2"].font = _FONT_SUBTITLE
+    ws["A2"].font = _FONT_BLACK
     ws["A2"].alignment = _ALIGN_CENTER
     ws.row_dimensions[2].height = 20
 
@@ -891,10 +894,9 @@ def _build_extra_rewards_appendix_sheet(
         )
         ws.row_dimensions[cur_row].height = max(24, max_lines * 16 + 8)
         row_vals = [idx_e, u_name, disp_title, disp_amt, status_str, reason or "-", disp_remark]
-        row_font = _FONT_TD if is_approved else _FONT_TD_MUTED
         for c_idx, val in enumerate(row_vals, start=1):
             cell = ws.cell(row=cur_row, column=c_idx, value=val)
-            cell.font = _FONT_TD_BOLD if (is_approved and c_idx == 4) else (_FONT_TD_GREEN if (is_approved and c_idx == 5) else row_font)
+            cell.font = _FONT_BLACK_BOLD if c_idx == 4 else _FONT_BLACK
             cell.border = _BORDER_ALL
             if c_idx in (1, 2, 5):
                 cell.alignment = _ALIGN_CENTER
@@ -918,7 +920,7 @@ def _build_extra_rewards_appendix_sheet(
         else f"共 {len(extra_rows)} 项额外嘉奖"
     )
     ws.cell(row=cur_row, column=5, value=summary_label)
-    _style_range(ws, 1, cur_row, 7, cur_row, font=_FONT_TD_BOLD, fill=_FILL_SUBTOTAL, border=_BORDER_ALL)
+    _style_range(ws, 1, cur_row, 7, cur_row, font=_FONT_BLACK_BOLD, fill=_FILL_SUBTOTAL, border=_BORDER_ALL)
     ws.cell(row=cur_row, column=1).alignment = _ALIGN_CENTER
     ws.cell(row=cur_row, column=4).alignment = _ALIGN_RIGHT
     ws.cell(row=cur_row, column=4).number_format = "#,##0"
