@@ -1,3 +1,6 @@
+## 2026-12-08 优化「额外嘉奖」标签页移除填写说明并重构单位卡片辨识度 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除 `tab=extra_rewards` 顶部 `.extra-notice-bar` 填写说明；新增 `.extra-quick-nav` 快捷单位定位栏（`01`~`08` 胶囊显示已申报金额与条数并支持 `scrollToExtraUnit()` 平滑定位）；重构 `.extra-unit-card` 与 `.custom-extra-card` 为通栏渐变头部（含序号徽标、单位类型、`已报 X 项` 状态胶囊）+ 左侧 `5px` 辨识竖条（全站 8 张卡片统一为有申报 `.has-extra-items` 时才高亮琥珀金，未申报保持冷灰，`.custom-extra-card` 仅保留虚线边框区分）+ 独立主体边距与更大卡片间距（`npm --prefix frontend run build` 1120 modules，29.90s 通过）。
+
 ## 2026-12-08 额外嘉奖新增「是否批准」选框并隔离未批准金额计入 (`HeatingCompetitionView.vue`)
 - **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：新增 `approved` 字段与 `isExtraRewardApproved()` / `toggleExtraRewardApproved()`（历史缺失字段兼容为已批准 `true`）；在 `tab=extra_rewards` 卡片增加「已批准 / 未批准」审批选框（受 `isFinalLocked` 定稿保护），取消勾选后保留全部原始申报信息及大段理由，仅降噪提示并不计入单位小计、总额、`tab=overview` 主排行榜及 `approvedCustomExtraGroupedUnits` 兑现行（总览明细标注 `【未批准 · 不计入】`；`npm --prefix frontend run build` 1120 modules，22.90s 通过）。
 

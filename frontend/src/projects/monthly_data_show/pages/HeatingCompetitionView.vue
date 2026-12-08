@@ -1660,22 +1660,67 @@
           </div>
         </div>
 
-        <div class="extra-notice-bar">
-          <span class="notice-icon">💡</span>
-          <span class="notice-text">
-            <strong>填写说明：</strong>针对月度常规指标之外的专项表彰（如：创新奖励、应急抢险、专项保供嘉奖等），既可为 7 家竞赛参评单位分别录入，也可在下方<strong>「其他单位额外嘉奖」中手动输入任意单位/部门名称</strong>进行填报。每条记录均配有<strong>「是否批准」</strong>选框：取消勾选即保留原始申报记录但不计入奖金与正式兑现汇总；系统将把已批准项实时累加至“拟兑现奖金”、“结果总览”与导出 Excel 报表（《考评兑现汇总》与《计算过程明细》附表二）。
-          </span>
+        <!-- 快捷单位定位栏（一眼查看各单位申报情况并点击直达） -->
+        <div class="extra-quick-nav">
+          <button
+            v-for="(unit, uIdx) in unitsData"
+            :key="`enav-${unit.code}`"
+            type="button"
+            class="extra-nav-pill"
+            :class="{
+              'has-items': unit.extraRewards && unit.extraRewards.length > 0,
+              'has-amount': (unit.extraRewardTotal || 0) !== 0,
+            }"
+            @click="scrollToExtraUnit(unit.code)"
+          >
+            <span class="enp-seq font-mono">{{ String(uIdx + 1).padStart(2, '0') }}</span>
+            <span class="enp-name">{{ unit.name }}</span>
+            <span v-if="(unit.extraRewardTotal || 0) !== 0" class="enp-amt font-mono">
+              +¥{{ Math.round(unit.extraRewardTotal || 0).toLocaleString() }}
+            </span>
+            <span v-else-if="unit.extraRewards && unit.extraRewards.length > 0" class="enp-cnt font-mono">
+              {{ unit.extraRewards.length }}项
+            </span>
+          </button>
+          <button
+            type="button"
+            class="extra-nav-pill extra-nav-pill-custom"
+            :class="{
+              'has-items': customExtraRewards.length > 0,
+              'has-amount': customExtraRewardTotal !== 0,
+            }"
+            @click="scrollToExtraUnit('custom')"
+          >
+            <span class="enp-seq font-mono">08</span>
+            <span class="enp-name">其他单位</span>
+            <span v-if="customExtraRewardTotal !== 0" class="enp-amt font-mono">
+              +¥{{ Math.round(customExtraRewardTotal).toLocaleString() }}
+            </span>
+            <span v-else-if="customExtraRewards.length > 0" class="enp-cnt font-mono">
+              {{ customExtraRewards.length }}项
+            </span>
+          </button>
         </div>
 
         <div class="extra-units-grid">
           <div
-            v-for="unit in unitsData"
+            v-for="(unit, uIdx) in unitsData"
+            :id="`extra-unit-card-${unit.code}`"
             :key="`extra-${unit.code}`"
             class="content-block extra-unit-card"
+            :class="{ 'has-extra-items': unit.extraRewards && unit.extraRewards.length > 0 }"
           >
             <div class="extra-unit-head">
               <div class="euh-left">
+                <span class="uvc-seq-badge">{{ String(uIdx + 1).padStart(2, '0') }}</span>
                 <h4 class="euh-name">{{ unit.name }}</h4>
+                <span class="extra-unit-type-tag">{{ unit.type }}</span>
+                <span
+                  v-if="unit.extraRewards && unit.extraRewards.length > 0"
+                  class="extra-item-count-pill font-mono"
+                >
+                  已报 {{ unit.extraRewards.length }} 项
+                </span>
                 <span v-if="!unit.eligible" class="status-badge status-fail" :title="unit.disqualifyReason">
                   竞赛奖金否决(¥0)
                 </span>
@@ -1831,11 +1876,22 @@
         </div>
 
         <!-- 第 8 张卡片：其他单位 / 手动输入单位名称额外嘉奖 -->
-        <div class="content-block extra-unit-card custom-extra-card">
+        <div
+          id="extra-unit-card-custom"
+          class="content-block extra-unit-card custom-extra-card"
+          :class="{ 'has-extra-items': customExtraRewards.length > 0 }"
+        >
           <div class="extra-unit-head">
             <div class="euh-left">
-              <h4 class="euh-name">🏢 其他单位额外嘉奖（手动输入单位名称）</h4>
+              <span class="uvc-seq-badge">08</span>
+              <h4 class="euh-name">其他单位额外嘉奖（手动输入单位名称）</h4>
               <span class="ind-source-tag">不限于 7 家竞赛参评单位</span>
+              <span
+                v-if="customExtraRewards.length > 0"
+                class="extra-item-count-pill font-mono"
+              >
+                已报 {{ customExtraRewards.length }} 项
+              </span>
             </div>
             <div class="euh-right">
               <div class="euh-stat">
@@ -4039,6 +4095,14 @@ function goToSafetyLedger(code) {
 
 function goToComplaintsTab() {
   activeTab.value = 'complaints'
+}
+
+function scrollToExtraUnit(code) {
+  const targetId = code === 'custom' ? 'extra-unit-card-custom' : `extra-unit-card-${code}`
+  const el = document.getElementById(targetId)
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 }
 
 function toggleComplaintListFlag(unit, field) {
@@ -7457,28 +7521,100 @@ onMounted(() => {
   color: #d97706;
 }
 
-.extra-notice-bar {
+.extra-quick-nav {
   display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
-  padding: 0.8rem 1rem;
-  border-radius: 10px;
-  font-size: 0.84rem;
-  line-height: 1.55;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
   margin-bottom: 1rem;
+  padding: 0.65rem 0.85rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.extra-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.34rem 0.68rem;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.extra-nav-pill:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.extra-nav-pill.has-items {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.extra-nav-pill.has-amount {
+  border-color: #f59e0b;
+  background: #fef3c7;
+  color: #78350f;
+}
+
+.enp-seq {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #64748b;
+}
+
+.extra-nav-pill.has-items .enp-seq {
+  color: #b45309;
+}
+
+.enp-amt {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #b45309;
+  background: rgba(255, 255, 255, 0.8);
+  padding: 0.05rem 0.36rem;
+  border-radius: 999px;
+}
+
+.enp-cnt {
+  font-size: 0.72rem;
+  color: #64748b;
 }
 
 .extra-units-grid {
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: 1.25rem;
 }
 
 .extra-unit-card {
-  padding: 0.95rem 1.15rem;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+  border-left: 5px solid #94a3b8;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.extra-unit-card:hover {
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.07);
+}
+
+.extra-unit-card.has-extra-items {
+  border-color: #fcd34d;
+  border-left: 5px solid #f59e0b;
+  box-shadow: 0 3px 10px rgba(245, 158, 11, 0.09);
 }
 
 .extra-unit-head {
@@ -7487,22 +7623,55 @@ onMounted(() => {
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
-  padding-bottom: 0.75rem;
+  padding: 0.85rem 1.2rem;
+  background: #f1f5f9;
   border-bottom: 1px solid #e2e8f0;
+}
+
+.extra-unit-card.has-extra-items .extra-unit-head {
+  background: linear-gradient(90deg, #fffbeb 0%, #f8fafc 65%);
+  border-bottom-color: #fde68a;
 }
 
 .euh-left {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.65rem;
   flex-wrap: wrap;
 }
 
 .euh-name {
   margin: 0;
-  font-size: 1.02rem;
-  font-weight: 700;
+  font-size: 1.12rem;
+  font-weight: 800;
   color: #0f172a;
+  letter-spacing: 0.01em;
+}
+
+.extra-unit-type-tag {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.extra-item-count-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+}
+
+.extra-unit-card.has-extra-items .uvc-seq-badge {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #f59e0b;
 }
 
 .euh-right {
@@ -7526,7 +7695,7 @@ onMounted(() => {
 
 .euh-stat-total {
   padding-left: 0.9rem;
-  border-left: 1px solid #e2e8f0;
+  border-left: 1px solid #cbd5e1;
 }
 
 .btn-add-extra {
@@ -7547,7 +7716,7 @@ onMounted(() => {
 }
 
 .extra-unit-body {
-  padding-top: 0.75rem;
+  padding: 0.95rem 1.2rem 1.05rem;
 }
 
 .extra-empty-row {
@@ -8868,8 +9037,8 @@ onMounted(() => {
 
 /* 其他单位额外嘉奖卡片与结果总览标签样式 */
 .custom-extra-card {
-  border: 1px dashed #f59e0b;
-  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 42px);
+  margin-top: 1.35rem;
+  border-style: dashed;
 }
 
 .custom-extra-ov-list {

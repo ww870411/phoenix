@@ -1,5 +1,14 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-08 精简「额外嘉奖」页面移除填写说明并增强各单位卡片辨识度 (`HeatingCompetitionView.vue`)
+- **缘由**：原“额外嘉奖”标签页顶部填写说明文字过长且各单位卡片缺乏明显视觉边界、编号与状态区分，浏览时难一眼分辨不同单位与已申报状态。
+- **改动点**：
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`：
+    1. 移除 `.extra-notice-bar` 填写说明区块及冗余样式。
+    2. 新增顶部 `.extra-quick-nav` 快捷单位导航栏（`01`~`07` 竞赛单位及 `08 其他单位`），高亮展示已申报/已批准单位金额并支持 `scrollToExtraUnit()` 点击平滑直达对应卡片。
+    3. 升级 `.extra-unit-card` 与 `.custom-extra-card` 卡片视觉结构：统一改用 `padding: 0` 通栏渐变头部（`.extra-unit-head`）+ 左侧 `5px` 强调色条（无申报为灰蓝条 `#94a3b8`，有申报 `.has-extra-items` 自动高亮为琥珀金 `#f59e0b` 与暖白渐变底），头栏补齐 `01`~`08` 序号徽标（`.uvc-seq-badge`，仅在 `.has-extra-items` 时亮色；`custom-extra-card` 无申报时保持虚线灰框不高亮）、加粗单位名、单位类型胶囊与 `已报 X 项` 徽标，同时加大卡片间距至 `1.25rem`。
+- **验证**：`npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 29.90s**（0 错误）。
+
 ## 2026-12-08 竞赛导出报表将原明细附表拆分为独立子工作表并全面优化打印排版 (`competition_export_service.py`, `test_competition_export.py`)
 - **缘由**：此前“服务投诉率排名依据”“额外嘉奖明细”“安全考核台账明细”全部拼接在《计算过程明细》底部，列宽受主表限制且未配置重复表头、页边距与页码，直接打印体验不佳。
 - **改动点**：
