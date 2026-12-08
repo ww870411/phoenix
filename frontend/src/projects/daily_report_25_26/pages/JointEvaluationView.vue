@@ -15,6 +15,7 @@
             <span>{{ loading ? '测算中…' : '刷新测算' }}</span>
           </button>
           <button
+            v-if="canExtractXlsx"
             class="btn export-btn"
             type="button"
             :disabled="loading || !dailyRows.length"
@@ -1036,6 +1037,7 @@ import AppHeader from '../components/AppHeader.vue'
 import Breadcrumbs from '../components/Breadcrumbs.vue'
 import { ensureProjectsLoaded, getProjectNameById } from '../composables/useProjects'
 import { getJointEvaluation } from '../services/api'
+import { useAuthStore } from '../store/auth'
 import { exportJointEvaluationExcelFile } from '../utils/jointEvaluationExcelExport'
 import {
   GROUP_COLOR_PALETTE,
@@ -1053,6 +1055,8 @@ import {
 } from '../utils/jointEvaluationCharts'
 
 const PROJECT_KEY = 'daily_report_25_26'
+const auth = useAuthStore()
+const canExtractXlsx = computed(() => auth.canExtractXlsxFor(PROJECT_KEY))
 
 const loading = ref(false)
 const errorMessage = ref('')
@@ -2258,6 +2262,7 @@ function handleResize() {
 }
 
 function exportExcel() {
+  if (!canExtractXlsx.value) return
   if (!dailyRows.value.length) return
   exportJointEvaluationExcelFile(payload.value, {
     mode: queryState.mode,

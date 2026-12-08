@@ -22,7 +22,7 @@
           <button class="btn ghost" @click="runEval" :disabled="loading">刷新</button>
 
           <!-- 截图导出按钮组 -->
-          <div class="screenshot-btn-group">
+          <div v-if="canExtractXlsx" class="screenshot-btn-group">
             <button
               class="btn"
               type="button"
@@ -57,7 +57,7 @@
             </div>
           </div>
 
-          <button class="btn" @click="exportToExcel" :disabled="isExporting || isCapturing || loading">{{ isExporting ? '正在导出...' : '导出Excel' }}</button>
+          <button v-if="canExtractXlsx" class="btn" @click="exportToExcel" :disabled="isExporting || isCapturing || loading">{{ isExporting ? '正在导出...' : '导出Excel' }}</button>
         </div>
       </header>
 
@@ -122,9 +122,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { evalSpec, evalSpecsBatch, getTemplate, getWorkflowStatus, listSheets, recordDailyReportOperationLog } from '../services/api'
 import { ensureProjectsLoaded, getProjectNameById } from '../composables/useProjects'
+import { useAuthStore } from '../store/auth'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 
 const projectKey = computed(() => String(route.params.projectKey ?? ''))
 const pageKey = computed(() => String(route.params.pageKey ?? ''))
@@ -139,6 +141,7 @@ const pageDisplayName = computed(() => {
 })
 
 const projectName = computed(() => getProjectNameById(projectKey.value) ?? projectKey.value)
+const canExtractXlsx = computed(() => auth.canExtractXlsxFor(projectKey.value || 'daily_report_25_26'))
 const sheetName = ref('')
 const sheetDisplayName = computed(() => sheetName.value || sheetKey.value)
 const unitSheets = ref([])
@@ -1260,6 +1263,7 @@ async function prepareExportWorkbook() {
 }
 
 async function exportToExcel() {
+  if (!canExtractXlsx.value) return
   isExporting.value = true
   errorMessage.value = ''
   try {
@@ -1288,6 +1292,7 @@ async function exportToExcel() {
 
 async function exportAllScreenshots() {
   showScreenshotMenu.value = false
+  if (!canExtractXlsx.value) return
   if (isCapturing.value || isExporting.value || loading.value) return
   isCapturing.value = true
   errorMessage.value = ''
@@ -1331,6 +1336,7 @@ async function exportAllScreenshots() {
 
 async function exportCurrentScreenshotOnly() {
   showScreenshotMenu.value = false
+  if (!canExtractXlsx.value) return
   if (isCapturing.value || isExporting.value || loading.value) return
   isCapturing.value = true
   errorMessage.value = ''

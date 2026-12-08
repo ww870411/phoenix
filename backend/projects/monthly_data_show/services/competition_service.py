@@ -510,23 +510,30 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
+def _is_extra_reward_approved(item: Dict[str, Any]) -> bool:
+    """判断额外嘉奖条目是否已批准（缺省/None 兼容视为 True，仅显式 False 为未批准）。"""
+    return item.get("approved") is not False
+
+
 def _extract_unit_extra_total(unit: Dict[str, Any]) -> float:
-    """汇总单位额外嘉奖列表或小计金额。"""
+    """汇总单位已批准的额外嘉奖列表或小计金额。"""
     extra_items = unit.get("extraRewards")
     if isinstance(extra_items, list) and len(extra_items) > 0:
         total = 0.0
-        has_valid = False
+        has_dict_item = False
         for item in extra_items:
-            if isinstance(item, dict) and item.get("amount") not in (None, ""):
+            if not isinstance(item, dict):
+                continue
+            has_dict_item = True
+            if _is_extra_reward_approved(item) and item.get("amount") not in (None, ""):
                 total += _safe_float(item.get("amount"), 0.0)
-                has_valid = True
-        if has_valid:
+        if has_dict_item:
             return total
     return _safe_float(unit.get("extraRewardTotal"), 0.0)
 
 
 def _extract_custom_extra_total(summary_payload: Any) -> float:
-    """从 summary_payload 中汇总非竞赛参评单位（手动输入单位名称）的额外嘉奖金额。"""
+    """从 summary_payload 中汇总非竞赛参评单位（手动输入单位名称）的已批准额外嘉奖金额。"""
     if not isinstance(summary_payload, dict):
         return 0.0
     custom_items = summary_payload.get("customExtraRewards")
@@ -534,7 +541,7 @@ def _extract_custom_extra_total(summary_payload: Any) -> float:
         return 0.0
     total = 0.0
     for item in custom_items:
-        if isinstance(item, dict) and item.get("amount") not in (None, ""):
+        if isinstance(item, dict) and _is_extra_reward_approved(item) and item.get("amount") not in (None, ""):
             total += _safe_float(item.get("amount"), 0.0)
     return round(total, 2)
 

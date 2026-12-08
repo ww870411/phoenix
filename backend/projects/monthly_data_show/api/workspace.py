@@ -23,13 +23,14 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import bindparam, text
 from starlette.background import BackgroundTask
 
 from backend.db.database_daily_report_25_26 import SessionLocal
+from backend.services.auth_manager import AuthSession, get_current_session_optional
 from backend.projects.monthly_data_show.services.extractor import (
     ALLOWED_FIELDS,
     BLOCKED_COMPANIES,
@@ -53,6 +54,12 @@ from backend.services import ai_chat_service, ai_runtime, data_analysis_ai_repor
 from backend.projects.monthly_data_show.services import competition_export_service, competition_service
 
 PROJECT_KEY = "monthly_data_show"
+
+
+def _ensure_can_extract_xlsx(session: Optional[AuthSession]) -> None:
+    """校验当前已登录会话是否具备导出数据表权限。"""
+    if isinstance(session, AuthSession) and not session.get_project_action_flags(PROJECT_KEY).can_extract_xlsx:
+        raise HTTPException(status_code=403, detail="当前账号无导出数据表权限")
 CHAT_SESSION_TTL_SECONDS = 30 * 60
 CHAT_SESSION_MAX_TURNS = 20
 CHAT_WEB_SEARCH_LIMIT = 5
@@ -2324,7 +2331,9 @@ async def extract_monthly_data_show_csv(
     report_month: Optional[int] = Form(default=None),
     constants_enabled: bool = Form(default=False),
     constant_rules_json: str = Form(default="[]"),
+    session: Optional[AuthSession] = Depends(get_current_session_optional),
 ):
+    _ensure_can_extract_xlsx(session)
     if not file.filename:
         raise HTTPException(status_code=422, detail="文件名为空")
     _ensure_allowed_excel_file(file.filename)
@@ -3382,11 +3391,15 @@ class ExportCompetitionExcelRequest(BaseModel):
     "/monthly-data-show/competition/export",
     summary="导出供暖期指标竞赛 Excel 考评报表（公开通道）",
 )
-def post_competition_export_excel(payload: ExportCompetitionExcelRequest):
+def post_competition_export_excel(
+    payload: ExportCompetitionExcelRequest,
+    session: Optional[AuthSession] = Depends(get_current_session_optional),
+):
     """
     接收前端当前月度竞赛测算结果，生成包含《考评兑现汇总》《指标得分矩阵》《计算过程明细》
     的 3-Sheet 联动 .xlsx 报表流并下载。
     """
+    _ensure_can_extract_xlsx(session)
     try:
         xlsx_bytes, filename = competition_export_service.generate_competition_excel(
             payload.model_dump()

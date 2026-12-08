@@ -21,7 +21,7 @@
         "can_manage_modularization": false,
         "can_manage_validation": false,
         "can_manage_ai_settings": true,
-        "can_extract_xlsx": false
+        "can_extract_xlsx": true
       }
     },
     "Group_admin": {
@@ -43,7 +43,7 @@
         "can_manage_modularization": false,
         "can_manage_validation": false,
         "can_manage_ai_settings": false,
-        "can_extract_xlsx": false
+        "can_extract_xlsx": true
       }
     },
     "ZhuChengQu_admin": {
@@ -68,7 +68,7 @@
         "can_manage_modularization": false,
         "can_manage_validation": false,
         "can_manage_ai_settings": false,
-        "can_extract_xlsx": false
+        "can_extract_xlsx": true
       }
     },
     "Unit_admin": {
@@ -90,7 +90,7 @@
         "can_manage_modularization": false,
         "can_manage_validation": false,
         "can_manage_ai_settings": false,
-        "can_extract_xlsx": false
+        "can_extract_xlsx": true
       }
     },
     "unit_filler": {
@@ -112,7 +112,7 @@
         "can_manage_modularization": false,
         "can_manage_validation": false,
         "can_manage_ai_settings": false,
-        "can_extract_xlsx": false
+        "can_extract_xlsx": true
       }
     },
     "shoudian_filler": {
@@ -134,7 +134,7 @@
         "can_manage_modularization": false,
         "can_manage_validation": false,
         "can_manage_ai_settings": false,
-        "can_extract_xlsx": false
+        "can_extract_xlsx": true
       }
     },
     "Group_viewer": {

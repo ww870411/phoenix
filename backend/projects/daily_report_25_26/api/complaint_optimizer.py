@@ -49,7 +49,12 @@ def complaint_statistics(file: UploadFile = File(...), biz_date: str = Form(...)
 
 
 @router.post('/data_entry/complaints/optimize', summary='分析并下载去冗余的 Excel 投诉报表')
-def optimize_complaint_report(file: UploadFile = File(...)):
+def optimize_complaint_report(
+    file: UploadFile = File(...),
+    session: AuthSession = Depends(get_current_session),
+):
+    if not session.get_project_action_flags('daily_report_25_26').can_extract_xlsx:
+        raise HTTPException(403, '当前账号无导出数据表权限。')
     filename = PurePath((file.filename or '').replace('\\', '/')).name
     if not filename.lower().endswith('.xlsx'):
         raise HTTPException(400, '目前支持 .xlsx 工作簿；请先在 Excel/WPS 中将旧版 .xls 另存为 .xlsx。')
@@ -157,8 +162,12 @@ def sync_complaints_from_kdocs(
 
 
 @public_router.get('/data_entry/complaints/kdocs/download', summary='下载金山文档 12345 投诉底表 .xlsx 到本地')
-def download_kdocs_file_to_local():
+def download_kdocs_file_to_local(
+    session: Optional[AuthSession] = Depends(get_current_session_optional),
+):
     """从金山文档拉取最新的 12345 投诉底表工作簿，并以附件形式提供给浏览器下载。"""
+    if isinstance(session, AuthSession) and not session.get_project_action_flags('daily_report_25_26').can_extract_xlsx:
+        raise HTTPException(403, '当前账号无导出数据表权限。')
     try:
         file_bytes, filename = kdocs_complaint_service.download_kdocs_workbook_bytes()
     except Exception as exc:

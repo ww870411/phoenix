@@ -1,3 +1,21 @@
+## 2026-12-08 竞赛 Excel 导出拆分附表为独立子工作表并优化打印格式 (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py`**：将《计算过程明细》底部的附表拆分为《投诉率排名依据》《额外嘉奖明细》（含独立「审批状态」列）与《安全考核台账明细》三个独立子工作表（按需生成），并更新主表注记引导；新增 `_configure_print_sheet()` 统一设置 A4 横向、1 页宽自适应、紧凑页边距、水平居中、页脚自动页码（`第 &P 页 / 共 &N 页`）、长表跨页重复标题行（`1:4`）与明细动态行高适配。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：更新全部导出测试覆盖独立子工作表断言与打印属性校验（`monthly_data_show/tests` 共 `20 passed`）。
+
+## 2026-12-08 指标竞赛后端与导出适配额外嘉奖「是否批准」核定口径 (`competition_service.py`, `competition_export_service.py`, `tests`)
+- **`projects/monthly_data_show/services/competition_service.py`**：新增 `_is_extra_reward_approved()`（`approved is not False`），更新 `_extract_unit_extra_total()` 与 `_extract_custom_extra_total()` 仅汇总已批准条目（列表全部未批准时直接返回 `0.0`）。
+- **`projects/monthly_data_show/services/competition_export_service.py`**：Sheet 1《考评兑现汇总》仅计入并列示已批准嘉奖；Sheet 3《计算过程明细》附表二完整保留未批准申报记录（标灰与 `【未批准】` 前缀、核定金额 E 列置 `0`、备注栏记录原申报金额），保证 `=SUM(E...:E...)` 汇总精准。
+- **`projects/monthly_data_show/tests/`**：新增 `test_unapproved_extra_rewards_excluded_from_payout_but_kept_in_appendix` 与 `test_unapproved_extra_rewards_not_counted_in_summary`（`monthly_data_show/tests` 共 `20 passed`）。
+
+## 2026-12-08 指标竞赛导出附表二新增「嘉奖申请理由及内容」列与动态行高适配 (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py`**：`_get_unit_extra_rewards()` 与 `_get_custom_extra_rewards()` 兼容提取 `reason` 字段；Sheet 3《计算过程明细》「附表二：各单位额外嘉奖项目及金额明细」扩展至 `A:K` 列，新增合并宽列 `F:I` 输出「嘉奖申请理由及内容」（`J:K` 放备注/认定依据），并通过 `_estimate_wrapped_lines()` 动态计算大段折行行高，避免长文在 Excel 中被截断。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：扩展 `test_extra_rewards_populate_summary_and_detail_sheet` 校验多行 `reason` 导出与行高放大（`monthly_data_show/tests` 共 `18 passed`）。
+
+## 2026-12-07 全链路落实 `Group_viewer` 禁用导出数据表权限与后端 403 拦截 (`permissions/*.json`, `workspace.py`, `complaint_optimizer.py`, `test_competition_export.py`)
+- **`backend_data/shared/auth/permissions/daily_report_25_26.json` & `monthly_data_show.json`**：保持 `Group_viewer` 的 `can_extract_xlsx: false`，同时为各管理/填报角色开启 `can_extract_xlsx: true` 以维持正常导出。
+- **`projects/monthly_data_show/api/workspace.py` & `projects/daily_report_25_26/api/complaint_optimizer.py`**：为竞赛报表导出 `/monthly-data-show/competition/export`、月报提取 `/monthly-data-show/extract-csv` 及投诉底表优化/下载接口接入 `can_extract_xlsx` 会话权限检查（`Group_viewer` 返回 `403`）。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：新增 `test_group_viewer_cannot_export_competition_excel`（与竞赛、联合评价测试共 `26 passed`）。
+
 ## 2026-12-07 指标竞赛后端新增已定稿写保护校验与解除定稿接口 (`workspace.py`, `competition_service.py`, `test_competition_service.py`)
 - **`projects/monthly_data_show/services/competition_service.py` & `api/workspace.py`**：`save_competition_record()` 在写入前检查库内现有 `status`，若月份已为 `'final'` 则拒绝直接覆盖并抛出 `ValueError`（接口返回 `422`）；新增 `unlock_competition_record()` 与 `POST /monthly-data-show/competition/unlock`（含公开通道），将记录退回 `'saved'` 并置空 `published_at`。
 - **`projects/monthly_data_show/tests/test_competition_service.py`**：新增 `test_final_record_locked_until_unlocked` 验证定稿写保护与解锁流程（`monthly_data_show/tests` 共 `17 passed`）。

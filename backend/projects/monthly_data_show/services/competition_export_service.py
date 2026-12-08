@@ -2,10 +2,13 @@
 """
 供暖期指标竞赛 Excel 报表导出服务。
 
-生成包含 3 张联动工作表的 .xlsx 工作簿：
+生成多工作表联动的 .xlsx 工作簿（统一配置 A4 横向适应打印、页边距、水平居中与页脚页码）：
 1. 考评兑现汇总：参照《考评意见报告》正文兑现表（名次、单位、基数、指标结果、竞赛指标奖励金额[按5元倍数取整]、其他嘉奖、奖励合计）；
 2. 指标得分矩阵：参照《考评意见报告》附图样式（灰底黑框、7家单位横向并列项目与分值，公式联动明细表）；
-3. 计算过程明细：7家单位各项指标的计划值、实际完成值、达成率/排名、算式过程与数据来源，底部附5家供热单位投诉率横向排名依据。
+3. 计算过程明细：7家单位各项指标的计划值、实际完成值、达成率/排名、算式过程与数据来源（跨页打印重复标题行）；
+4. 投诉率排名依据（独立子表）：5家供热单位服务投诉率横向排名依据；
+5. 额外嘉奖明细（独立子表，按需生成）：各单位与部门额外嘉奖项目、审批状态、核定金额及大段申请理由；
+6. 安全考核台账明细（独立子表，按需生成）：非停、安全文明生产及安全环保事故台账明细。
 """
 
 from __future__ import annotations
@@ -68,30 +71,42 @@ def _to_num(val: Any) -> Optional[float]:
         return None
 
 
+def _is_extra_reward_approved(item: Dict[str, Any]) -> bool:
+    """判断额外嘉奖条目是否已批准（缺省/None 兼容视为 True，仅显式 False 为未批准）。"""
+    return item.get("approved") is not False
+
+
 def _get_unit_extra_rewards(unit: Dict[str, Any]) -> Tuple[float, List[Dict[str, Any]]]:
-    """提取单位的额外嘉奖明细与合计金额。"""
+    """提取单位的额外嘉奖明细与已批准合计金额。"""
     raw_items = unit.get("extraRewards")
     cleaned_items: List[Dict[str, Any]] = []
     total = 0.0
+    has_dict_item = False
     if isinstance(raw_items, list):
         for item in raw_items:
             if not isinstance(item, dict):
                 continue
+            has_dict_item = True
             title = str(item.get("title") or "").strip()
+            reason = str(item.get("reason") or "").strip()
             remark = str(item.get("remark") or "").strip()
             amount = _to_num(item.get("amount"))
-            if not title and amount is None and not remark:
+            approved = _is_extra_reward_approved(item)
+            if not title and not reason and amount is None and not remark:
                 continue
             amt_val = float(amount) if amount is not None else 0.0
-            total += amt_val
+            if approved:
+                total += amt_val
             cleaned_items.append(
                 {
                     "title": title or "专项嘉奖",
+                    "reason": reason,
                     "amount": amt_val,
                     "remark": remark,
+                    "approved": approved,
                 }
             )
-    if not cleaned_items:
+    if not has_dict_item:
         fallback_total = _to_num(unit.get("extraRewardTotal"))
         if fallback_total is not None:
             total = float(fallback_total)
@@ -236,17 +251,36 @@ def _get_custom_extra_rewards(raw_items: Any) -> List[Dict[str, Any]]:
             continue
         unit_name = str(item.get("unitName") or item.get("unit_name") or "").strip()
         title = str(item.get("title") or "").strip()
+        reason = str(item.get("reason") or "").strip()
         remark = str(item.get("remark") or "").strip()
         amt = _to_num(item.get("amount"))
-        if not unit_name and not title and amt is None:
+        approved = _is_extra_reward_approved(item)
+        if not unit_name and not title and not reason and amt is None:
             continue
         items.append({
             "unitName": unit_name or "其他单位",
             "title": title or "其他专项嘉奖",
+            "reason": reason,
             "amount": float(amt) if amt is not None else 0.0,
             "remark": remark,
+            "approved": approved,
         })
     return items
+
+
+def _estimate_wrapped_lines(text: str, col_char_capacity: int) -> int:
+    """按全角字符占 2 宽度估算自动换行后的视觉行数，避免 Excel 大段文本被行高截断。"""
+    if not text:
+        return 1
+    capacity = max(10, col_char_capacity)
+    total_lines = 0
+    for para in str(text).splitlines() or [""]:
+        if not para:
+            total_lines += 1
+            continue
+        visual_width = sum(2 if ord(ch) > 127 else 1 for ch in para)
+        total_lines += max(1, (visual_width + capacity - 1) // capacity)
+    return max(1, total_lines)
 
 
 def _get_unit_safety_records(unit: Dict[str, Any]) -> List[Dict[str, str]]:
@@ -323,6 +357,34 @@ def _style_range(ws: Any, min_col: int, min_row: int, max_col: int, max_row: int
             for attr, val in kwargs.items():
                 if val is not None:
                     setattr(cell, attr, val)
+
+
+def _configure_print_sheet(
+    ws: Any,
+    *,
+    fit_to_height: int = 0,
+    repeat_rows: Optional[str] = None,
+    footer_title: str = "供暖期指标竞赛考评报表",
+) -> None:
+    """统一设置适合打印的 A4 横向页面属性：1 页宽自适应、紧凑页边距、水平居中、重复标题行与页码页脚。"""
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = fit_to_height
+    ws.print_options.horizontalCentered = True
+    ws.page_margins.left = 0.4
+    ws.page_margins.right = 0.4
+    ws.page_margins.top = 0.5
+    ws.page_margins.bottom = 0.55
+    ws.page_margins.header = 0.25
+    ws.page_margins.footer = 0.25
+    if repeat_rows:
+        ws.print_title_rows = repeat_rows
+    ws.oddFooter.left.text = footer_title
+    ws.oddFooter.left.size = 9
+    ws.oddFooter.right.text = "第 &P 页 / 共 &N 页"
+    ws.oddFooter.right.size = 9
 
 
 def _match_indicator(unit: Dict[str, Any], name_keywords: Tuple[str, ...]) -> Optional[Dict[str, Any]]:
@@ -473,7 +535,12 @@ def _build_detail_sheet(
                 round(score, 2) if score is not None else None,
                 source_text,
             ]
-            ws.row_dimensions[cur_row].height = 22
+            line_cnt = max(
+                1,
+                _estimate_wrapped_lines(proc_str, 48),
+                _estimate_wrapped_lines(source_text, 24),
+            )
+            ws.row_dimensions[cur_row].height = max(22, line_cnt * 15 + 6)
             for c_idx, val in enumerate(row_vals, start=1):
                 cell = ws.cell(row=cur_row, column=c_idx, value=val)
                 cell.font = _FONT_TD_BOLD if c_idx == 10 else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD)
@@ -535,7 +602,7 @@ def _build_detail_sheet(
         _, civic_proc = _build_rate_and_process(civic_ind, complaint_rank_map, unit_code)
         if civic_records:
             civic_s_val = civic_score if civic_score is not None else max(0.0, 10.0 - len(civic_records))
-            civic_proc = f"基准10分，安全考核台账扣减{len(civic_records)}条共{len(civic_records)}分 → {civic_s_val:.2f}分（详见附表三）"
+            civic_proc = f"基准10分，安全考核台账扣减{len(civic_records)}条共{len(civic_records)}分 → {civic_s_val:.2f}分（详见《安全考核台账明细》）"
         civic_source = str(civic_ind.get("sourceLabel") or "安全考核台账")
         if civic_is_manual and "人工调整" not in civic_source:
             civic_source = f"{civic_source}【人工调整】"
@@ -546,7 +613,12 @@ def _build_detail_sheet(
             round(civic_score, 2) if civic_score is not None else None,
             civic_source,
         ]
-        ws.row_dimensions[cur_row].height = 22
+        civic_lines = max(
+            1,
+            _estimate_wrapped_lines(civic_proc, 48),
+            _estimate_wrapped_lines(civic_source, 24),
+        )
+        ws.row_dimensions[cur_row].height = max(22, civic_lines * 15 + 6)
         for c_idx, val in enumerate(civic_vals, start=1):
             cell = ws.cell(row=cur_row, column=c_idx, value=val)
             cell.font = _FONT_TD_BOLD if c_idx == 10 else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD)
@@ -578,7 +650,8 @@ def _build_detail_sheet(
 
         acc_source = "安全考核台账" if (general_records or major_records) else "手动认定"
         acc_vals = [unit_name, "管理指标", "安全环保事故", "-", "-", acc_status, "-", "-", acc_proc, acc_score, acc_source]
-        ws.row_dimensions[cur_row].height = 21
+        acc_lines = max(1, _estimate_wrapped_lines(acc_proc, 48))
+        ws.row_dimensions[cur_row].height = max(21, acc_lines * 15 + 6)
         for c_idx, val in enumerate(acc_vals, start=1):
             cell = ws.cell(row=cur_row, column=c_idx, value=val)
             cell.font = _FONT_TD_RED if (has_major or has_general) and c_idx in (6, 9, 10) else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD)
@@ -603,7 +676,8 @@ def _build_detail_sheet(
             rb_status, rb_proc = "无", "未进入民心网红黑榜 → 0.00分"
 
         rb_vals = [unit_name, "管理指标", "红黑榜奖惩", "-", "-", rb_status, "-", "-", rb_proc, rb_score, "手动认定"]
-        ws.row_dimensions[cur_row].height = 21
+        rb_lines = max(1, _estimate_wrapped_lines(rb_proc, 48))
+        ws.row_dimensions[cur_row].height = max(21, rb_lines * 15 + 6)
         for c_idx, val in enumerate(rb_vals, start=1):
             cell = ws.cell(row=cur_row, column=c_idx, value=val)
             cell.font = _FONT_TD_RED if is_black and c_idx in (6, 9) else (_FONT_TD_GREEN if is_red and c_idx in (6, 9, 10) else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD))
@@ -644,58 +718,113 @@ def _build_detail_sheet(
 
         cur_row += 2  # 单位之间空一行，视觉更透气
 
-    # 底部附表：5 家供热单位服务投诉率横向排名依据
-    if complaint_rows:
-        ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=8)
-        ws.cell(row=cur_row, column=1, value="附表：供热单位服务投诉率横向排名计算依据（5 家参评供热单位）")
-        ws.cell(row=cur_row, column=1).font = _FONT_TH
-        ws.cell(row=cur_row, column=1).alignment = _ALIGN_LEFT
-        ws.row_dimensions[cur_row].height = 22
-        cur_row += 1
+    col_widths = {1: 14, 2: 11, 3: 18, 4: 10, 5: 15, 6: 15, 7: 11, 8: 16, 9: 54, 10: 12, 11: 30}
+    for col_idx, width in col_widths.items():
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
 
-        c_headers = ["排名", "供热单位", "月末累计净投诉(件)", "供暖收费面积(万㎡)", "服务投诉率(件/万㎡)", "排名基础分", "红黑榜状态", "投诉最终计分"]
-        ws.row_dimensions[cur_row].height = 22
-        for c_idx, h in enumerate(c_headers, start=1):
-            cell = ws.cell(row=cur_row, column=c_idx, value=h)
-            cell.font = _FONT_TH
-            cell.fill = _FILL_HEADER
+    _configure_print_sheet(
+        ws,
+        fit_to_height=0,
+        repeat_rows="1:4",
+        footer_title=f"{month_label} 供暖期指标竞赛 · 计算过程明细",
+    )
+
+    return indicator_coord_map, subtotal_coord_map
+
+
+def _build_complaint_appendix_sheet(
+    wb: openpyxl.Workbook,
+    month_label: str,
+    complaint_rows: List[Dict[str, Any]],
+    now_str: str,
+) -> None:
+    """独立子工作表：供热单位服务投诉率横向排名依据（适合 A4 横向单页打印）。"""
+    if not complaint_rows:
+        return
+    ws = wb.create_sheet(title="投诉率排名依据")
+    ws.views.sheetView[0].showGridLines = True
+
+    ws.merge_cells("A1:H1")
+    ws["A1"] = f"{month_label} 供热单位服务投诉率横向排名依据"
+    ws["A1"].font = _FONT_TITLE
+    ws["A1"].alignment = _ALIGN_CENTER
+    ws.row_dimensions[1].height = 28
+
+    ws.merge_cells("A2:H2")
+    ws["A2"] = f"参评范围：5 家直供管网供热单位   |   规则：投诉率升序第1名得20分，每降1名扣2分（红榜+5分，黑榜一票否决）   |   导出：{now_str}"
+    ws["A2"].font = _FONT_SUBTITLE
+    ws["A2"].alignment = _ALIGN_CENTER
+    ws.row_dimensions[2].height = 20
+
+    ws.merge_cells("A3:H3")
+    ws["A3"] = "着色说明：浅琥珀色底纹表示“服务投诉率”实际值经过人工调整修正。"
+    ws["A3"].font = _FONT_MANUAL_TAG
+    ws["A3"].fill = _FILL_MANUAL
+    ws["A3"].alignment = _ALIGN_CENTER
+    ws.row_dimensions[3].height = 18
+
+    c_headers = ["排名", "供热单位", "月末累计净投诉(件)", "供暖收费面积(万㎡)", "服务投诉率(件/万㎡)", "排名基础分", "红黑榜状态", "投诉最终计分"]
+    ws.row_dimensions[4].height = 24
+    for c_idx, h in enumerate(c_headers, start=1):
+        cell = ws.cell(row=4, column=c_idx, value=h)
+        cell.font = _FONT_TH
+        cell.fill = _FILL_HEADER
+        cell.border = _BORDER_ALL
+        cell.alignment = _ALIGN_CENTER
+
+    cur_row = 5
+    for cr in complaint_rows:
+        rb_text = "黑榜(否决)" if cr["isBlackListed"] else ("红榜(+5)" if cr["isRedListed"] else "无")
+        c_vals = [
+            cr["rank"],
+            cr["name"],
+            cr["complaintCount"],
+            cr["heatingArea"],
+            cr["actualValue"],
+            cr["baseScore"],
+            rb_text,
+            cr["finalScore"],
+        ]
+        ws.row_dimensions[cur_row].height = 24
+        for c_idx, val in enumerate(c_vals, start=1):
+            cell = ws.cell(row=cur_row, column=c_idx, value=val)
+            cell.font = _FONT_TD_BOLD if c_idx in (1, 8) else _FONT_TD
             cell.border = _BORDER_ALL
-            cell.alignment = _ALIGN_CENTER
+            if cr.get("isManualActual") and c_idx == 5:
+                cell.fill = _FILL_MANUAL
+                cell.font = _FONT_TD_MANUAL
+            cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 7) else _ALIGN_RIGHT
+            if c_idx == 3 and isinstance(val, (int, float)):
+                cell.number_format = "#,##0"
+            elif c_idx == 4 and isinstance(val, (int, float)):
+                cell.number_format = "#,##0.00"
+            elif c_idx == 5 and isinstance(val, (int, float)):
+                cell.number_format = "0.0000"
+            elif c_idx in (6, 8) and isinstance(val, (int, float)):
+                cell.number_format = "0.00"
         cur_row += 1
 
-        for cr in complaint_rows:
-            rb_text = "黑榜(否决)" if cr["isBlackListed"] else ("红榜(+5)" if cr["isRedListed"] else "无")
-            c_vals = [
-                cr["rank"],
-                cr["name"],
-                cr["complaintCount"],
-                cr["heatingArea"],
-                cr["actualValue"],
-                cr["baseScore"],
-                rb_text,
-                cr["finalScore"],
-            ]
-            ws.row_dimensions[cur_row].height = 20
-            for c_idx, val in enumerate(c_vals, start=1):
-                cell = ws.cell(row=cur_row, column=c_idx, value=val)
-                cell.font = _FONT_TD_BOLD if c_idx in (1, 8) else _FONT_TD
-                cell.border = _BORDER_ALL
-                if cr.get("isManualActual") and c_idx == 5:
-                    cell.fill = _FILL_MANUAL
-                    cell.font = _FONT_TD_MANUAL
-                cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 7) else _ALIGN_RIGHT
-                if c_idx == 3 and isinstance(val, (int, float)):
-                    cell.number_format = "#,##0"
-                elif c_idx == 4 and isinstance(val, (int, float)):
-                    cell.number_format = "#,##0.00"
-                elif c_idx == 5 and isinstance(val, (int, float)):
-                    cell.number_format = "0.0000"
-                elif c_idx in (6, 8) and isinstance(val, (int, float)):
-                    cell.number_format = "0.00"
-            cur_row += 1
+    col_widths = {1: 9, 2: 16, 3: 20, 4: 20, 5: 20, 6: 14, 7: 16, 8: 15}
+    for col_idx, width in col_widths.items():
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
 
-    # 底部附表二：各单位手动填报额外嘉奖明细（含 7 家竞赛单位及其他手动输入单位）
-    extra_rows: List[Tuple[str, str, float, str]] = []
+    _configure_print_sheet(
+        ws,
+        fit_to_height=1,
+        repeat_rows="1:4",
+        footer_title=f"{month_label} 供暖期指标竞赛 · 投诉率排名依据",
+    )
+
+
+def _build_extra_rewards_appendix_sheet(
+    wb: openpyxl.Workbook,
+    month_label: str,
+    units_data: List[Dict[str, Any]],
+    custom_extra_items: Optional[List[Dict[str, Any]]],
+    now_str: str,
+) -> None:
+    """独立子工作表：各单位额外嘉奖项目及金额明细（含未批准记录留痕与动态行高自适应打印）。"""
+    extra_rows: List[Tuple[str, str, float, str, str, bool]] = []
     for unit_code in STANDARD_UNIT_ORDER:
         unit_obj = next((u for u in units_data if str(u.get("code") or "") == unit_code), None)
         if not unit_obj:
@@ -703,68 +832,117 @@ def _build_detail_sheet(
         u_name = str(unit_obj.get("name") or unit_code)
         _, items = _get_unit_extra_rewards(unit_obj)
         for item in items:
-            extra_rows.append((u_name, item["title"], item["amount"], item["remark"]))
+            extra_rows.append(
+                (u_name, item["title"], item["amount"], item.get("reason") or "", item["remark"], bool(item.get("approved", True)))
+            )
     for c_item in custom_extra_items or []:
-        extra_rows.append((c_item["unitName"], c_item["title"], c_item["amount"], c_item["remark"]))
+        extra_rows.append(
+            (c_item["unitName"], c_item["title"], c_item["amount"], c_item.get("reason") or "", c_item["remark"], bool(c_item.get("approved", True)))
+        )
 
-    if extra_rows:
+    if not extra_rows:
+        return
+
+    ws = wb.create_sheet(title="额外嘉奖明细")
+    ws.views.sheetView[0].showGridLines = True
+
+    ws.merge_cells("A1:G1")
+    ws["A1"] = f"{month_label} 各单位额外嘉奖项目及金额明细表"
+    ws["A1"].font = _FONT_TITLE
+    ws["A1"].alignment = _ALIGN_CENTER
+    ws.row_dimensions[1].height = 28
+
+    ws.merge_cells("A2:G2")
+    ws["A2"] = f"口径说明：保留全部申报记录；未批准项核定金额计 0 元（不计入兑现汇总）   |   导出：{now_str}"
+    ws["A2"].font = _FONT_SUBTITLE
+    ws["A2"].alignment = _ALIGN_CENTER
+    ws.row_dimensions[2].height = 20
+
+    e_headers = ["序号", "参评单位", "嘉奖项目名称", "核定金额(元)", "审批状态", "嘉奖申请理由及内容", "备注 / 认定依据"]
+    ws.row_dimensions[4].height = 24
+    for c_idx, h in enumerate(e_headers, start=1):
+        cell = ws.cell(row=4, column=c_idx, value=h)
+        cell.font = _FONT_TH
+        cell.fill = _FILL_HEADER
+        cell.border = _BORDER_ALL
+        cell.alignment = _ALIGN_CENTER
+
+    cur_row = 5
+    extra_start_row = cur_row
+    approved_extra_count = 0
+    for idx_e, (u_name, title, amt, reason, remark, is_approved) in enumerate(extra_rows, start=1):
+        if is_approved:
+            approved_extra_count += 1
+            disp_title = title
+            disp_amt = _normalize_excel_money(amt)
+            status_str = "已批准"
+            disp_remark = remark or "-"
+        else:
+            amt_txt = f"{amt:,.0f}" if amt == int(amt) else f"{amt:,.2f}"
+            disp_title = f"【未批准】{title}"
+            disp_amt = 0
+            status_str = "未批准"
+            disp_remark = f"未批准（原申报 ¥{amt_txt}）" + (f" · {remark}" if remark else "")
+
+        max_lines = max(
+            _estimate_wrapped_lines(disp_title, 22),
+            _estimate_wrapped_lines(reason, 56),
+            _estimate_wrapped_lines(disp_remark, 22),
+        )
+        ws.row_dimensions[cur_row].height = max(24, max_lines * 16 + 8)
+        row_vals = [idx_e, u_name, disp_title, disp_amt, status_str, reason or "-", disp_remark]
+        row_font = _FONT_TD if is_approved else _FONT_TD_MUTED
+        for c_idx, val in enumerate(row_vals, start=1):
+            cell = ws.cell(row=cur_row, column=c_idx, value=val)
+            cell.font = _FONT_TD_BOLD if (is_approved and c_idx == 4) else (_FONT_TD_GREEN if (is_approved and c_idx == 5) else row_font)
+            cell.border = _BORDER_ALL
+            if c_idx in (1, 2, 5):
+                cell.alignment = _ALIGN_CENTER
+            elif c_idx == 4:
+                cell.alignment = _ALIGN_RIGHT
+                cell.number_format = "#,##0" if disp_amt == int(disp_amt) else "#,##0.00"
+            else:
+                cell.alignment = _ALIGN_LEFT
         cur_row += 1
-        ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=8)
-        ws.cell(row=cur_row, column=1, value="附表二：各单位额外嘉奖项目及金额明细（手动认定）")
-        ws.cell(row=cur_row, column=1).font = _FONT_TH
-        ws.cell(row=cur_row, column=1).alignment = _ALIGN_LEFT
-        ws.row_dimensions[cur_row].height = 22
-        cur_row += 1
 
-        e_headers = ["序号", "参评单位", "嘉奖项目名称", "嘉奖金额(元)", "备注 / 认定依据"]
-        ws.row_dimensions[cur_row].height = 22
-        ws.merge_cells(start_row=cur_row, start_column=3, end_row=cur_row, end_column=4)
-        ws.merge_cells(start_row=cur_row, start_column=6, end_row=cur_row, end_column=8)
-        e_col_positions = [1, 2, 3, 5, 6]
-        for h_idx, h in enumerate(e_headers):
-            c_idx = e_col_positions[h_idx]
-            cell = ws.cell(row=cur_row, column=c_idx, value=h)
-            cell.font = _FONT_TH
-            cell.fill = _FILL_HEADER
-            cell.alignment = _ALIGN_CENTER
-        _style_range(ws, 1, cur_row, 8, cur_row, font=_FONT_TH, fill=_FILL_HEADER, border=_BORDER_ALL, alignment=_ALIGN_CENTER)
-        cur_row += 1
+    extra_end_row = cur_row - 1
+    ws.row_dimensions[cur_row].height = 24
+    ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=3)
+    ws.merge_cells(start_row=cur_row, start_column=5, end_row=cur_row, end_column=7)
+    ws.cell(row=cur_row, column=1, value="核定额外嘉奖合计")
+    ws.cell(row=cur_row, column=4, value=f"=SUM(D{extra_start_row}:D{extra_end_row})")
+    unapproved_extra_count = len(extra_rows) - approved_extra_count
+    summary_label = (
+        f"共申报 {len(extra_rows)} 项，已批准计入 {approved_extra_count} 项（未批准 {unapproved_extra_count} 项不计入）"
+        if unapproved_extra_count > 0
+        else f"共 {len(extra_rows)} 项额外嘉奖"
+    )
+    ws.cell(row=cur_row, column=5, value=summary_label)
+    _style_range(ws, 1, cur_row, 7, cur_row, font=_FONT_TD_BOLD, fill=_FILL_SUBTOTAL, border=_BORDER_ALL)
+    ws.cell(row=cur_row, column=1).alignment = _ALIGN_CENTER
+    ws.cell(row=cur_row, column=4).alignment = _ALIGN_RIGHT
+    ws.cell(row=cur_row, column=4).number_format = "#,##0"
+    ws.cell(row=cur_row, column=5).alignment = _ALIGN_LEFT
 
-        extra_start_row = cur_row
-        for idx_e, (u_name, title, amt, remark) in enumerate(extra_rows, start=1):
-            ws.row_dimensions[cur_row].height = 20
-            ws.merge_cells(start_row=cur_row, start_column=3, end_row=cur_row, end_column=4)
-            ws.merge_cells(start_row=cur_row, start_column=6, end_row=cur_row, end_column=8)
-            ws.cell(row=cur_row, column=1, value=idx_e)
-            ws.cell(row=cur_row, column=2, value=u_name)
-            ws.cell(row=cur_row, column=3, value=title)
-            ws.cell(row=cur_row, column=5, value=_normalize_excel_money(amt))
-            ws.cell(row=cur_row, column=6, value=remark or "-")
-            _style_range(ws, 1, cur_row, 8, cur_row, font=_FONT_TD, border=_BORDER_ALL)
-            ws.cell(row=cur_row, column=1).alignment = _ALIGN_CENTER
-            ws.cell(row=cur_row, column=2).alignment = _ALIGN_CENTER
-            ws.cell(row=cur_row, column=3).alignment = _ALIGN_LEFT
-            ws.cell(row=cur_row, column=5).alignment = _ALIGN_RIGHT
-            ws.cell(row=cur_row, column=5).font = _FONT_TD_BOLD
-            ws.cell(row=cur_row, column=5).number_format = "#,##0" if amt == int(amt) else "#,##0.00"
-            ws.cell(row=cur_row, column=6).alignment = _ALIGN_LEFT
-            cur_row += 1
+    col_widths = {1: 7, 2: 15, 3: 24, 4: 14, 5: 11, 6: 58, 7: 24}
+    for col_idx, width in col_widths.items():
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
 
-        extra_end_row = cur_row - 1
-        ws.row_dimensions[cur_row].height = 22
-        ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=4)
-        ws.merge_cells(start_row=cur_row, start_column=6, end_row=cur_row, end_column=8)
-        ws.cell(row=cur_row, column=1, value="额外嘉奖合计")
-        ws.cell(row=cur_row, column=5, value=f"=SUM(E{extra_start_row}:E{extra_end_row})")
-        ws.cell(row=cur_row, column=6, value=f"共 {len(extra_rows)} 项额外嘉奖")
-        _style_range(ws, 1, cur_row, 8, cur_row, font=_FONT_TD_BOLD, fill=_FILL_SUBTOTAL, border=_BORDER_ALL)
-        ws.cell(row=cur_row, column=1).alignment = _ALIGN_CENTER
-        ws.cell(row=cur_row, column=5).alignment = _ALIGN_RIGHT
-        ws.cell(row=cur_row, column=5).number_format = "#,##0"
-        ws.cell(row=cur_row, column=6).alignment = _ALIGN_LEFT
-        cur_row += 1
+    _configure_print_sheet(
+        ws,
+        fit_to_height=0,
+        repeat_rows="1:4",
+        footer_title=f"{month_label} 供暖期指标竞赛 · 额外嘉奖明细",
+    )
 
-    # 底部附表三：各单位安全考核台账明细（非停 / 安全文明生产 / 安全环保事故）
+
+def _build_safety_appendix_sheet(
+    wb: openpyxl.Workbook,
+    month_label: str,
+    units_data: List[Dict[str, Any]],
+    now_str: str,
+) -> None:
+    """独立子工作表：各单位安全考核台账明细（非停 / 安全文明生产 / 安全环保事故）。"""
     safety_cat_meta = {
         "shutdown": ("非计划停炉停机", "-5分/次"),
         "civic": ("安全文明生产", "-1分/条"),
@@ -781,56 +959,55 @@ def _build_detail_sheet(
             cat_label, impact_label = safety_cat_meta.get(s_item["category"], ("安全文明生产", "-1分/条"))
             safety_rows.append((u_name, cat_label, impact_label, s_item["description"] or "-"))
 
-    if safety_rows:
-        cur_row += 1
-        ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=9)
-        ws.cell(row=cur_row, column=1, value="附表三：各单位安全考核台账明细（非停 / 安全文明生产 / 安全环保事故）")
-        ws.cell(row=cur_row, column=1).font = _FONT_TH
-        ws.cell(row=cur_row, column=1).alignment = _ALIGN_LEFT
-        ws.row_dimensions[cur_row].height = 22
+    if not safety_rows:
+        return
+
+    ws = wb.create_sheet(title="安全考核台账明细")
+    ws.views.sheetView[0].showGridLines = True
+
+    ws.merge_cells("A1:E1")
+    ws["A1"] = f"{month_label} 各单位安全考核台账明细表"
+    ws["A1"].font = _FONT_TITLE
+    ws["A1"].alignment = _ALIGN_CENTER
+    ws.row_dimensions[1].height = 28
+
+    ws.merge_cells("A2:E2")
+    ws["A2"] = f"统计范畴：非计划停炉停机 / 安全文明生产 / 安全环保事故   |   导出：{now_str}"
+    ws["A2"].font = _FONT_SUBTITLE
+    ws["A2"].alignment = _ALIGN_CENTER
+    ws.row_dimensions[2].height = 20
+
+    s_headers = ["序号", "参评单位", "考核分类", "扣分 / 影响", "情况说明 / 问题描述"]
+    ws.row_dimensions[4].height = 24
+    for c_idx, h in enumerate(s_headers, start=1):
+        cell = ws.cell(row=4, column=c_idx, value=h)
+        cell.font = _FONT_TH
+        cell.fill = _FILL_HEADER
+        cell.border = _BORDER_ALL
+        cell.alignment = _ALIGN_CENTER
+
+    cur_row = 5
+    for idx_s, (u_name, cat_label, impact_label, desc_text) in enumerate(safety_rows, start=1):
+        line_cnt = max(1, _estimate_wrapped_lines(desc_text, 64))
+        ws.row_dimensions[cur_row].height = max(22, line_cnt * 16 + 6)
+        row_vals = [idx_s, u_name, cat_label, impact_label, desc_text]
+        for c_idx, val in enumerate(row_vals, start=1):
+            cell = ws.cell(row=cur_row, column=c_idx, value=val)
+            cell.font = _FONT_TD_RED if (impact_label == "一票否决" and c_idx == 4) else _FONT_TD
+            cell.border = _BORDER_ALL
+            cell.alignment = _ALIGN_CENTER if c_idx <= 4 else _ALIGN_LEFT
         cur_row += 1
 
-        s_headers = ["序号", "参评单位", "考核分类", "扣分 / 影响", "情况说明 / 问题描述"]
-        ws.row_dimensions[cur_row].height = 22
-        ws.merge_cells(start_row=cur_row, start_column=3, end_row=cur_row, end_column=4)
-        ws.merge_cells(start_row=cur_row, start_column=6, end_row=cur_row, end_column=9)
-        s_col_positions = [1, 2, 3, 5, 6]
-        for h_idx, h in enumerate(s_headers):
-            c_idx = s_col_positions[h_idx]
-            ws.cell(row=cur_row, column=c_idx, value=h)
-        _style_range(ws, 1, cur_row, 9, cur_row, font=_FONT_TH, fill=_FILL_HEADER, border=_BORDER_ALL, alignment=_ALIGN_CENTER)
-        cur_row += 1
-
-        for idx_s, (u_name, cat_label, impact_label, desc_text) in enumerate(safety_rows, start=1):
-            ws.row_dimensions[cur_row].height = 20
-            ws.merge_cells(start_row=cur_row, start_column=3, end_row=cur_row, end_column=4)
-            ws.merge_cells(start_row=cur_row, start_column=6, end_row=cur_row, end_column=9)
-            ws.cell(row=cur_row, column=1, value=idx_s)
-            ws.cell(row=cur_row, column=2, value=u_name)
-            ws.cell(row=cur_row, column=3, value=cat_label)
-            ws.cell(row=cur_row, column=5, value=impact_label)
-            ws.cell(row=cur_row, column=6, value=desc_text)
-            _style_range(ws, 1, cur_row, 9, cur_row, font=_FONT_TD, border=_BORDER_ALL)
-            ws.cell(row=cur_row, column=1).alignment = _ALIGN_CENTER
-            ws.cell(row=cur_row, column=2).alignment = _ALIGN_CENTER
-            ws.cell(row=cur_row, column=3).alignment = _ALIGN_CENTER
-            ws.cell(row=cur_row, column=5).alignment = _ALIGN_CENTER
-            if impact_label == "一票否决":
-                ws.cell(row=cur_row, column=5).font = _FONT_TD_RED
-            ws.cell(row=cur_row, column=6).alignment = _ALIGN_LEFT
-            cur_row += 1
-
-    col_widths = {1: 14, 2: 11, 3: 18, 4: 10, 5: 15, 6: 15, 7: 11, 8: 16, 9: 54, 10: 12, 11: 30}
+    col_widths = {1: 8, 2: 15, 3: 18, 4: 15, 5: 68}
     for col_idx, width in col_widths.items():
         ws.column_dimensions[get_column_letter(col_idx)].width = width
 
-    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
-    ws.page_setup.paperSize = ws.PAPERSIZE_A4
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
-    ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 0
-
-    return indicator_coord_map, subtotal_coord_map
+    _configure_print_sheet(
+        ws,
+        fit_to_height=0,
+        repeat_rows="1:4",
+        footer_title=f"{month_label} 供暖期指标竞赛 · 安全考核台账明细",
+    )
 
 
 def _build_matrix_sheet(
@@ -989,11 +1166,11 @@ def _build_matrix_sheet(
         ws.column_dimensions[get_column_letter(2 + idx * 2)].width = 13.5
         ws.column_dimensions[get_column_letter(3 + idx * 2)].width = 8.5
 
-    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
-    ws.page_setup.paperSize = ws.PAPERSIZE_A4
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
-    ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 1
+    _configure_print_sheet(
+        ws,
+        fit_to_height=1,
+        footer_title=f"{month_label} 供暖期指标竞赛 · 指标得分矩阵",
+    )
 
     return matrix_total_coord
 
@@ -1048,8 +1225,9 @@ def _build_summary_sheet(
         eligible = bool(unit.get("eligible", True))
         disq_reason = str(unit.get("disqualifyReason") or "取消资格")
         extra_total, extra_items = _get_unit_extra_rewards(unit)
-        if extra_items:
-            desc_parts = [f"{it['title']} ¥{it['amount']:,.0f}" if it['amount'] == int(it['amount']) else f"{it['title']} ¥{it['amount']:,.2f}" for it in extra_items]
+        approved_items = [it for it in extra_items if it.get("approved", True)]
+        if approved_items:
+            desc_parts = [f"{it['title']} ¥{it['amount']:,.0f}" if it['amount'] == int(it['amount']) else f"{it['title']} ¥{it['amount']:,.2f}" for it in approved_items]
             extra_summary_notes.append(f"{u_name}（{'、'.join(desc_parts)}）")
         elif extra_total != 0:
             extra_summary_notes.append(f"{u_name}（¥{extra_total:,.0f}）")
@@ -1090,10 +1268,12 @@ def _build_summary_sheet(
             elif c_idx == 4:
                 cell.number_format = "0.00"
 
-    # 按自定义单位名称归并其他单位额外嘉奖
+    # 按自定义单位名称归并其他单位已批准额外嘉奖
     custom_unit_groups: List[Tuple[str, float, List[Dict[str, Any]]]] = []
     group_map: Dict[str, int] = {}
     for c_item in custom_extra_items or []:
+        if not c_item.get("approved", True):
+            continue
         u_name = c_item["unitName"]
         if u_name not in group_map:
             group_map[u_name] = len(custom_unit_groups)
@@ -1168,29 +1348,27 @@ def _build_summary_sheet(
 
     if extra_summary_notes:
         note_row3 = note_row2 + 1
+        note3_text = f"3. 本期额外嘉奖项目：{'；'.join(extra_summary_notes)}（详见《额外嘉奖明细》）。"
         ws.merge_cells(start_row=note_row3, start_column=1, end_row=note_row3, end_column=8)
-        ws.cell(
-            row=note_row3,
-            column=1,
-            value=f"3. 本期额外嘉奖项目：{'；'.join(extra_summary_notes)}（详见《计算过程明细》附表二）。",
-        )
+        ws.cell(row=note_row3, column=1, value=note3_text)
         ws.cell(row=note_row3, column=1).font = _FONT_TD_MUTED
         ws.cell(row=note_row3, column=1).alignment = _ALIGN_LEFT
+        ws.row_dimensions[note_row3].height = max(18, _estimate_wrapped_lines(note3_text, 105) * 15)
 
     col_widths = {1: 8, 2: 15, 3: 13, 4: 13, 5: 19, 6: 13, 7: 14, 8: 28}
     for col_idx, width in col_widths.items():
         ws.column_dimensions[get_column_letter(col_idx)].width = width
 
-    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
-    ws.page_setup.paperSize = ws.PAPERSIZE_A4
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
-    ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 1
+    _configure_print_sheet(
+        ws,
+        fit_to_height=1,
+        footer_title=f"{month_label} 供暖期指标竞赛 · 考评兑现汇总",
+    )
 
 
 def generate_competition_excel(payload: Dict[str, Any]) -> Tuple[bytes, str]:
     """
-    生成供暖期指标竞赛 3-Sheet Excel 工作簿字节流及建议文件名。
+    生成供暖期指标竞赛多工作表 Excel 工作簿字节流及建议文件名。
     """
     month = str(payload.get("month") or "").strip()
     month_label = str(payload.get("month_label") or month or "当期").strip()
@@ -1202,12 +1380,12 @@ def generate_competition_excel(payload: Dict[str, Any]) -> Tuple[bytes, str]:
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
     wb = openpyxl.Workbook()
-    # 移除默认的空白 Sheet，后面按序插入 3 张正式表
+    # 移除默认的空白 Sheet，后面按序生成各正式工作表与独立附件子工作表
     wb.remove(wb.active)
 
     complaint_rows = _build_complaint_ranking(units_data)
 
-    # 先构建第 3 张明细表拿到精确单元格坐标，再构建矩阵表（插到 index=0），最后构建兑现汇总表（插到 index=0）
+    # 先构建《计算过程明细》拿到精确单元格坐标，再追加各独立附件子表，最后把《指标得分矩阵》《考评兑现汇总》插到最前面
     indicator_coord_map, _ = _build_detail_sheet(
         wb=wb,
         month_label=month_label,
@@ -1216,6 +1394,25 @@ def generate_competition_excel(payload: Dict[str, Any]) -> Tuple[bytes, str]:
         complaint_rows=complaint_rows,
         now_str=now_str,
         custom_extra_items=custom_extra_items,
+    )
+    _build_complaint_appendix_sheet(
+        wb=wb,
+        month_label=month_label,
+        complaint_rows=complaint_rows,
+        now_str=now_str,
+    )
+    _build_extra_rewards_appendix_sheet(
+        wb=wb,
+        month_label=month_label,
+        units_data=units_data,
+        custom_extra_items=custom_extra_items,
+        now_str=now_str,
+    )
+    _build_safety_appendix_sheet(
+        wb=wb,
+        month_label=month_label,
+        units_data=units_data,
+        now_str=now_str,
     )
     matrix_total_coord = _build_matrix_sheet(
         wb=wb,

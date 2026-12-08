@@ -229,6 +229,7 @@
           </div>
           <div class="result-header-actions">
             <button
+              v-if="canExtractXlsx"
               class="btn ghost"
               type="button"
               :disabled="!resultUnitKeys.length || queryLoading"
@@ -731,6 +732,7 @@ const loading = ref(false)
 const errorMessage = ref('')
 const schema = ref(null)
 const canConfigureAiSettings = computed(() => auth.canManageAiSettingsFor(projectKey.value))
+const canExtractXlsx = computed(() => auth.canExtractXlsxFor(projectKey.value || 'daily_report_25_26'))
 const aiSchemaFlags = computed(() => schema.value?.ai_report_flags || {})
 const chatBubbleOverride = ref(null)
 const showChatBubble = computed(() => {
@@ -2747,6 +2749,7 @@ function buildTimelineGrid(rows) {
 }
 
 function downloadExcel() {
+  if (!canExtractXlsx.value) return
   if (!resultUnitKeys.value.length) return
   exportAnalysisExcelFile(resultUnitKeys.value, unitResults.value, {
     analysisMode: analysisMode.value,

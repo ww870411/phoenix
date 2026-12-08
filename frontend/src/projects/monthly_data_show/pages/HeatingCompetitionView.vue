@@ -68,6 +68,7 @@
               <span v-if="!isFetchingAuto" class="fetch-badge-live">月报+日报</span>
             </button>
             <button
+              v-if="canExtractXlsx"
               type="button"
               class="btn-hero btn-export"
               title="导出含考评兑现汇总、指标得分矩阵、计算过程明细的 3-Sheet Excel 汇报文件"
@@ -716,7 +717,7 @@
                     <span class="sst-name">生产能耗与运营指标（权重合计 {{ getOperationalIndicators(unit).reduce((s, i) => s + (i.weight || 0), 0) }} 分）</span>
                   </div>
                   <div class="sst-hint-group">
-                    <span class="sst-hint">悬停计划值、实际完成值或测算得分可浮现“修改”按钮（支持填写理由与随时还原）</span>
+                    <span class="sst-hint">悬停计划值、实际完成值或测算得分可浮现“修改”按钮（支持填写理由与随时还原；台账及投诉率指标请前往对应专项页维护）</span>
                     <span class="sst-manual-legend" title="通过“修改”按钮修正的计划值、完成值或得分将高亮着色，二次自动取数时自动保留">
                       <span class="manual-swatch"></span>
                       <span>琥珀色着色 = 已人工修正（可随时还原）</span>
@@ -790,7 +791,7 @@
                             <span v-if="ind.calcType === 'complaint_rank'" class="ind-fixed-tag">横向排名</span>
                           </div>
                         </td>
-                        <!-- 实际完成值（非停由安全考核台账只读联动，其余无上下箭头、悬浮浮现修改按钮） -->
+                        <!-- 实际完成值（非停由安全考核台账只读联动、投诉率由投诉率排名页只读联动，其余悬浮浮现修改按钮） -->
                         <td>
                           <div
                             v-if="ind.calcType === 'shutdown'"
@@ -803,6 +804,27 @@
                               class="btn-goto-ledger"
                               @click="goToSafetyLedger(unit.code)"
                             >台账 ✍️</button>
+                          </div>
+                          <div
+                            v-else-if="ind.calcType === 'complaint_rank'"
+                            class="ind-locked-ledger-cell ind-locked-complaint-cell"
+                            :class="{ 'ind-manual-cell': ind.isManualActual }"
+                            :title="ind.isManualActual ? `${getManualTooltip(ind)}；点击前往“投诉率排名”标签页修改或还原` : '服务投诉率由“投诉率排名”标签页统一核定，点击可跳转修改'"
+                            @click="goToComplaintsTab"
+                          >
+                            <span
+                              class="locked-val font-mono font-bold"
+                              :class="{ 'is-empty': isBlankMetric(ind.actualValue) }"
+                            >
+                              {{ isBlankMetric(ind.actualValue) ? '待出数' : formatMetricValue(ind.actualValue, ind) }}
+                            </span>
+                            <div class="ind-hover-actions">
+                              <button
+                                type="button"
+                                class="btn-goto-ledger btn-goto-ledger-complaint"
+                                @click.stop="goToComplaintsTab"
+                              >排名页 ✍️</button>
+                            </div>
                           </div>
                           <div
                             v-else
@@ -841,13 +863,23 @@
                           {{ getIndicatorRuleSummary(ind, unit) }}
                         </td>
                         <td class="text-center">
-                          <span
-                            v-if="ind.calcType === 'shutdown'"
-                            class="ind-score-badge font-mono"
-                            :class="(ind.score ?? 0) >= (ind.weight ?? 0) ? 'score-win' : 'score-loss'"
-                          >
-                            {{ (ind.score ?? 0).toFixed(2) }} 分
-                          </span>
+                          <template v-if="ind.calcType === 'shutdown' || ind.calcType === 'complaint_rank'">
+                            <span
+                              v-if="ind.score === null || ind.score === undefined"
+                              class="ind-score-badge score-pending font-mono"
+                              :title="ind.calcType === 'complaint_rank' ? '由“投诉率排名”标签页统一核定，不允许在此直接修改' : '由“安全考核台账”自动计算，不允许在此直接修改'"
+                            >
+                              待出数
+                            </span>
+                            <span
+                              v-else
+                              class="ind-score-badge font-mono"
+                              :class="ind.isManualScore ? 'score-manual' : ((ind.score ?? 0) >= (ind.weight ?? 0) ? 'score-win' : 'score-loss')"
+                              :title="ind.calcType === 'complaint_rank' ? (ind.isManualScore ? `${getScoreManualTooltip(ind)}；如需调整请前往“投诉率排名”标签页` : '由“投诉率排名”标签页统一核定，不允许在此直接修改') : '由“安全考核台账”自动计算，不允许在此直接修改'"
+                            >
+                              {{ (ind.score ?? 0).toFixed(2) }} 分
+                            </span>
+                          </template>
                           <div
                             v-else
                             class="ind-score-cell-wrap"
@@ -1334,8 +1366,15 @@
             <div class="tch-left">
               <h4>📢 各单位服务投诉率实际完成值与横向排名对照表</h4>
               <span class="sub-hint">
-                * 考评规则：考核万平米民心网有效投诉件数量（件/万㎡），从小到大横向排名，第 1 名得满分 20 分，每降 1 名扣 2 分；<strong>本页同时作为供暖民心网红、黑榜的唯一填报认定入口</strong>（测算台仅只读联动展示）
+                * 考评规则：考核万平米民心网有效投诉件数量（件/万㎡），从小到大横向排名，第 1 名得满分 20 分，每降 1 名扣 2 分；<strong>本页作为服务投诉率数值、最终得分及民心网红、黑榜的唯一核定调整入口</strong>（测算台仅只读联动展示）
               </span>
+              <div class="sst-hint-group" style="margin-top: 0.35rem;">
+                <span class="sst-hint">悬停或点击“投诉率实际完成值”或“最终计入得分”可浮现“修改”按钮（支持填写理由、原值留痕与随时还原）</span>
+                <span class="sst-manual-legend" title="通过“修改”按钮修正的投诉率或最终得分将高亮着色，二次自动取数时自动保留">
+                  <span class="manual-swatch"></span>
+                  <span>琥珀色着色 = 已人工修正（可随时还原）</span>
+                </span>
+              </div>
             </div>
             <div class="tch-right-controls">
               <span class="formula-chip">计分公式：第 1 名得 20 分，每降 1 名扣 2 分</span>
@@ -1365,7 +1404,7 @@
                   :class="{
                     'tr-gold': item.rank === 1,
                     'tr-blacklisted': item.isBlackListed,
-                    'tr-manual-actual': item.rawItem?.isManualActual,
+                    'tr-manual-actual': item.rawItem?.isManualActual || item.rawItem?.isManualScore,
                   }"
                 >
                   <!-- 排名 -->
@@ -1382,37 +1421,41 @@
                       <span class="unc-name font-bold">{{ item.unitName }}</span>
                       <span v-if="item.rank === 1" class="best-badge">全网最优</span>
                       <span
-                        v-if="item.rawItem?.isManualActual"
+                        v-if="item.rawItem?.isManualActual || item.rawItem?.isManualScore"
                         class="ind-manual-tag"
-                        :title="getManualTooltip(item.rawItem)"
+                        :title="getIndicatorModifySummary(item.rawItem) || (item.rawItem?.isManualActual ? getManualTooltip(item.rawItem) : getScoreManualTooltip(item.rawItem))"
                       >人工调整</span>
                     </div>
                   </td>
 
-                  <!-- 投诉率实际完成值（支持编辑，手工调整着色标记） -->
+                  <!-- 投诉率实际完成值（统一弹窗修改 + 原值留痕 + 随时还原） -->
                   <td>
                     <div
-                      class="ind-input-cell c-input-cell"
-                      :class="{ 'ind-manual-cell': item.rawItem?.isManualActual }"
-                      :title="item.rawItem?.isManualActual ? getManualTooltip(item.rawItem) : ''"
+                      class="ind-display-cell c-display-cell"
+                      :class="{ 'ind-manual-cell': item.rawItem?.isManualActual, 'is-final-locked': isFinalLocked }"
+                      :title="isFinalLocked ? '本月已发布定稿锁定，解除定稿后可修改' : (item.rawItem?.isManualActual ? getManualTooltip(item.rawItem) : '点击或悬停右侧“修改”按钮修正投诉率')"
+                      @click="openIndicatorEditModal(item.rawUnit, item.rawItem, 'actual')"
                     >
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        class="ind-input"
-                        :disabled="isFinalLocked"
-                        v-model.number="item.rawItem.actualValue"
-                        placeholder="实际投诉率"
-                        @input="onActualValueInput(item.rawItem)"
-                      />
-                      <button
-                        v-if="!isFinalLocked && item.rawItem?.isManualActual"
-                        type="button"
-                        class="manual-reset-btn"
-                        :title="getRestoreTooltip(item.rawItem)"
-                        @click="restoreSystemActualValue(item.rawItem)"
-                      >↺</button>
+                      <span
+                        class="ind-val-text font-mono"
+                        :class="{ 'is-empty': isBlankMetric(item.rawItem?.actualValue) }"
+                      >
+                        {{ isBlankMetric(item.rawItem?.actualValue) ? '待出数' : formatMetricValue(item.rawItem?.actualValue, item.rawItem) }}
+                      </span>
+                      <div v-if="!isFinalLocked" class="ind-hover-actions">
+                        <button
+                          type="button"
+                          class="btn-float-edit"
+                          @click.stop="openIndicatorEditModal(item.rawUnit, item.rawItem, 'actual')"
+                        >修改</button>
+                        <button
+                          v-if="item.rawItem?.isManualActual"
+                          type="button"
+                          class="manual-reset-btn"
+                          :title="getRestoreTooltip(item.rawItem)"
+                          @click.stop="restoreIndicatorField(item.rawItem, 'actual')"
+                        >↺</button>
+                      </div>
                     </div>
                   </td>
 
@@ -1455,28 +1498,62 @@
                     </div>
                   </td>
 
-                  <!-- 最终计入得分 -->
+                  <!-- 最终计入得分（支持弹窗直接修改 + 理由留痕 + 随时还原） -->
                   <td class="text-center">
-                    <span
-                      class="ind-score-badge font-mono"
-                      :class="item.finalScore >= 20 ? 'score-win' : 'score-loss'"
+                    <div
+                      class="ind-score-cell-wrap"
+                      :class="{ 'is-manual-score': item.rawItem?.isManualScore, 'is-final-locked': isFinalLocked }"
+                      :title="isFinalLocked ? '本月已发布定稿锁定，解除定稿后可修改' : (item.rawItem?.isManualScore ? getScoreManualTooltip(item.rawItem) : '点击或悬停“修改”可直接修正最终得分')"
+                      @click="openIndicatorEditModal(item.rawUnit, item.rawItem, 'score')"
                     >
-                      {{ Number(item.finalScore ?? 0).toFixed(1) }} 分
-                    </span>
+                      <span
+                        v-if="item.rawItem?.score === null || item.rawItem?.score === undefined"
+                        class="ind-score-badge score-pending font-mono"
+                      >
+                        待出数
+                      </span>
+                      <span
+                        v-else
+                        class="ind-score-badge font-mono"
+                        :class="item.rawItem?.isManualScore ? 'score-manual' : (item.finalScore >= 20 ? 'score-win' : 'score-loss')"
+                      >
+                        {{ Number(item.finalScore ?? 0).toFixed(2) }} 分
+                      </span>
+                      <div v-if="!isFinalLocked" class="ind-hover-actions ind-score-actions">
+                        <button
+                          type="button"
+                          class="btn-float-edit"
+                          @click.stop="openIndicatorEditModal(item.rawUnit, item.rawItem, 'score')"
+                        >修改</button>
+                        <button
+                          v-if="item.rawItem?.isManualScore"
+                          type="button"
+                          class="manual-reset-btn"
+                          :title="getScoreRestoreTooltip(item.rawItem)"
+                          @click.stop="restoreIndicatorField(item.rawItem, 'score')"
+                        >↺</button>
+                      </div>
+                    </div>
                   </td>
 
                   <!-- 计分明细 -->
                   <td class="text-xs text-muted">
                     <span v-if="item.isBlackListed && item.isRedListed" class="text-red font-bold">
-                      第 {{ item.rank }} 名基础分 {{ item.score }} 分 + 红榜 5 分 = {{ item.finalScore }} 分（黑榜取消当月奖金资格）
+                      第 {{ item.rank }} 名基础分 {{ item.score }} 分 + 红榜 5 分 = {{ Number(item.rawItem?.formulaScore ?? (item.score + 5)).toFixed(1) }} 分（黑榜取消当月奖金资格）
                     </span>
                     <span v-else-if="item.isBlackListed" class="text-red font-bold">
                       第 {{ item.rank }} 名基础分 {{ item.score }} 分（进入黑榜：仍计入总分，仅取消当月奖金资格）
                     </span>
                     <span v-else-if="item.isRedListed" class="text-green font-bold">
-                      第 {{ item.rank }} 名基础分 {{ item.score }} 分 + 红榜奖励 5 分 = {{ item.finalScore }} 分
+                      第 {{ item.rank }} 名基础分 {{ item.score }} 分 + 红榜奖励 5 分 = {{ Number(item.rawItem?.formulaScore ?? (item.score + 5)).toFixed(1) }} 分
                     </span>
                     <span v-else>第 {{ item.rank }} 名：基础分 {{ item.score }} 分</span>
+                    <div v-if="item.rawItem?.isManualActual && item.rawItem?.actualModifyReason" class="c-reason-note">
+                      投诉率调整理由：{{ item.rawItem.actualModifyReason }}
+                    </div>
+                    <div v-if="item.rawItem?.isManualScore" class="c-reason-note">
+                      已人工锁定得分 {{ Number(item.finalScore ?? 0).toFixed(2) }} 分{{ item.rawItem?.scoreModifyReason ? `（理由：${item.rawItem.scoreModifyReason}）` : '' }}
+                    </div>
                   </td>
 
                   <!-- 操作列 -->
@@ -1549,7 +1626,14 @@
               <div class="kpi-val font-mono">
                 {{ extraRewardUnitCount }} <span class="unit-text">家 · {{ extraRewardItemCount }} 项</span>
               </div>
-              <div class="kpi-sub">支持每家单位配置多项嘉奖</div>
+              <div class="kpi-sub">
+                <template v-if="extraRewardUnapprovedCount > 0">
+                  已批准 {{ extraRewardApprovedCount }} 项 · 未批准 {{ extraRewardUnapprovedCount }} 项（不计入奖金）
+                </template>
+                <template v-else>
+                  支持每家单位配置多项嘉奖（可勾选是否批准）
+                </template>
+              </div>
             </div>
           </div>
 
@@ -1579,7 +1663,7 @@
         <div class="extra-notice-bar">
           <span class="notice-icon">💡</span>
           <span class="notice-text">
-            <strong>填写说明：</strong>针对月度常规指标之外的专项表彰（如：创新奖励、应急抢险、专项保供嘉奖等），既可为 7 家竞赛参评单位分别录入，也可在下方<strong>「其他单位额外嘉奖」中手动输入任意单位/部门名称</strong>进行填报。系统将实时累加至“拟兑现奖金”、“结果总览”，并在保存数据库与导出 Excel 报表（《考评兑现汇总》“其他嘉奖”列及《计算过程明细》附表二）中自动体现。
+            <strong>填写说明：</strong>针对月度常规指标之外的专项表彰（如：创新奖励、应急抢险、专项保供嘉奖等），既可为 7 家竞赛参评单位分别录入，也可在下方<strong>「其他单位额外嘉奖」中手动输入任意单位/部门名称</strong>进行填报。每条记录均配有<strong>「是否批准」</strong>选框：取消勾选即保留原始申报记录但不计入奖金与正式兑现汇总；系统将把已批准项实时累加至“拟兑现奖金”、“结果总览”与导出 Excel 报表（《考评兑现汇总》与《计算过程明细》附表二）。
           </span>
         </div>
 
@@ -1594,6 +1678,13 @@
                 <h4 class="euh-name">{{ unit.name }}</h4>
                 <span v-if="!unit.eligible" class="status-badge status-fail" :title="unit.disqualifyReason">
                   竞赛奖金否决(¥0)
+                </span>
+                <span
+                  v-if="getUnitUnapprovedExtraCount(unit) > 0"
+                  class="extra-unapproved-pill"
+                  title="存在未批准的申报记录，未批准项已保留原貌但不计入小计与总奖金"
+                >
+                  含 {{ getUnitUnapprovedExtraCount(unit) }} 项未批准
                 </span>
               </div>
               <div class="euh-right">
@@ -1635,69 +1726,105 @@
                 </button>
               </div>
 
-              <div v-else class="extra-items-table-wrap">
-                <table class="extra-items-table">
-                  <thead>
-                    <tr>
-                      <th style="width: 52px;">序号</th>
-                      <th style="min-width: 220px;">嘉奖项目名称</th>
-                      <th style="width: 170px;">嘉奖金额（元）</th>
-                      <th style="min-width: 220px;">备注 / 认定依据（选填）</th>
-                      <th style="width: 82px;">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="(item, rIdx) in unit.extraRewards" :key="`${unit.code}-er-${rIdx}`">
-                      <td class="text-center font-mono text-muted">{{ rIdx + 1 }}</td>
-                      <td>
+              <div v-else class="extra-record-list">
+                <div
+                  v-for="(item, rIdx) in unit.extraRewards"
+                  :key="`${unit.code}-er-${rIdx}`"
+                  class="extra-record-card"
+                  :class="{ 'is-unapproved': !isExtraRewardApproved(item) }"
+                >
+                  <div class="extra-record-top">
+                    <span class="extra-row-idx font-mono">#{{ rIdx + 1 }}</span>
+                    <div class="extra-field extra-field-title">
+                      <label class="extra-field-label">嘉奖项目名称</label>
+                      <input
+                        v-model.trim="item.title"
+                        type="text"
+                        class="extra-input"
+                        :disabled="isFinalLocked"
+                        placeholder="例如：寒潮保供专项嘉奖 / 管理创新奖"
+                        @input="onExtraRewardChange"
+                      />
+                    </div>
+                    <div class="extra-field extra-field-amount">
+                      <label class="extra-field-label">
+                        嘉奖金额（元）
+                        <span v-if="!isExtraRewardApproved(item)" class="extra-amount-skip-tag">不计入</span>
+                      </label>
+                      <div class="extra-amount-wrap" :class="{ 'is-unapproved-amt': !isExtraRewardApproved(item) }">
+                        <span class="extra-currency">¥</span>
                         <input
-                          v-model.trim="item.title"
-                          type="text"
-                          class="extra-input"
+                          v-model.number="item.amount"
+                          type="number"
+                          step="5"
+                          class="extra-input extra-input-num font-mono"
                           :disabled="isFinalLocked"
-                          placeholder="例如：寒潮保供专项嘉奖 / 管理创新奖"
+                          placeholder="0"
                           @input="onExtraRewardChange"
                         />
-                      </td>
-                      <td>
-                        <div class="extra-amount-wrap">
-                          <span class="extra-currency">¥</span>
-                          <input
-                            v-model.number="item.amount"
-                            type="number"
-                            step="5"
-                            class="extra-input extra-input-num font-mono"
-                            :disabled="isFinalLocked"
-                            placeholder="0"
-                            @input="onExtraRewardChange"
-                          />
-                        </div>
-                      </td>
-                      <td>
+                      </div>
+                    </div>
+                    <div class="extra-field extra-field-remark">
+                      <label class="extra-field-label">备注 / 认定依据（选填）</label>
+                      <input
+                        v-model.trim="item.remark"
+                        type="text"
+                        class="extra-input"
+                        :disabled="isFinalLocked"
+                        placeholder="会议纪要号 / 审批说明"
+                        @input="onExtraRewardChange"
+                      />
+                    </div>
+                    <div class="extra-field extra-field-approve">
+                      <label class="extra-field-label">审批认定</label>
+                      <label
+                        class="extra-approve-toggle"
+                        :class="[isExtraRewardApproved(item) ? 'is-approved' : 'is-rejected', { 'is-disabled': isFinalLocked }]"
+                        :title="isFinalLocked ? '已定稿锁定' : (isExtraRewardApproved(item) ? '已批准：计入奖金汇总（点击可取消批准并保留原记录）' : '未批准：保留原申报记录但不计入奖金（点击可重新批准）')"
+                      >
                         <input
-                          v-model.trim="item.remark"
-                          type="text"
-                          class="extra-input"
+                          type="checkbox"
+                          class="extra-approve-checkbox"
+                          :checked="isExtraRewardApproved(item)"
                           :disabled="isFinalLocked"
-                          placeholder="会议纪要号 / 审批说明"
-                          @input="onExtraRewardChange"
+                          @change="toggleExtraRewardApproved(item, $event.target.checked)"
                         />
-                      </td>
-                      <td class="text-center">
-                        <button
-                          v-if="!isFinalLocked"
-                          type="button"
-                          class="btn-del-extra"
-                          title="删除该条嘉奖"
-                          @click="removeExtraRewardItem(unit, rIdx)"
-                        >
-                          删除
-                        </button>
-                        <span v-else class="text-muted text-xs">已锁定</span>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+                        <span>{{ isExtraRewardApproved(item) ? '已批准' : '未批准' }}</span>
+                      </label>
+                    </div>
+                    <div class="extra-field extra-field-action">
+                      <button
+                        v-if="!isFinalLocked"
+                        type="button"
+                        class="btn-del-extra"
+                        title="删除该条嘉奖"
+                        @click="removeExtraRewardItem(unit, rIdx)"
+                      >
+                        删除
+                      </button>
+                      <span v-else class="text-muted text-xs">已锁定</span>
+                    </div>
+                  </div>
+                  <div class="extra-record-reason-row">
+                    <div class="extra-reason-head">
+                      <label class="extra-field-label">📝 嘉奖申请理由及内容</label>
+                      <span class="extra-reason-count font-mono">
+                        {{ (item.reason || '').length }} 字
+                      </span>
+                    </div>
+                    <div v-if="isFinalLocked" class="extra-reason-readonly">
+                      {{ (item.reason || '').trim() || '（未填写嘉奖申请理由及内容）' }}
+                    </div>
+                    <textarea
+                      v-else
+                      v-model="item.reason"
+                      rows="3"
+                      class="extra-input extra-textarea"
+                      placeholder="请填写该单位申报额外嘉奖的具体工作内容、亮点事迹、量化成效或审批理由（支持换行与大段文本）"
+                      @input="onExtraRewardChange"
+                    ></textarea>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1741,80 +1868,116 @@
               </button>
             </div>
 
-            <div v-else class="extra-items-table-wrap">
-              <table class="extra-items-table">
-                <thead>
-                  <tr>
-                    <th style="width: 52px;">序号</th>
-                    <th style="width: 210px;">单位名称（手动输入）</th>
-                    <th style="min-width: 200px;">嘉奖项目名称</th>
-                    <th style="width: 160px;">嘉奖金额（元）</th>
-                    <th style="min-width: 200px;">备注 / 认定依据（选填）</th>
-                    <th style="width: 82px;">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="(cItem, cIdx) in customExtraRewards" :key="`custom-er-${cIdx}`">
-                    <td class="text-center font-mono text-muted">{{ cIdx + 1 }}</td>
-                    <td>
+            <div v-else class="extra-record-list">
+              <div
+                v-for="(cItem, cIdx) in customExtraRewards"
+                :key="`custom-er-${cIdx}`"
+                class="extra-record-card extra-record-card-custom"
+                :class="{ 'is-unapproved': !isExtraRewardApproved(cItem) }"
+              >
+                <div class="extra-record-top">
+                  <span class="extra-row-idx font-mono">#{{ cIdx + 1 }}</span>
+                  <div class="extra-field extra-field-unit">
+                    <label class="extra-field-label">单位名称（手动输入）</label>
+                    <input
+                      v-model.trim="cItem.unitName"
+                      type="text"
+                      class="extra-input"
+                      :disabled="isFinalLocked"
+                      placeholder="如：调度中心 / 检修公司"
+                      @input="onExtraRewardChange"
+                    />
+                  </div>
+                  <div class="extra-field extra-field-title">
+                    <label class="extra-field-label">嘉奖项目名称</label>
+                    <input
+                      v-model.trim="cItem.title"
+                      type="text"
+                      class="extra-input"
+                      :disabled="isFinalLocked"
+                      placeholder="例如：寒潮抢险专项嘉奖"
+                      @input="onExtraRewardChange"
+                    />
+                  </div>
+                  <div class="extra-field extra-field-amount">
+                    <label class="extra-field-label">
+                      嘉奖金额（元）
+                      <span v-if="!isExtraRewardApproved(cItem)" class="extra-amount-skip-tag">不计入</span>
+                    </label>
+                    <div class="extra-amount-wrap" :class="{ 'is-unapproved-amt': !isExtraRewardApproved(cItem) }">
+                      <span class="extra-currency">¥</span>
                       <input
-                        v-model.trim="cItem.unitName"
-                        type="text"
-                        class="extra-input"
+                        v-model.number="cItem.amount"
+                        type="number"
+                        step="5"
+                        class="extra-input extra-input-num font-mono"
                         :disabled="isFinalLocked"
-                        placeholder="如：调度中心 / 检修公司"
+                        placeholder="0"
                         @input="onExtraRewardChange"
                       />
-                    </td>
-                    <td>
+                    </div>
+                  </div>
+                  <div class="extra-field extra-field-remark">
+                    <label class="extra-field-label">备注 / 认定依据（选填）</label>
+                    <input
+                      v-model.trim="cItem.remark"
+                      type="text"
+                      class="extra-input"
+                      :disabled="isFinalLocked"
+                      placeholder="会议纪要号 / 审批说明"
+                      @input="onExtraRewardChange"
+                    />
+                  </div>
+                  <div class="extra-field extra-field-approve">
+                    <label class="extra-field-label">审批认定</label>
+                    <label
+                      class="extra-approve-toggle"
+                      :class="[isExtraRewardApproved(cItem) ? 'is-approved' : 'is-rejected', { 'is-disabled': isFinalLocked }]"
+                      :title="isFinalLocked ? '已定稿锁定' : (isExtraRewardApproved(cItem) ? '已批准：计入奖金汇总（点击可取消批准并保留原记录）' : '未批准：保留原申报记录但不计入奖金（点击可重新批准）')"
+                    >
                       <input
-                        v-model.trim="cItem.title"
-                        type="text"
-                        class="extra-input"
+                        type="checkbox"
+                        class="extra-approve-checkbox"
+                        :checked="isExtraRewardApproved(cItem)"
                         :disabled="isFinalLocked"
-                        placeholder="例如：寒潮抢险专项嘉奖"
-                        @input="onExtraRewardChange"
+                        @change="toggleExtraRewardApproved(cItem, $event.target.checked)"
                       />
-                    </td>
-                    <td>
-                      <div class="extra-amount-wrap">
-                        <span class="extra-currency">¥</span>
-                        <input
-                          v-model.number="cItem.amount"
-                          type="number"
-                          step="5"
-                          class="extra-input extra-input-num font-mono"
-                          :disabled="isFinalLocked"
-                          placeholder="0"
-                          @input="onExtraRewardChange"
-                        />
-                      </div>
-                    </td>
-                    <td>
-                      <input
-                        v-model.trim="cItem.remark"
-                        type="text"
-                        class="extra-input"
-                        :disabled="isFinalLocked"
-                        placeholder="会议纪要号 / 审批说明"
-                        @input="onExtraRewardChange"
-                      />
-                    </td>
-                    <td class="text-center">
-                      <button
-                        v-if="!isFinalLocked"
-                        type="button"
-                        class="btn-del-extra"
-                        title="删除该条嘉奖"
-                        @click="removeCustomExtraRewardItem(cIdx)"
-                      >
-                        删除
-                      </button>
-                      <span v-else class="text-muted text-xs">已锁定</span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                      <span>{{ isExtraRewardApproved(cItem) ? '已批准' : '未批准' }}</span>
+                    </label>
+                  </div>
+                  <div class="extra-field extra-field-action">
+                    <button
+                      v-if="!isFinalLocked"
+                      type="button"
+                      class="btn-del-extra"
+                      title="删除该条嘉奖"
+                      @click="removeCustomExtraRewardItem(cIdx)"
+                    >
+                      删除
+                    </button>
+                    <span v-else class="text-muted text-xs">已锁定</span>
+                  </div>
+                </div>
+                <div class="extra-record-reason-row">
+                  <div class="extra-reason-head">
+                    <label class="extra-field-label">📝 嘉奖申请理由及内容</label>
+                    <span class="extra-reason-count font-mono">
+                      {{ (cItem.reason || '').length }} 字
+                    </span>
+                  </div>
+                  <div v-if="isFinalLocked" class="extra-reason-readonly">
+                    {{ (cItem.reason || '').trim() || '（未填写嘉奖申请理由及内容）' }}
+                  </div>
+                  <textarea
+                    v-else
+                    v-model="cItem.reason"
+                    rows="3"
+                    class="extra-input extra-textarea"
+                    placeholder="请填写申报额外嘉奖的具体工作内容、亮点事迹、量化成效或审批理由（支持换行与大段文本）"
+                    @input="onExtraRewardChange"
+                  ></textarea>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1976,7 +2139,7 @@
                       ✕ {{ unit.disqualifyReason }}
                     </span>
                   </td>
-                  <td class="text-center font-mono">
+                  <td class="text-center font-mono" :title="getUnitExtraRewardTooltip(unit)">
                     <span :class="(unit.extraRewardTotal || 0) !== 0 ? 'text-amber font-bold' : 'text-muted'">
                       ¥{{ Math.round(unit.extraRewardTotal || 0).toLocaleString() }}
                     </span>
@@ -2020,7 +2183,7 @@
                 </tr>
               </tbody>
               <tfoot>
-                <tr v-if="customExtraGroupedUnits.length === 0" class="lb-tfoot-row">
+                <tr v-if="approvedCustomExtraGroupedUnits.length === 0" class="lb-tfoot-row">
                   <td colspan="2" class="text-center font-bold">全网 7 家参评单位总计</td>
                   <td class="text-center font-mono font-bold text-blue">¥280,000</td>
                   <td class="text-center text-muted font-mono">
@@ -2060,7 +2223,7 @@
                     <td></td>
                   </tr>
                   <tr class="lb-tfoot-row">
-                    <td colspan="2" class="text-center font-bold">其他单位额外嘉奖（{{ customExtraGroupedUnits.length }} 家）</td>
+                    <td colspan="2" class="text-center font-bold">其他单位额外嘉奖（{{ approvedCustomExtraGroupedUnits.length }} 家）</td>
                     <td class="text-center font-mono text-muted">-</td>
                     <td class="text-center text-muted">非竞赛单位（仅额外嘉奖）</td>
                     <td class="text-center text-muted">-</td>
@@ -2098,7 +2261,7 @@
           <div class="block-header">
             <div class="bh-left">
               <h4>🏅 其他单位额外嘉奖汇总（手动输入单位名称，不参与指标排名）</h4>
-              <span class="bh-sub">合计 {{ customExtraGroupedUnits.length }} 家单位 · 额外嘉奖 ¥{{ Math.round(customExtraRewardTotal).toLocaleString() }}</span>
+              <span class="bh-sub">合计 {{ approvedCustomExtraGroupedUnits.length }} 家已批准兑现 · 额外嘉奖 ¥{{ Math.round(customExtraRewardTotal).toLocaleString() }}</span>
             </div>
             <button type="button" class="btn-lb-jump" @click="activeTab = 'extra_rewards'">前往额外嘉奖编辑 ✍️</button>
           </div>
@@ -2109,7 +2272,7 @@
                   <th style="width: 60px;">序号</th>
                   <th style="width: 180px;">单位名称</th>
                   <th style="min-width: 280px;">嘉奖项目与明细</th>
-                  <th style="width: 150px;">额外嘉奖合计</th>
+                  <th style="width: 150px;">核定嘉奖合计</th>
                 </tr>
               </thead>
               <tbody>
@@ -2118,16 +2281,25 @@
                   <td class="text-center font-bold">{{ cg.unitName }}</td>
                   <td>
                     <div class="custom-extra-ov-list">
-                      <span
+                      <div
                         v-for="(it, iIdx) in cg.items"
                         :key="`ov-cgi-${cgIdx}-${iIdx}`"
-                        class="custom-extra-ov-tag"
+                        class="custom-extra-ov-item"
+                        :class="{ 'is-unapproved': !it.approved }"
                       >
-                        {{ it.title || '其他专项嘉奖' }}（¥{{ Math.round(Number(it.amount || 0)).toLocaleString() }}<template v-if="it.remark"> · {{ it.remark }}</template>）
-                      </span>
+                        <div class="custom-extra-ov-head">
+                          <span class="custom-extra-ov-tag" :class="{ 'tag-rejected': !it.approved }">
+                            <template v-if="!it.approved">【未批准 · 不计入】</template>
+                            {{ it.title || '其他专项嘉奖' }}（¥{{ Math.round(Number(it.amount || 0)).toLocaleString() }}<template v-if="it.remark"> · {{ it.remark }}</template>）
+                          </span>
+                        </div>
+                        <div v-if="it.reason" class="custom-extra-ov-reason">
+                          {{ it.reason }}
+                        </div>
+                      </div>
                     </div>
                   </td>
-                  <td class="text-center font-mono font-bold text-green">
+                  <td class="text-center font-mono font-bold" :class="cg.approvedCount > 0 ? 'text-green' : 'text-muted'">
                     ¥{{ Math.round(cg.totalAmount).toLocaleString() }}
                   </td>
                 </tr>
@@ -2638,6 +2810,10 @@ import {
   saveCompetitionRecord,
   unlockCompetitionRecord,
 } from '../../daily_report_25_26/services/api.js'
+import { useAuthStore } from '../../daily_report_25_26/store/auth'
+
+const auth = useAuthStore()
+const canExtractXlsx = computed(() => auth.canExtractXlsxFor('monthly_data_show'))
 
 // 1. 面包屑导航配置
 const breadcrumbItems = computed(() => [
@@ -2950,6 +3126,10 @@ function buildInitialUnitData() {
 const unitsData = ref(buildInitialUnitData())
 const customExtraRewards = ref([])
 
+function isExtraRewardApproved(item) {
+  return !item || item.approved !== false
+}
+
 function normalizeCustomExtraRewards(list) {
   if (!Array.isArray(list)) return []
   return list
@@ -2957,11 +3137,13 @@ function normalizeCustomExtraRewards(list) {
     .map((item) => ({
       unitName: String(item.unitName ?? item.unit_name ?? ''),
       title: String(item.title ?? ''),
+      reason: String(item.reason ?? ''),
       amount:
         item.amount === '' || item.amount === null || item.amount === undefined || Number.isNaN(Number(item.amount))
           ? null
           : Number(item.amount),
       remark: String(item.remark ?? ''),
+      approved: item.approved === undefined || item.approved === null ? true : Boolean(item.approved),
     }))
 }
 
@@ -3714,7 +3896,7 @@ function recalculateAllScores() {
       unit.extraRewards = []
     }
     const extraRewardTotal = unit.extraRewards.reduce((sum, item) => {
-      if (!item || isBlankMetric(item.amount)) return sum
+      if (!item || !isExtraRewardApproved(item) || isBlankMetric(item.amount)) return sum
       return sum + Number(item.amount)
     }, 0)
 
@@ -3732,6 +3914,19 @@ function normalizeLoadedUnits(list) {
     if (!u) return
     if (!Array.isArray(u.extraRewards)) {
       u.extraRewards = []
+    } else {
+      u.extraRewards = u.extraRewards
+        .filter((item) => item && typeof item === 'object')
+        .map((item) => ({
+          title: String(item.title ?? ''),
+          reason: String(item.reason ?? ''),
+          amount:
+            item.amount === '' || item.amount === null || item.amount === undefined || Number.isNaN(Number(item.amount))
+              ? null
+              : Number(item.amount),
+          remark: String(item.remark ?? ''),
+          approved: item.approved === undefined || item.approved === null ? true : Boolean(item.approved),
+        }))
     }
     u.isManualDisqualified = Boolean(u.isManualDisqualified)
     u.manualDisqualifyReason = String(u.manualDisqualifyReason || '')
@@ -3860,8 +4055,10 @@ function addExtraRewardItem(unit) {
   }
   unit.extraRewards.push({
     title: '',
+    reason: '',
     amount: null,
     remark: '',
+    approved: true,
   })
   onExtraRewardChange()
 }
@@ -3877,10 +4074,43 @@ function addCustomExtraRewardItem() {
   customExtraRewards.value.push({
     unitName: '',
     title: '',
+    reason: '',
     amount: null,
     remark: '',
+    approved: true,
   })
   onExtraRewardChange()
+}
+
+function toggleExtraRewardApproved(item, checked) {
+  if (!item || isFinalLocked.value) return
+  item.approved = Boolean(checked)
+  onExtraRewardChange()
+}
+
+function getUnitUnapprovedExtraCount(unit) {
+  if (!unit || !Array.isArray(unit.extraRewards)) return 0
+  return unit.extraRewards.filter((item) => item && !isExtraRewardApproved(item)).length
+}
+
+function getUnitExtraRewardTooltip(unit) {
+  if (!unit || !Array.isArray(unit.extraRewards) || unit.extraRewards.length === 0) {
+    return ''
+  }
+  return unit.extraRewards
+    .filter((it) => it && (it.title || it.reason || !isBlankMetric(it.amount) || it.remark))
+    .map((it, idx) => {
+      const approved = isExtraRewardApproved(it)
+      const statusTag = approved ? '' : '[未批准·不计入] '
+      const title = String(it.title || '').trim() || '专项嘉奖'
+      const amt = !isBlankMetric(it.amount) ? `¥${Math.round(Number(it.amount)).toLocaleString()}` : '¥0'
+      const reason = String(it.reason || '').trim()
+      const reasonPreview = reason ? `：${reason.length > 60 ? `${reason.slice(0, 60)}...` : reason}` : ''
+      const remark = String(it.remark || '').trim()
+      const remarkPart = remark ? `（${remark}）` : ''
+      return `${idx + 1}. ${statusTag}${title} ${amt}${remarkPart}${reasonPreview}`
+    })
+    .join('\n')
 }
 
 function removeCustomExtraRewardItem(idx) {
@@ -4017,7 +4247,7 @@ const unitsExtraRewardTotal = computed(() => {
 
 const customExtraRewardTotal = computed(() => {
   return customExtraRewards.value.reduce((acc, item) => {
-    if (!item || isBlankMetric(item.amount)) return acc
+    if (!item || !isExtraRewardApproved(item) || isBlankMetric(item.amount)) return acc
     return acc + Number(item.amount)
   }, 0)
 })
@@ -4028,26 +4258,38 @@ const customExtraGroupedUnits = computed(() => {
     if (!item) return
     const unitName = String(item.unitName || '').trim()
     const title = String(item.title || '').trim()
+    const reason = String(item.reason || '').trim()
     const hasAmount = !isBlankMetric(item.amount)
-    if (!unitName && !title && !hasAmount) return
+    if (!unitName && !title && !reason && !hasAmount) return
+    const approved = isExtraRewardApproved(item)
     const resolvedName = unitName || '未命名其他单位'
     if (!groupMap.has(resolvedName)) {
       groupMap.set(resolvedName, {
         unitName: resolvedName,
         totalAmount: 0,
+        approvedCount: 0,
         items: [],
       })
     }
     const grp = groupMap.get(resolvedName)
     const amt = hasAmount ? Number(item.amount) : 0
-    grp.totalAmount += amt
+    if (approved) {
+      grp.totalAmount += amt
+      grp.approvedCount += 1
+    }
     grp.items.push({
       title: title || '其他专项嘉奖',
+      reason,
       amount: amt,
       remark: String(item.remark || '').trim(),
+      approved,
     })
   })
   return Array.from(groupMap.values())
+})
+
+const approvedCustomExtraGroupedUnits = computed(() => {
+  return customExtraGroupedUnits.value.filter((g) => g.approvedCount > 0)
 })
 
 const totalExtraReward = computed(() => {
@@ -4056,9 +4298,22 @@ const totalExtraReward = computed(() => {
 
 const extraRewardUnitCount = computed(() => {
   const standardCount = unitsData.value.filter(
-    (u) => Array.isArray(u.extraRewards) && u.extraRewards.some((r) => r && ((r.title && r.title.trim()) || !isBlankMetric(r.amount))),
+    (u) => Array.isArray(u.extraRewards) && u.extraRewards.some((r) => r && ((r.title && r.title.trim()) || (r.reason && r.reason.trim()) || !isBlankMetric(r.amount))),
   ).length
   return standardCount + customExtraGroupedUnits.value.length
+})
+
+const extraRewardApprovedCount = computed(() => {
+  const standardApproved = unitsData.value.reduce(
+    (acc, u) => acc + (Array.isArray(u.extraRewards) ? u.extraRewards.filter((r) => r && isExtraRewardApproved(r)).length : 0),
+    0,
+  )
+  const customApproved = customExtraRewards.value.filter((r) => r && isExtraRewardApproved(r)).length
+  return standardApproved + customApproved
+})
+
+const extraRewardUnapprovedCount = computed(() => {
+  return Math.max(0, extraRewardItemCount.value - extraRewardApprovedCount.value)
 })
 
 const extraRewardItemCount = computed(() => {
@@ -4657,6 +4912,7 @@ async function jumpToSeasonMonth(monthStr) {
 }
 
 async function handleExportExcel() {
+  if (!canExtractXlsx.value) return
   if (!/^\d{4}-\d{2}$/.test(String(selectedMonth.value || ''))) {
     alert('供暖期总评暂未启用，请选择具体考核月份后再导出报表。')
     return
@@ -6998,9 +7254,17 @@ onMounted(() => {
 .th-crule { min-width: 220px; }
 .th-caction { width: 110px; }
 
-.c-input-cell {
+.c-input-cell,
+.c-display-cell {
   width: 135px;
   margin: 0 auto;
+}
+
+.c-reason-note {
+  margin-top: 0.2rem;
+  color: #b45309;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .best-badge {
@@ -7336,6 +7600,220 @@ onMounted(() => {
   vertical-align: middle;
 }
 
+.extra-record-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.extra-record-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.extra-record-card-custom {
+  background: #fffdf5;
+  border-color: #fde68a;
+}
+
+.extra-record-card.is-unapproved {
+  background: #f8fafc;
+  border-style: dashed;
+  border-color: #cbd5e1;
+  opacity: 0.86;
+}
+
+.extra-unapproved-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #64748b;
+  border: 1px solid #cbd5e1;
+}
+
+.extra-amount-skip-tag {
+  margin-left: 0.25rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #dc2626;
+  background: #fee2e2;
+  padding: 0.02rem 0.3rem;
+  border-radius: 4px;
+}
+
+.extra-amount-wrap.is-unapproved-amt .extra-input-num {
+  text-decoration: line-through;
+  color: #94a3b8;
+}
+
+.extra-field-approve {
+  flex: 0 0 auto;
+}
+
+.extra-approve-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.extra-approve-toggle.is-approved {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.extra-approve-toggle.is-approved:hover:not(.is-disabled) {
+  background: #d1fae5;
+}
+
+.extra-approve-toggle.is-rejected {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.extra-approve-toggle.is-rejected:hover:not(.is-disabled) {
+  background: #fee2e2;
+}
+
+.extra-approve-toggle.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.extra-approve-checkbox {
+  width: 14px;
+  height: 14px;
+  accent-color: #059669;
+  cursor: pointer;
+  margin: 0;
+}
+
+.extra-approve-toggle.is-rejected .extra-approve-checkbox {
+  accent-color: #dc2626;
+}
+
+.extra-approve-toggle.is-disabled .extra-approve-checkbox {
+  cursor: not-allowed;
+}
+
+.extra-record-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.65rem;
+}
+
+.extra-row-idx {
+  align-self: center;
+  margin-top: 1.1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 0.35rem;
+  border-radius: 6px;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.extra-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.extra-field-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #475569;
+  line-height: 1.2;
+}
+
+.extra-field-unit {
+  flex: 0 1 190px;
+  min-width: 155px;
+}
+
+.extra-field-title {
+  flex: 1.35 1 220px;
+  min-width: 185px;
+}
+
+.extra-field-amount {
+  flex: 0 0 155px;
+}
+
+.extra-field-remark {
+  flex: 1 1 190px;
+  min-width: 165px;
+}
+
+.extra-field-action {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  padding-bottom: 0.1rem;
+}
+
+.extra-record-reason-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.extra-reason-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.extra-reason-count {
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+
+.extra-textarea {
+  resize: vertical;
+  min-height: 76px;
+  line-height: 1.6;
+  font-family: inherit;
+  white-space: pre-wrap;
+}
+
+.extra-reason-readonly {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.85rem;
+  line-height: 1.65;
+  color: #1e293b;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .extra-input {
   width: 100%;
   border: 1px solid #cbd5e1;
@@ -7453,21 +7931,62 @@ onMounted(() => {
 }
 
 .ind-locked-ledger-cell {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem;
   width: 100%;
+  min-height: 30px;
   background: #f8fafc;
   border: 1px dashed #cbd5e1;
   border-radius: 6px;
-  padding: 0.22rem 0.45rem;
+  padding: 0.2rem 0.45rem;
   box-sizing: border-box;
+}
+
+.ind-locked-complaint-cell {
+  justify-content: flex-end;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ind-locked-complaint-cell:hover {
+  background: #fff7ed;
+  border-color: #fb923c;
+}
+
+.ind-locked-complaint-cell:hover .ind-hover-actions,
+.ind-locked-complaint-cell:focus-within .ind-hover-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ind-locked-ledger-cell.ind-manual-cell {
+  background: #fef3c7;
+  border-color: #f59e0b;
+}
+
+.ind-locked-complaint-cell.ind-manual-cell {
+  border-left: 3px solid #d97706;
+  padding-left: 0.35rem;
+}
+
+.ind-locked-complaint-cell.ind-manual-cell .locked-val {
+  color: #92400e;
 }
 
 .locked-val {
   font-size: 0.85rem;
   color: #0f172a;
+  white-space: nowrap;
+}
+
+.locked-val.is-empty {
+  color: #94a3b8;
+  font-weight: 500;
+  font-size: 0.8rem;
 }
 
 .btn-goto-ledger {
@@ -7486,6 +8005,17 @@ onMounted(() => {
 .btn-goto-ledger:hover {
   background: #ede9fe;
   border-color: #a78bfa;
+}
+
+.btn-goto-ledger-complaint {
+  border-color: #fdba74;
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.btn-goto-ledger-complaint:hover {
+  background: #ffedd5;
+  border-color: #fb923c;
 }
 
 .civic-readonly-row {
@@ -8344,7 +8874,20 @@ onMounted(() => {
 
 .custom-extra-ov-list {
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.custom-extra-ov-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.custom-extra-ov-head {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 
@@ -8358,6 +8901,30 @@ onMounted(() => {
   border: 1px solid #fde68a;
   font-size: 0.78rem;
   font-weight: 600;
+}
+
+.custom-extra-ov-tag.tag-rejected {
+  background: #f1f5f9;
+  color: #64748b;
+  border-color: #cbd5e1;
+  text-decoration: line-through;
+}
+
+.custom-extra-ov-item.is-unapproved .custom-extra-ov-reason {
+  border-left-color: #cbd5e1;
+  color: #64748b;
+}
+
+.custom-extra-ov-reason {
+  background: #f8fafc;
+  border-left: 3px solid #f59e0b;
+  border-radius: 0 6px 6px 0;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: #334155;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* 响应式适配 */

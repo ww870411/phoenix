@@ -1,3 +1,15 @@
+## 2026-12-08 额外嘉奖新增「是否批准」选框并隔离未批准金额计入 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：新增 `approved` 字段与 `isExtraRewardApproved()` / `toggleExtraRewardApproved()`（历史缺失字段兼容为已批准 `true`）；在 `tab=extra_rewards` 卡片增加「已批准 / 未批准」审批选框（受 `isFinalLocked` 定稿保护），取消勾选后保留全部原始申报信息及大段理由，仅降噪提示并不计入单位小计、总额、`tab=overview` 主排行榜及 `approvedCustomExtraGroupedUnits` 兑现行（总览明细标注 `【未批准 · 不计入】`；`npm --prefix frontend run build` 1120 modules，22.90s 通过）。
+
+## 2026-12-08 额外嘉奖新增「嘉奖申请理由及内容」大段文本字段并优化总览排版 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：为 `unit.extraRewards` 与 `customExtraRewards` 统一新增 `reason` 字段并兼容历史数据规范化；将 `tab=extra_rewards` 由单行窄表格重构为双层结构化卡片条目（顶部排布名称/金额/备注，底部全宽提供支持回车分段的 `<textarea>`、字数统计及定稿只读态完整展开预览 `.extra-reason-readonly`）；同步优化 `tab=overview` 主表额外嘉奖悬停摘要（`getUnitExtraRewardTooltip()`）及「其他单位额外嘉奖汇总」块级长文排版（`npm --prefix frontend run build` 1120 modules，27.04s 通过）。
+
+## 2026-12-08 统一服务投诉率入口：测算台只读联动与「投诉率排名」弹窗核定 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：在 `tab=calculation` 中将「服务投诉率」（`complaint_rank`）实际完成值与测算得分统一改为只读联动展示（完成值列仅显示纯数值并采用悬浮 `.ind-hover-actions` 浮现 `排名页 ✍️` 按钮、点击整格跳转 `tab=complaints` 避免排版串行），并与「非计划停炉停机」保持一致；在 `tab=complaints` 中将「投诉率实际完成值」与「最终计入得分」统一升级为悬浮“修改”+ `openIndicatorEditModal()` 修正弹窗（支持原值留痕、修改理由必填、随时 `↺` 还原及 `isFinalLocked` 定稿锁定），同步展示调整理由并移除裸输入框（`npm --prefix frontend run build` 1120 modules，24.76s 通过）。
+
+## 2026-12-07 生产日报与月报前端全部数据表导出入口接入 `canExtractXlsx` 权限控制 (`DisplayRuntimeView.vue`, `DataAnalysisView.vue`, `DataEntryView.vue`, `DynamicPlanMetricsView.vue`, `SpotElectricityView.vue`, `JointEvaluationView.vue`, `HeatingCompetitionView.vue`, `MonthlyDataShowQueryToolView.vue`)
+- 统一在 `daily_report_25_26` 与 `monthly_data_show` 共 8 个数据页面的表格/Excel/CSV/截图导出按钮及导出函数接入 `auth.canExtractXlsxFor(projectKey)` 鉴权；`Group_viewer`（`nyjt`）登录后上述导出数据表按钮均不渲染且无法调用导出函数，保障数据只读不外泄（`npm --prefix frontend run build` 1120 modules，18.76s 通过）。
+
 ## 2026-12-07 为「📊 指标评分测算台」导航按钮新增浅蓝强调底色 (`HeatingCompetitionView.vue`)
 - **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：为 `calculation` 页签按钮增加 `.tab-btn-important` 样式，默认即以浅蓝底色（`#e0f2fe` / 边框 `#bae6fd`）突出显示核心工作台入口（`npm --prefix frontend run build` 1120 modules，18.78s 通过）。
 

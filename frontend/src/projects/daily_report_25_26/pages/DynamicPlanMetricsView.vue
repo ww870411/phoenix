@@ -9,7 +9,7 @@
             <span class="btn-icon">🔄</span>
             <span>刷新数据</span>
           </button>
-          <button class="btn export-btn" type="button" :disabled="loading || !metricsList.length" @click="exportToExcel">
+          <button v-if="canExtractXlsx" class="btn export-btn" type="button" :disabled="loading || !metricsList.length" @click="exportToExcel">
             <span class="btn-icon">📥</span>
             <span>导出月度计划表</span>
           </button>
@@ -919,6 +919,7 @@ const isGlobalAdmin = computed(() => {
   const name = String(auth.user?.username || '').toLowerCase()
   return grp === 'global_admin' || name === 'ww870411' || Boolean(auth.canAccessAdminConsole)
 })
+const canExtractXlsx = computed(() => auth.canExtractXlsxFor(projectKey))
 
 // 管理员在线参数编辑状态池：{ [item]: { k_value, m_value, origin_k, origin_m, item_cn, unit } }
 const editingParams = ref({})
@@ -2321,6 +2322,7 @@ function handleResize() {
 
 // 导出当前表格到 Excel
 function exportToExcel() {
+  if (!canExtractXlsx.value) return
   if (!metricsList.value.length) return
   const headers = ['单位/口径', '指标名称', '计量单位', ...displayedMonths.value.map(formatMonthCn), '区间合计', '月度均值', '峰值月份']
   const dataRows = filteredMetrics.value.map((m) => [

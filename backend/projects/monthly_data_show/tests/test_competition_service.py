@@ -485,3 +485,70 @@ def test_final_record_locked_until_unlocked():
         with pytest.raises(ValueError, match="尚未归档"):
             competition_service.unlock_competition_record("2026-12")
 
+
+def test_unapproved_extra_rewards_not_counted_in_summary():
+    """未批准 (approved=False) 的额外嘉奖保留原记录，但不计入单位小计与汇总金额。"""
+    class _UnapprovedSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def execute(self, sql, params=None):
+            return _FakeResult([
+                (
+                    date(2026, 11, 1),
+                    "saved",
+                    None,
+                    None,
+                    None,
+                    0,
+                    [
+                        {
+                            "code": "BeiHai",
+                            "name": "北海热电厂",
+                            "score": 100.0,
+                            "baseReward": 70000.0,
+                            "extraRewardTotal": 5000.0,  # 模拟历史残留小计，列表均未批准时不应错误兜底
+                            "extraRewards": [{"title": "待审专项", "amount": 5000, "approved": False}],
+                            "calculatedReward": 70000.0,
+                            "eligible": True,
+                        },
+                        {
+                            "code": "XiangHai",
+                            "name": "香海热电厂",
+                            "score": 90.0,
+                            "baseReward": 63000.0,
+                            "extraRewards": [
+                                {"title": "已批项目", "amount": 3000, "approved": True},
+                                {"title": "未批项目", "amount": 8000, "approved": False},
+                            ],
+                            "eligible": True,
+                        },
+                    ],
+                    {
+                        "customExtraRewards": [
+                            {"unitName": "调度中心", "title": "已批协同奖", "amount": 2500, "approved": True},
+                            {"unitName": "检修公司", "title": "未批抢修奖", "amount": 4500, "approved": False},
+                        ]
+                    },
+                    "2026-12-08T10:00:00",
+                    None,
+                ),
+            ])
+
+    with (
+        patch.object(competition_service, "ensure_competition_table"),
+        patch.object(competition_service, "SessionLocal", return_value=_UnapprovedSession()),
+    ):
+        res = competition_service.get_competition_records_summary(["2026-11"])
+
+    assert res["ok"] is True
+    rec = res["records"][0]
+    assert rec["base_reward"] == 133000.0
+    assert rec["custom_extra_reward"] == 2500.0
+    assert rec["extra_reward"] == 5500.0
+    assert rec["total_reward"] == 138500.0
+
+

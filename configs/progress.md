@@ -1,5 +1,66 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-08 竞赛导出报表将原明细附表拆分为独立子工作表并全面优化打印排版 (`competition_export_service.py`, `test_competition_export.py`)
+- **缘由**：此前“服务投诉率排名依据”“额外嘉奖明细”“安全考核台账明细”全部拼接在《计算过程明细》底部，列宽受主表限制且未配置重复表头、页边距与页码，直接打印体验不佳。
+- **改动点**：
+  - `backend/projects/monthly_data_show/services/competition_export_service.py`：
+    1. 将原附表从《计算过程明细》拆出，按序独立生成《投诉率排名依据》《额外嘉奖明细》（有申报时）与《安全考核台账明细》（有台账时），各子表采用专属列宽与非合并规整表头（《额外嘉奖明细》新增独立「审批状态」列，`=SUM(D...:D...)` 汇总核定金额）。
+    2. 新增统一打印排版函数 `_configure_print_sheet()`：全表采用 A4 横向、`fitToWidth = 1`、紧凑页边距（左右 0.4 / 上 0.5 / 下 0.55）、水平居中及自动页码页脚（`第 &P 页 / 共 &N 页`）；短汇总表（兑现汇总、指标得分矩阵、投诉率排名依据）按单页高（`fitToHeight = 1`）收拢，长明细表（计算过程明细、额外嘉奖明细、安全考核台账明细）配置跨页重复标题行 `print_title_rows = "1:4"`（`fitToHeight = 0`）并按折行动态放大行高，防止打印跨页丢表头或长文截断。
+  - `backend/projects/monthly_data_show/tests/test_competition_export.py`：同步更新附表独立子表结构及打印属性（`print_title_rows == "$1:$4"`、`fitToWidth`/`fitToHeight`、`horizontalCentered`、页脚）断言。
+- **验证**：`python -m pytest backend/projects/monthly_data_show/tests -v`：**20 passed**（in 4.65s）。
+
+## 2026-12-08 额外嘉奖新增「是否批准」选框：保留原始申报记录，未批准项不计入奖金与正式兑现表 (`HeatingCompetitionView.vue`, `competition_service.py`, `competition_export_service.py`, `tests`)
+- **缘由**：各单位与部门可上报多项额外嘉奖，但并非全部都会获批；为了完整保留原始申报台账、同时不让未获批项目误计入奖金发放，需增加「是否批准」开关。
+- **改动点**：
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`：
+    1. 为 `unit.extraRewards` 与 `customExtraRewards` 新增 `approved` 布尔字段（默认 `true`，历史缺省数据通过 `isExtraRewardApproved()` 兼容视为 `true`），在 `tab=extra_rewards` 每条卡片新增「审批认定」复选框（`.extra-approve-toggle`），支持在「已批准」与「未批准」间切换并受 `isFinalLocked` 定稿保护。
+    2. 未批准条目完整保留原报名称、金额、备注与大段申请理由，卡片呈现虚线降噪与金额删除线提示；`recalculateAllScores()`、`customExtraRewardTotal`、`customExtraGroupedUnits` 与 `approvedCustomExtraGroupedUnits` 仅将已批准项计入奖金小计、总额及总览兑现行（总览明细表标注 `【未批准 · 不计入】`），顶部 KPI 同步区分已批准与未批准项数。
+  - `backend/projects/monthly_data_show/services/competition_service.py` & `competition_export_service.py` & `tests/`：
+    1. 新增 `_is_extra_reward_approved()` 统一口径（`approved is not False`），`competition_service.py` 的 `_extract_unit_extra_total()` 与 `_extract_custom_extra_total()` 仅汇总已批准条目（列表全部未批准时精确返回 `0.0`，不回退至残留 `extraRewardTotal`）。
+    2. `competition_export_service.py` 中 Sheet 1《考评兑现汇总》仅统计和列示已批准项目及已批准自定义单位；Sheet 3《计算过程明细》附表二完整保留所有申报记录，但对未批准项加注 `【未批准】` 灰字、核定金额（E 列）记 `0` 并在备注栏保留原申报金额，确保 `=SUM(E...:E...)` 与正式兑现表严丝合缝。
+    3. 新增 `test_unapproved_extra_rewards_excluded_from_payout_but_kept_in_appendix` 与 `test_unapproved_extra_rewards_not_counted_in_summary`。
+- **验证**：
+  - `python -m pytest backend/projects/monthly_data_show/tests -v`：**20 passed**；
+  - `npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 22.90s**（0 错误）。
+
+## 2026-12-08 额外嘉奖新增「嘉奖申请理由及内容」大段文本字段并优化前后端展示与导出 (`HeatingCompetitionView.vue`, `competition_export_service.py`, `test_competition_export.py`)
+- **缘由**：此前额外嘉奖仅提供“嘉奖项目名称”“嘉奖金额”与“备注 / 认定依据”，各单位申报时的大段事迹与申请内容只能挤在单行“嘉奖项目名称”里；同时单行窄表与固定行高无法优雅承载多行长文。
+- **改动点**：
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`：
+    1. 数据模型：为 7 家竞赛单位 `extraRewards` 及第 8 张卡片 `customExtraRewards` 统一新增 `reason` 字段，在 `addExtraRewardItem()`、`addCustomExtraRewardItem()`、`normalizeCustomExtraRewards()`、`normalizeLoadedUnits()`、`customExtraGroupedUnits` 与 `extraRewardUnitCount` 中完整兼容历史存档/草稿。
+    2. `tab=extra_rewards` 排版升级：将原本单行多列表格重构为双层结构化卡片条目（`.extra-record-list` / `.extra-record-card`）——顶部横向整齐排布序号、[单位名称]、嘉奖项目名称、金额与备注；底部独占 100% 宽度展示「📝 嘉奖申请理由及内容」（含字数统计与可纵向拉伸 `<textarea>`，支持回车分段，定稿只读态切换为自动换行完整预览块 `.extra-reason-readonly`）。
+    3. `tab=overview` 展示优化：新增 `getUnitExtraRewardTooltip()` 为主排行榜“额外嘉奖”列补齐悬停摘要；下方「其他单位额外嘉奖汇总」改为纵向条目与块级引用块（`.custom-extra-ov-item` / `.custom-extra-ov-reason`）以防长文撑坏胶囊标签。
+  - `backend/projects/monthly_data_show/services/competition_export_service.py` & `tests/test_competition_export.py`：
+    1. `_get_unit_extra_rewards()` 与 `_get_custom_extra_rewards()` 兼容提取 `reason`。
+    2. Sheet 3《计算过程明细》「附表二：各单位额外嘉奖项目及金额明细」扩展至 `A:K` 列，将 `F:I` 合并为超宽「嘉奖申请理由及内容」列（`wrap_text=True`）、`J:K` 展示「备注 / 认定依据」，新增 `_estimate_wrapped_lines()` 按全角字符宽度与换行动态放大行高，防止大段文字在 Excel 中被截断。
+    3. 更新 `test_extra_rewards_populate_summary_and_detail_sheet` 验证多行申请理由导出与自适应行高。
+- **验证**：
+  - `python -m pytest backend/projects/monthly_data_show/tests -v`：**18 passed**；
+  - `npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 27.04s**（0 错误）。
+
+## 2026-12-08 统一服务投诉率入口：测算台改为只读联动，「投诉率排名」页统一弹窗核定完成值与得分 (`HeatingCompetitionView.vue`)
+- **缘由**：此前指标竞赛页中「非计划停炉停机」「安全文明生产」已收口至 `safety_ledger` 维护并在 `calculation` 测算台只读展示，但「服务投诉率」却在测算台允许弹窗改值/改分，而在专门的 `complaints`（投诉率排名）标签页仅提供裸输入框改值且不能改分、无理由留痕与原值还原，逻辑与交互体验不一致。
+- **改动点**：
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`：
+    1. **测算台（`tab=calculation`）**：将 `ind.calcType === 'complaint_rank'` 纳入只读联动分支——实际完成值单元格改用 `.ind-locked-ledger-cell.ind-locked-complaint-cell` 展示纯数值（移除冗余单位并与常规指标右对齐防串行，保留 `isManualActual` 琥珀色联动提示），悬停浮现 `.ind-hover-actions` 内的 `排名页 ✍️` 跳转按钮（整格点击亦可调用 `goToComplaintsTab()`）；测算得分列与 `shutdown` 统一作为只读徽章展示（保留 `score-manual` 高亮与原值/理由 tooltip）。
+    2. **投诉率排名页（`tab=complaints`）**：移除裸数字输入框，统一将「投诉率实际完成值（`.c-display-cell`）」与「最终计入得分（`.ind-score-cell-wrap`）」接入 `openIndicatorEditModal()` 悬浮“修改”按钮与修正弹窗（支持必填修改理由、记住系统原值/公式原分、一键 `↺` 还原 `restoreIndicatorField()` 及 `isFinalLocked` 定稿锁定，避免直接打字时整行实时跳位重排）；保留红黑榜开关，并在单位列与计分明细列展示人工调整标签及修改理由。
+- **影响面**：仅前端组件交互与展示收口，不涉及后端接口与数据库表结构变更，兼容既有草稿与归档数据字段（`isManualActual`/`isManualScore`/`actualModifyReason`/`scoreModifyReason`/`manualScoreValue` 等）。
+- **验证**：`npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 24.76s**（0 错误）。
+
+## 2026-12-07 回收 `Group_viewer`（`nyjt`）的数据审批页与常量指标页访问权限 (`daily_report_25_26.json`)
+- **改动点**：从 [backend_data/shared/auth/permissions/daily_report_25_26.json](file:///D:/编程项目/phoenix/backend_data/shared/auth/permissions/daily_report_25_26.json) 中 `Group_viewer` 的 `page_access` 与 `sheet_rules` 移除 `data_approval`（数据审批页面）和 `constant_data`（常量指标页面）。
+- **验证**：`AuthManager()._ensure_loaded()` 解析确认 `Group_viewer` 在 `daily_report_25_26` 的 `page_access` 仅保留 `dashboard`、`data_show`、`data_entry`、`data_analysis`、`dynamic_plan`、`dispatch_info`、`joint_evaluation`、`placeholder`（且 `can_extract_xlsx: False`）。
+
+## 2026-12-07 收紧 `Group_viewer`（`nyjt`）全站导出数据表权限并在前后端全面接入 `can_extract_xlsx` 鉴权 (`permissions/*.json`, `workspace.py`, `complaint_optimizer.py`, 前端 8 个业务页面)
+- **缘由**：此前 `daily_report_25_26` 与 `monthly_data_show` 模块未真正将导出按钮及后端导出接口接入 `can_extract_xlsx` 开关，导致虽配置为 `false` 但 `Group_viewer` 仍能点击导出数据表。按用户要求取消 `Group_viewer`（`nyjt`）全部导出数据表权限。
+- **改动点**：
+  - `backend_data/shared/auth/permissions/daily_report_25_26.json` & `monthly_data_show.json`：保持 `Group_viewer` 的 `can_extract_xlsx: false`；将其余非浏览组（`Global_admin`、`Group_admin`、`ZhuChengQu_admin`、`Unit_admin`、`unit_filler`、`shoudian_filler`）的 `can_extract_xlsx` 明确设为 `true`，保留正常业务角色导出能力。
+  - `backend/projects/monthly_data_show/api/workspace.py` & `daily_report_25_26/api/complaint_optimizer.py` & `tests/test_competition_export.py`：`POST /monthly-data-show/competition/export`、`POST /monthly-data-show/extract-csv`、`POST /data_entry/complaints/optimize` 与 `GET /data_entry/complaints/kdocs/download` 接入 `can_extract_xlsx` 校验，拦截无权账号返回 `403`；新增 `test_group_viewer_cannot_export_competition_excel`。
+  - 前端 8 个数据视图全部接入 `auth.canExtractXlsxFor(...)`（`v-if="canExtractXlsx"` 隐藏按钮 + 处理函数前置守卫）：`DisplayRuntimeView.vue`（导出Excel 与 📷导出截图）、`DataAnalysisView.vue`（下载 Excel）、`DataEntryView.vue`（投诉明细 CSV）、`DynamicPlanMetricsView.vue`（导出月度计划表）、`SpotElectricityView.vue`（导出 Excel/CSV）、`JointEvaluationView.vue`（导出 Excel）、`HeatingCompetitionView.vue`（导出竞赛报表）与 `MonthlyDataShowQueryToolView.vue`（导出 XLSX）。
+- **验证**：
+  - `python -m pytest backend/projects/monthly_data_show/tests backend/projects/daily_report_25_26/tests/test_joint_evaluation.py -v`：**26 passed**；
+  - `npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 18.76s**（0 错误）。
+
 ## 2026-12-07 为「📊 指标评分测算台」标签页添加常驻浅蓝底色高亮 (`HeatingCompetitionView.vue`)
 - **缘由**：按用户要求在导航标签栏中突出「📊 指标评分测算台」的核心地位，方便快速识别切换。
 - **改动点**：

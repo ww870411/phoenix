@@ -177,6 +177,7 @@
 
             <!-- 导出按钮 -->
             <button
+              v-if="canExtractXlsx"
               class="btn primary export-btn"
               type="button"
               :disabled="loading || (viewMode === 'range' && rangeSubMode === 'period' ? !periodTrends.length : viewMode === 'range' && rangeSubMode === 'monthly' ? !monthlyTrends.length : viewMode === 'range' && rangeSubMode === 'daily' && dailyTableSubMode === 'dailySummary' ? !dailyTrends.length : !points.length)"
@@ -3267,6 +3268,7 @@ function notifySpotExport(fileName, mode, rowCount) {
 
 // 导出 Excel / CSV
 function exportCurrentData() {
+  if (!canExtractXlsx.value) return
   if (viewMode.value === 'range' && rangeSubMode.value === 'monthly') {
     const target = displayedMonthlyTrends.value.length ? displayedMonthlyTrends.value : monthlyTrends.value
     if (!target.length) return
@@ -3490,6 +3492,7 @@ async function toggleChartFullscreen() {
 
 const auth = useAuthStore()
 const canImportBills = computed(() => String(auth.user?.group || '').trim().toLowerCase() === 'global_admin')
+const canExtractXlsx = computed(() => auth.canExtractXlsxFor('daily_report_25_26'))
 
 onMounted(async () => {
   if (route.query.pageName === '电力市场数据') {

@@ -289,7 +289,7 @@
         <footer class="complaint-modal-footer">
           <div class="complaint-modal-footer-left">
             <button class="btn secondary" type="button" @click="copyComplaintSummary">📋 复制统计表</button>
-            <button class="btn secondary" type="button" @click="downloadComplaintCsv">📥 导出明细 CSV</button>
+            <button v-if="canExtractXlsx" class="btn secondary" type="button" @click="downloadComplaintCsv">📥 导出明细 CSV</button>
           </div>
           <div class="complaint-modal-footer-right">
             <button class="btn ghost" type="button" @click="isComplaintModalOpen = false">稍后核对</button>
@@ -570,6 +570,7 @@ const isDailyPage = computed(() => {
 const userGroup = computed(() => auth.user?.group ?? '')
 const normalizedGroup = computed(() => userGroup.value.toLowerCase())
 const canSubmitCurrentProject = computed(() => auth.canSubmitFor(projectKey));
+const canExtractXlsx = computed(() => auth.canExtractXlsxFor(projectKey));
 const isUnitScopedEditor = computed(() => normalizedGroup.value === 'unit_admin' || normalizedGroup.value === 'unit_filler')
 const isGlobalAdmin = computed(() => normalizedGroup.value === 'global_admin')
 const isGroupAdminOrHigher = computed(() => normalizedGroup.value === 'global_admin' || normalizedGroup.value === 'group_admin')
@@ -2953,6 +2954,7 @@ async function copyComplaintSummary() {
   catch { showSubmitFeedback('error', '复制失败，请使用导出功能。', { autoHide: false }) }
 }
 function downloadComplaintCsv() {
+  if (!canExtractXlsx.value) return
   const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`
   const rows = [['业务日期', complaintStats.value.business_date], ['本月开始', complaintStats.value.month_start], ['供暖期开始', complaintStats.value.season_start], ['结果完整', complaintStats.value.complete ? '是' : '否'], ['未归属名称及数量', Object.entries(complaintStats.value.unmatched.names).map(([name, count]) => `${name}: ${count}`).join('；')], ...complaintStats.value.issues.map(issue => ['未计入记录', issue.sheet, issue.row, issue.reason]), [], ['单位', ...complaintMetrics.map(m => m.label)], ...complaintSummaryRows.value.map(row => [row.name, ...complaintMetrics.map(m => row.metrics[m.key])]), [], ['工作表', '行号', '来源', '日期', '编号', '类型', '投诉类别', '服务中心', '办理情况'], ...complaintStats.value.records.map(r => [r.sheet, r.row, r.source, r.date, r.identifier, r.type, r.category, r.center_original, r.status])]
   const fileName = `投诉统计_${complaintStats.value.business_date}.csv`

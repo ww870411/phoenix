@@ -227,7 +227,7 @@
         <div class="result-head">
           <h3>查询结果</h3>
           <div class="result-actions">
-            <button class="btn" type="button" :disabled="loading || exportLoading || !rows.length" @click="downloadXlsx">
+            <button v-if="canExtractXlsx" class="btn" type="button" :disabled="loading || exportLoading || !rows.length" @click="downloadXlsx">
               {{ exportLoading ? '导出中...' : '导出 XLSX' }}
             </button>
           </div>
@@ -730,6 +730,7 @@ const breadcrumbItems = computed(() => [
 const auth = useAuthStore()
 const AI_SETTINGS_PROJECT_KEY = 'monthly_data_show'
 const canConfigureAiSettings = computed(() => auth.canManageAiSettingsFor(AI_SETTINGS_PROJECT_KEY))
+const canExtractXlsx = computed(() => auth.canExtractXlsxFor(AI_SETTINGS_PROJECT_KEY))
 
 const limit = 200
 const offset = ref(0)
@@ -1634,6 +1635,7 @@ function finalizeSheet(sheet, columnWidths = []) {
 }
 
 async function downloadXlsx() {
+  if (!canExtractXlsx.value) return
   if (!rows.value.length || exportLoading.value) return
   exportLoading.value = true
   errorMessage.value = ''
