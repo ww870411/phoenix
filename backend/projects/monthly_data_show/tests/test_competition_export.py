@@ -233,6 +233,9 @@ class CompetitionExportTests(unittest.TestCase):
         self.assertEqual(ws_mat["F6"].value, "供暖热单耗")
         self.assertEqual(ws_mat["B8"].value, "现货电价")
         self.assertEqual(ws_mat["B13"].value, "红黑榜奖惩")
+        self.assertEqual(ws_mat["C13"].value, "-")
+        self.assertEqual(ws_mat["E13"].value, "-")
+        self.assertTrue(str(ws_mat["G13"].value).startswith("=IF('计算过程明细'!"))
         self.assertEqual(ws_mat["C14"].value, "=MAX(0, SUM(C5:C13))")
         self.assertTrue(str(ws_mat["C5"].value).startswith("=IF('计算过程明细'!"))
 
@@ -667,6 +670,47 @@ class CompetitionExportTests(unittest.TestCase):
                 cell = ws_extra.cell(row=r, column=c)
                 if cell.value is not None:
                     self.assertEqual(cell.font.color.rgb, "00000000")
+
+    def test_beihai_and_xianghai_exclude_redblack_from_detail_sheet(self):
+        """北海、香海热电厂无供暖红黑榜考核，《计算过程明细》应去掉相关记录，仅保留5家供热单位。"""
+        units = _sample_complete_units()
+        # 即使脏数据中误带了红黑榜标记，北海/香海也不应在《计算过程明细》生成红黑榜奖惩行
+        units[0]["isRedListed"] = True
+        units[1]["isBlackListed"] = True
+
+        xlsx_bytes, _ = generate_competition_excel(
+            {
+                "month": "2026-11",
+                "month_label": "2026年11月",
+                "status_note": "红黑榜范围校验",
+                "units_data": units,
+            }
+        )
+        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
+        ws_det = wb["计算过程明细"]
+        rb_units = [
+            ws_det.cell(row=r, column=1).value
+            for r in range(5, ws_det.max_row + 1)
+            if ws_det.cell(row=r, column=3).value == "红黑榜奖惩"
+        ]
+        self.assertEqual(
+            rb_units,
+            ["供热公司", "金州热电", "北方热电", "金普公司", "庄河环海"],
+        )
+        self.assertNotIn("北海热电厂", rb_units)
+        self.assertNotIn("香海热电厂", rb_units)
+
+        # 确认北海/香海单位小计公式终点行紧随“安全环保事故”行
+        beihai_acc_row = next(
+            r for r in range(5, ws_det.max_row + 1)
+            if ws_det.cell(row=r, column=1).value == "北海热电厂" and ws_det.cell(row=r, column=3).value == "安全环保事故"
+        )
+        self.assertIn("【北海热电厂】综合得分小计", str(ws_det.cell(row=beihai_acc_row + 1, column=1).value or ""))
+        self.assertEqual(ws_det.cell(row=beihai_acc_row + 1, column=10).value, f"=MAX(0, SUM(J5:J{beihai_acc_row}))")
+
+        ws_mat = wb["指标得分矩阵"]
+        self.assertEqual(ws_mat["C13"].value, "-")
+        self.assertEqual(ws_mat["E13"].value, "-")
 
 
 if __name__ == "__main__":

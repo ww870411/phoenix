@@ -1,5 +1,12 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-08 去掉竞赛导出《计算过程明细》中北海、香海热电厂的红黑榜奖惩记录 (`competition_export_service.py`, `test_competition_export.py`)
+- **缘由**：北海热电厂、香海热电厂为纯热电厂，本身不参与“服务投诉率”及供暖红黑榜考核；此前《计算过程明细》子工作表仍为全部 7 家单位无条件生成「红黑榜奖惩」行，导致两家热电厂出现多余的红黑榜记录。
+- **改动点**：
+  - `backend/projects/monthly_data_show/services/competition_export_service.py`：在 `_build_detail_sheet()` 第 4 步「红黑榜奖惩」前增加 `has_redblack_assessment` 判定（排除 `BeiHai` / `XiangHai` 且要求单位指标中包含 `calcType == "complaint_rank"`），仅对 5 家供热单位写入「红黑榜奖惩」明细行与 `indicator_coord_map[(unit_code, "redblack")]` 坐标；联动影响下，`指标得分矩阵` 中北海（`C13`）、香海（`E13`）对应分值通过 `_ref_formula()` 自动显示 `-`，小计公式 `=MAX(0, SUM(...))` 自动跳过文本 `-` 保持准确。
+  - `backend/projects/monthly_data_show/tests/test_competition_export.py`：补充 `test_generate_complete_3_sheet_workbook` 与新增 `test_beihai_and_xianghai_exclude_redblack_from_detail_sheet` 断言校验。
+- **验证**：`python -m pytest backend/projects/monthly_data_show/tests -v`：**21 passed**（in 3.96s）。
+
 ## 2026-12-08 全面优化供暖期指标竞赛页面组手机窄屏响应式排版与触屏体验 (`HeatingCompetitionView.vue`)
 - **缘由**：此前仅设 `1200px` 与 `900px` 两个简略断点，手机端下存在操作按钮组溢出、7 页签横向撑宽、KPI 单列占屏过长、安全台账与额外嘉奖录入行窄挤、投诉率直方图串行及触屏悬浮层遮挡数值等问题。
 - **改动点**：

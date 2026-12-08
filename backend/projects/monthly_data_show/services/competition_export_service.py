@@ -665,31 +665,40 @@ def _build_detail_sheet(
         indicator_coord_map[(unit_code, "accident")] = f"J{cur_row}"
         cur_row += 1
 
-        # 4) 红黑榜奖惩（红榜+5分已计入“服务投诉率”指标，此处不再重复计分，仅记录核查状态）
-        is_red = bool(unit.get("isRedListed"))
-        is_black = bool(unit.get("isBlackListed"))
-        rb_score = 0.0
-        if is_black and is_red:
-            rb_status, rb_proc = "红榜+黑榜", "进入民心网黑榜触发一票否决（取消当月资格）；红榜+5.00分已计入“服务投诉率”"
-        elif is_black:
-            rb_status, rb_proc = "民心网黑榜", "进入民心网投诉黑榜，一票否决取消当月兑现资格（服务投诉率仍按排名计分）"
-        elif is_red:
-            rb_status, rb_proc = "民心网红榜", "进入民心网投诉红榜（+5.00分已计入“服务投诉率”指标最终得分，不在此重复计分）"
-        else:
-            rb_status, rb_proc = "无", "未进入民心网红黑榜 → 0.00分"
+        # 4) 红黑榜奖惩（红榜+5分已计入“服务投诉率”指标，此处不再重复计分，仅记录核查状态；
+        #    北海热电厂、香海热电厂无供暖红黑榜考核，不写入《计算过程明细》）
+        has_redblack_assessment = (
+            unit_code not in ("BeiHai", "XiangHai")
+            and any(
+                isinstance(i, dict) and i.get("calcType") == "complaint_rank"
+                for i in (unit.get("indicators") or [])
+            )
+        )
+        if has_redblack_assessment:
+            is_red = bool(unit.get("isRedListed"))
+            is_black = bool(unit.get("isBlackListed"))
+            rb_score = 0.0
+            if is_black and is_red:
+                rb_status, rb_proc = "红榜+黑榜", "进入民心网黑榜触发一票否决（取消当月资格）；红榜+5.00分已计入“服务投诉率”"
+            elif is_black:
+                rb_status, rb_proc = "民心网黑榜", "进入民心网投诉黑榜，一票否决取消当月兑现资格（服务投诉率仍按排名计分）"
+            elif is_red:
+                rb_status, rb_proc = "民心网红榜", "进入民心网投诉红榜（+5.00分已计入“服务投诉率”指标最终得分，不在此重复计分）"
+            else:
+                rb_status, rb_proc = "无", "未进入民心网红黑榜 → 0.00分"
 
-        rb_vals = [unit_name, "管理指标", "红黑榜奖惩", "-", "-", rb_status, "-", "-", rb_proc, rb_score, "手动认定"]
-        rb_lines = max(1, _estimate_wrapped_lines(rb_proc, 48))
-        ws.row_dimensions[cur_row].height = max(21, rb_lines * 15 + 6)
-        for c_idx, val in enumerate(rb_vals, start=1):
-            cell = ws.cell(row=cur_row, column=c_idx, value=val)
-            cell.font = _FONT_TD_RED if is_black and c_idx in (6, 9) else (_FONT_TD_GREEN if is_red and c_idx in (6, 9, 10) else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD))
-            cell.border = _BORDER_ALL
-            cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 4, 5, 6, 7, 8) else (_ALIGN_RIGHT if c_idx == 10 else _ALIGN_LEFT)
-            if c_idx == 10:
-                cell.number_format = "0.00"
-        indicator_coord_map[(unit_code, "redblack")] = f"J{cur_row}"
-        cur_row += 1
+            rb_vals = [unit_name, "管理指标", "红黑榜奖惩", "-", "-", rb_status, "-", "-", rb_proc, rb_score, "手动认定"]
+            rb_lines = max(1, _estimate_wrapped_lines(rb_proc, 48))
+            ws.row_dimensions[cur_row].height = max(21, rb_lines * 15 + 6)
+            for c_idx, val in enumerate(rb_vals, start=1):
+                cell = ws.cell(row=cur_row, column=c_idx, value=val)
+                cell.font = _FONT_TD_RED if is_black and c_idx in (6, 9) else (_FONT_TD_GREEN if is_red and c_idx in (6, 9, 10) else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD))
+                cell.border = _BORDER_ALL
+                cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 4, 5, 6, 7, 8) else (_ALIGN_RIGHT if c_idx == 10 else _ALIGN_LEFT)
+                if c_idx == 10:
+                    cell.number_format = "0.00"
+            indicator_coord_map[(unit_code, "redblack")] = f"J{cur_row}"
+            cur_row += 1
 
         # 5) 单位小计行
         unit_end_row = cur_row - 1

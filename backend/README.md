@@ -1,3 +1,7 @@
+## 2026-12-08 去掉竞赛导出《计算过程明细》中北海、香海热电厂的红黑榜奖惩记录 (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py`**：`_build_detail_sheet()` 在输出「红黑榜奖惩」行前增加 `has_redblack_assessment` 判定（排除 `BeiHai`、`XiangHai` 且仅针对含 `complaint_rank` 指标的 5 家供热单位生成该行及 `indicator_coord_map[(unit_code, "redblack")]`），使北海、香海在《计算过程明细》中不再出现红黑榜记录，且《指标得分矩阵》对应分值通过 `_ref_formula()` 自动展示 `-`。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：新增 `test_beihai_and_xianghai_exclude_redblack_from_detail_sheet` 并完善矩阵行 13 引用断言（`monthly_data_show/tests` 共 `21 passed`）。
+
 ## 2026-12-08 统一导出报表《额外嘉奖明细》全表文字为纯黑色 (`competition_export_service.py`, `test_competition_export.py`)
 - **`projects/monthly_data_show/services/competition_export_service.py`**：新增 `_FONT_BLACK_TITLE` / `_FONT_BLACK` / `_FONT_BLACK_BOLD`（`color="000000"`），将 `_build_extra_rewards_appendix_sheet()` 中标题、说明、数据行（不论是否批准）、审批状态与合计行统一调整为纯黑色，提升黑白打印清晰度；`test_competition_export.py` 补充全表字体颜色 `00000000` 校验（`monthly_data_show/tests` 共 `20 passed`）。
 
