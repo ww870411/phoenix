@@ -563,7 +563,6 @@
             <div class="kpi-content">
               <div class="kpi-label">参评单位总数</div>
               <div class="kpi-val font-mono">7 <span class="unit-text">家</span></div>
-              <div class="kpi-sub">热电厂 2 家 · 供热/分厂 5 家</div>
             </div>
           </div>
 
@@ -2133,7 +2132,6 @@
             <div class="kpi-content">
               <div class="kpi-label">参评单位总数</div>
               <div class="kpi-val font-mono">7 <span class="unit-text">家</span></div>
-              <div class="kpi-sub">热电厂 2 家 · 供热/分厂 5 家</div>
             </div>
           </div>
 

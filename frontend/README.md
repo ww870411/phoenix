@@ -1,3 +1,6 @@
+## 2026-12-09 精简指标竞赛「参评单位总数」KPI 卡片移除副文案 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除 `tab=calculation` 与 `tab=overview` 中 `.calc-kpi-card.kpi-units` 下方的 `热电厂 2 家 · 供热/分厂 5 家` 副文案，保持卡片简洁（`npm --prefix frontend run build` 1120 modules，20.26s 通过）。
+
 ## 2026-12-09 精简测算台「同期完成值」表头并透传导出开关至 Excel 报表 (`HeatingCompetitionView.vue`, `api.js`)
 - **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除测算台表头 `(YYYY-MM)` 月份副文案（直接显示「同期完成值」）；`handleExportExcel()` 在开关开启时先触发 `ensureSamePeriodActualLoaded()` 并向导出接口透传 `includeYoyActual: showSamePeriodActual.value`。
 - **`src/projects/daily_report_25_26/services/api.js`**：`exportCompetitionExcel()` 请求体补充透传 `include_yoy_actual` 布尔参数（`npm --prefix frontend run build` 1120 modules，24.39s 通过）。

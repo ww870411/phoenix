@@ -1,5 +1,11 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-09 精简竞赛「参评单位总数」KPI 卡片去除“热电厂 2 家 · 供热/分厂 5 家”副文案 (`HeatingCompetitionView.vue`)
+- **缘由**：按用户需求，移除指标评分测算台（及结果总览对应卡片组）中「参评单位总数」卡片下方多余的 `热电厂 2 家 · 供热/分厂 5 家` 副文案。
+- **改动点**：
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`：移除 `.calc-kpi-card.kpi-units` 内的 `<div class="kpi-sub">热电厂 2 家 · 供热/分厂 5 家</div>`（涉及 `tab=calculation` 与 `tab=overview` 两处共用 KPI 卡片）。
+- **验证**：`npm --prefix frontend run build`（1120 modules，20.26s，0 错误）。
+
 ## 2026-12-09 精简「同期完成值」表头展示并支持按开关状态联动导出至 Excel (`HeatingCompetitionView.vue`, `api.js`, `workspace.py`, `competition_export_service.py`)
 - **缘由**：测算台“同期完成值”列无需展示 `(YYYY-MM)` 括号月份；同时在用户打开「显示同期完成值」开关时，导出竞赛 Excel 报表时也应同步包含该字段。
 - **改动点**：
