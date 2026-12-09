@@ -3381,6 +3381,7 @@ class ExportCompetitionExcelRequest(BaseModel):
     status_note: str = ""
     units_data: List[Dict[str, Any]] = []
     custom_extra_rewards: List[Dict[str, Any]] = []
+    include_yoy_actual: bool = False
 
 
 @router.post(

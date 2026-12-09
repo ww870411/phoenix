@@ -1,3 +1,13 @@
+## 2026-12-09 精简测算台「同期完成值」表头并透传导出开关至 Excel 报表 (`HeatingCompetitionView.vue`, `api.js`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除测算台表头 `(YYYY-MM)` 月份副文案（直接显示「同期完成值」）；`handleExportExcel()` 在开关开启时先触发 `ensureSamePeriodActualLoaded()` 并向导出接口透传 `includeYoyActual: showSamePeriodActual.value`。
+- **`src/projects/daily_report_25_26/services/api.js`**：`exportCompetitionExcel()` 请求体补充透传 `include_yoy_actual` 布尔参数（`npm --prefix frontend run build` 1120 modules，24.39s 通过）。
+
+## 2026-12-09 供暖期指标竞赛测算台新增「显示同期完成值」开关 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：在 `tab=calculation` 工具栏新增默认关闭（`showSamePeriodActual = ref(false)`）的「显示同期完成值」滑块开关；开启后在「实际完成值」右侧动态渲染只读「同期完成值 (`YYYY-MM`)」列（支持来源 Tooltip 提示及千分位/小数位对齐）；新增共享对齐函数 `matchExtractedIndicator()` 与按需只读补齐 `ensureSamePeriodActualLoaded()`，确保已保存/已定稿记录开启开关后也可无侵入补齐同期完成值（`npm --prefix frontend run build` 1120 modules，20.17s 通过）。
+
+## 2026-12-09 修复 R2 备份配置密钥框被浏览器自动填充并静默覆写问题 (`AdminConsoleView.vue`)
+- **`src/projects/daily_report_25_26/pages/AdminConsoleView.vue`**：将 `showR2ConfigPanel` 默认改为 `false`（仅配置未完整时自动展开），`loadR2Config()` 加载后强制清空 `r2ConfigForm.secret_access_key`；为 R2 表单增加独立 `name`、`autocomplete="new-password"` / `"off"`、密码管理器忽略属性与 `r2SecretReadonly`（聚焦前只读防填充），并引入 `r2ConfigDirty` / `r2SecretDirty` 显式脏标记，使 `buildR2ConfigPayload()` 与 `handleStartR2Upload()` 仅在用户主动编辑时才提交更新，彻底避免登录密码误覆盖 `r2_backup_config.json`（`npm --prefix frontend run build` 1120 modules，21.82s 通过）。
+
 ## 2026-12-09 操作审计新增终端特征采集展示、账号设备统计弹窗与同设备多账号预警 (`audit.js`, `api.js`, `AdminConsoleView.vue`)
 - **`src/projects/daily_report_25_26/services/audit.js`**：新增物理分辨率（`screen.width x screen.height`）、CPU 逻辑核数、内存（`deviceMemory`）、操作系统（`userAgentData` 区分 Win10/Win11）、浏览器主版本与 WebGL 显卡渲染器（`UNMASKED_RENDERER_WEBGL`）采集缓存，确保每条 `page_open` / `click` 事件均完整附带终端特征上报。
 - **`src/projects/daily_report_25_26/services/api.js`**：新增 `getAdminAuditDevicesOverview()` 与 `getAdminAuditAccountDevices(username)` 接口函数。

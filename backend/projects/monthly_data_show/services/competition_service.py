@@ -182,63 +182,78 @@ def _fetch_spot_price_metrics(session: Any, start_d: date, end_d: date) -> Dict[
     }
 
 
-def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
-    """
-    一键从系统自动提取竞赛所需月度指标：
-    1. 从 monthly_data_show 提取 7 家单位能耗与运营指标的计划值与完成值（月报未出数前实际值保持为空）；
-    2. 从 spot_electricity_15min_data 动态计算北海/香海电厂加权现货电价与辽宁统一结算点均价×1.05基准；
-    3. 从 daily_basic_data 提取月末服务净投诉累计量，并结合 constant_data 供暖收费面积折算万平米投诉率；
-    4. 对非停、断管率、安全文明等手动填报项预置标准缺省值（不与系统其他表联动）。
-    """
-    start_d, end_d = parse_month_date(month_str)
+def _shift_month_year_safe(start_d: date, years: int = -1) -> Tuple[date, date]:
+    """按年偏移月份并返回目标月的月初与月末日期。"""
+    target_year = start_d.year + years
+    target_month = start_d.month
+    yoy_start = date(target_year, target_month, 1)
+    yoy_end = date(target_year, target_month, calendar.monthrange(target_year, target_month)[1])
+    return yoy_start, yoy_end
 
-    monthly_records: List[Dict[str, Any]] = []
-    complaint_records: Dict[str, Dict[str, Any]] = {}
-    area_records: Dict[str, float] = {}
-    spot_metrics: Dict[str, Any] = {}
-    latest_daily_date = ""
 
-    # 1. 采用月报官方计算引擎获取全量指标（支持动态公式计算，如全厂热效率、供暖单耗等）
-    monthly_engine_map: Dict[Tuple[str, str, str], float] = {}
+def _resolve_heating_season_period(d: date) -> str:
+    """根据日期推断供暖季标识（如 2025-11 -> '25-26'，2026-02 -> '25-26'）。"""
+    start_year = d.year if d.month >= 9 else d.year - 1
+    return f"{start_year % 100:02d}-{(start_year + 1) % 100:02d}"
+
+
+def _query_monthly_engine_map(
+    start_d: date,
+    end_d: date,
+    types: List[str],
+    report_month_d: Optional[date] = None,
+) -> Dict[Tuple[str, str, str], float]:
+    """调用月报官方计算引擎获取指标字典（含北海+北海水炉双口径聚合）。"""
+    engine_map: Dict[Tuple[str, str, str], float] = {}
     try:
         from backend.projects.monthly_data_show.api.workspace import query_month_data_show, QueryRequest
-        req = QueryRequest(
-            date_from=start_d.isoformat(),
-            date_to=end_d.isoformat(),
-            report_month_from=start_d.isoformat(),
-            report_month_to=end_d.isoformat(),
-            companies=["北海", "香海", "供热公司", "主城区", "金州", "北方", "金普", "庄河"],
-            items=[
+
+        req_kwargs: Dict[str, Any] = {
+            "date_from": start_d.isoformat(),
+            "date_to": end_d.isoformat(),
+            "companies": ["北海", "香海", "供热公司", "主城区", "金州", "北方", "金普", "庄河"],
+            "items": [
                 "耗标煤总量", "电厂耗水量", "全厂热效率", "外购热量",
                 "供暖热耗率", "供暖电耗率", "供暖水耗率",
             ],
-            periods=["month"],
-            types=["plan", "real"],
-            limit=500,
-        )
-        res_engine = query_month_data_show(req)
+            "periods": ["month"],
+            "types": types,
+            "limit": 500,
+        }
+        if report_month_d is not None:
+            rm_end = date(
+                report_month_d.year,
+                report_month_d.month,
+                calendar.monthrange(report_month_d.year, report_month_d.month)[1],
+            )
+            req_kwargs["report_month_from"] = report_month_d.isoformat()
+            req_kwargs["report_month_to"] = rm_end.isoformat()
+
+        res_engine = query_month_data_show(QueryRequest(**req_kwargs))
         for r in res_engine.rows:
             comp = str(r.get("company") or "")
             item = str(r.get("item") or "")
             v_type = str(r.get("type") or "")
             val = r.get("value")
             if val is not None:
-                monthly_engine_map[(comp, item, v_type)] = float(val)
+                engine_map[(comp, item, v_type)] = float(val)
 
         # 北海热电厂在月报中拆分为“北海”（热电联产）和“北海水炉”（纯供热），需按双口径聚合并重算全厂热效率
-        beihai_req = QueryRequest(
-            date_from=start_d.isoformat(),
-            date_to=end_d.isoformat(),
-            report_month_from=start_d.isoformat(),
-            report_month_to=end_d.isoformat(),
-            companies=["北海", "北海水炉"],
-            items=["耗标煤总量", "电厂耗水量", "全厂热效率"],
-            periods=["month"],
-            types=["plan", "real"],
-            aggregate_companies=True,
-            limit=500,
-        )
-        res_beihai = query_month_data_show(beihai_req)
+        bh_kwargs: Dict[str, Any] = {
+            "date_from": start_d.isoformat(),
+            "date_to": end_d.isoformat(),
+            "companies": ["北海", "北海水炉"],
+            "items": ["耗标煤总量", "电厂耗水量", "全厂热效率"],
+            "periods": ["month"],
+            "types": types,
+            "aggregate_companies": True,
+            "limit": 500,
+        }
+        if report_month_d is not None:
+            bh_kwargs["report_month_from"] = req_kwargs["report_month_from"]
+            bh_kwargs["report_month_to"] = req_kwargs["report_month_to"]
+
+        res_beihai = query_month_data_show(QueryRequest(**bh_kwargs))
         for r in res_beihai.rows:
             if str(r.get("company") or "") != "聚合口径":
                 continue
@@ -246,9 +261,68 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
             v_type = str(r.get("type") or "")
             val = r.get("value")
             if val is not None:
-                monthly_engine_map[("北海热电厂", item, v_type)] = float(val)
+                engine_map[("北海热电厂", item, v_type)] = float(val)
     except Exception as exc:
         print(f"[competition_service] 调用月报官方计算引擎警告: {exc}")
+    return engine_map
+
+
+def _extract_yoy_record_actuals(data_payload: Any) -> Dict[Tuple[str, str], float]:
+    """从去年同月竞赛归档记录中提取各单位各指标的实际完成值作为同期参考兜底。"""
+    result: Dict[Tuple[str, str], float] = {}
+    if not isinstance(data_payload, list):
+        return result
+    for unit in data_payload:
+        if not isinstance(unit, dict):
+            continue
+        unit_code = str(unit.get("code") or "").strip()
+        indicators = unit.get("indicators")
+        if not unit_code or not isinstance(indicators, list):
+            continue
+        for ind in indicators:
+            if not isinstance(ind, dict):
+                continue
+            ind_name = str(ind.get("name") or "").strip()
+            val = ind.get("actualValue")
+            if ind_name and val is not None and val != "":
+                try:
+                    result[(unit_code, ind_name)] = float(val)
+                except (TypeError, ValueError):
+                    continue
+    return result
+
+
+def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
+    """
+    一键从系统自动提取竞赛所需月度指标：
+    1. 从 monthly_data_show 提取 7 家单位能耗与运营指标的计划值、完成值及上年同期完成值；
+    2. 从 spot_electricity_15min_data 动态计算北海/香海电厂加权现货电价与辽宁统一结算点均价×1.05基准（及同期电价）；
+    3. 从 daily_basic_data 提取月末服务净投诉累计量，并结合 constant_data 供暖收费面积折算万平米投诉率（及同期投诉率）；
+    4. 对非停、断管率、安全文明等手动填报项预置标准缺省值，若有去年同月竞赛归档则提取同期完成值。
+    """
+    start_d, end_d = parse_month_date(month_str)
+    yoy_start, yoy_end = _shift_month_year_safe(start_d, -1)
+    yoy_month_str = f"{yoy_start.year}-{yoy_start.month:02d}"
+    yoy_season_period = _resolve_heating_season_period(yoy_start)
+
+    monthly_records: List[Dict[str, Any]] = []
+    yoy_monthly_map: Dict[Tuple[str, str], float] = {}
+    complaint_records: Dict[str, Dict[str, Any]] = {}
+    yoy_complaint_records: Dict[str, Dict[str, Any]] = {}
+    area_records: Dict[str, float] = {}
+    yoy_area_records: Dict[str, float] = {}
+    spot_metrics: Dict[str, Any] = {}
+    yoy_spot_metrics: Dict[str, Any] = {}
+    yoy_archive_actuals: Dict[Tuple[str, str], float] = {}
+    latest_daily_date = ""
+
+    # 1. 采用月报官方计算引擎获取当期与上年同期指标（优先取本期月报的“上年同期”口径，缺失时回退去年同月归档月报）
+    monthly_engine_map = _query_monthly_engine_map(start_d, end_d, ["plan", "real"], report_month_d=start_d)
+    yoy_engine_map = _query_monthly_engine_map(yoy_start, yoy_end, ["real"], report_month_d=start_d)
+    yoy_engine_fallback = _query_monthly_engine_map(yoy_start, yoy_end, ["real"], report_month_d=yoy_start)
+    for key, val in yoy_engine_fallback.items():
+        if key not in yoy_engine_map:
+            yoy_engine_map[key] = val
 
     with SessionLocal() as session:
         # 2. 抽取 monthly_data_show 当月基础底表记录
@@ -270,7 +344,26 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
                 "value": float(r[4]) if r[4] is not None else None,
             })
 
-        # 3. 抽取 daily_basic_data 中当月最新一天累计净投诉量
+        # 2.1 抽取 monthly_data_show 上年同期基础底表记录（优先本期月报“上年同期”列，其次去年当月月报实际值）
+        sql_yoy_monthly = text("""
+            SELECT company, item, value, report_month
+            FROM monthly_data_show
+            WHERE date = :yoy_start
+              AND period = 'month'
+              AND type = 'real'
+              AND report_month IN (:start_d, :yoy_start)
+            ORDER BY CASE WHEN report_month = :start_d THEN 0 ELSE 1 END
+        """)
+        rows_yoy_monthly = session.execute(
+            sql_yoy_monthly,
+            {"start_d": start_d, "yoy_start": yoy_start},
+        ).fetchall()
+        for r in rows_yoy_monthly:
+            key = (str(r[0]), str(r[1]))
+            if key not in yoy_monthly_map and r[2] is not None:
+                yoy_monthly_map[key] = float(r[2])
+
+        # 3. 抽取 daily_basic_data 中当月与去年同期最新一天累计净投诉量
         sql_complaints = text("""
             SELECT company, company_cn, value, date
             FROM daily_basic_data
@@ -291,7 +384,17 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
                 if not latest_daily_date:
                     latest_daily_date = str(r[3])
 
-        # 4. 抽取 constant_data 中的供暖收费面积
+        rows_yoy_complaints = session.execute(sql_complaints, {"start_d": yoy_start, "end_d": yoy_end}).fetchall()
+        for r in rows_yoy_complaints:
+            comp_code = str(r[0])
+            if comp_code not in yoy_complaint_records and r[2] is not None:
+                yoy_complaint_records[comp_code] = {
+                    "company_cn": str(r[1]),
+                    "complaints": float(r[2]),
+                    "date": str(r[3]),
+                }
+
+        # 4. 抽取 constant_data 中的供暖收费面积（同时匹配当期与同期所属供暖季）
         sql_area = text("""
             SELECT company, value, period, operation_time
             FROM constant_data
@@ -302,11 +405,39 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
         rows_area = session.execute(sql_area).fetchall()
         for r in rows_area:
             comp_code = str(r[0])
-            if comp_code not in area_records and r[1] is not None:
-                area_records[comp_code] = float(r[1])
+            val = float(r[1]) if r[1] is not None else None
+            period_str = str(r[2] or "").strip()
+            if val is None:
+                continue
+            if comp_code not in area_records:
+                area_records[comp_code] = val
+            if period_str == yoy_season_period and comp_code not in yoy_area_records:
+                yoy_area_records[comp_code] = val
 
-        # 5. 抽取电力现货市场电价指标（北海、香海）
+        # 5. 抽取电力现货市场电价指标（北海、香海）当期与去年同期
         spot_metrics = _fetch_spot_price_metrics(session, start_d, end_d)
+        yoy_spot_metrics = _fetch_spot_price_metrics(session, yoy_start, yoy_end)
+
+        # 5.1 查询去年同月是否已有竞赛归档记录，用于台账/手动项同期完成值提取
+        try:
+            sql_yoy_record = text("""
+                SELECT data_payload
+                FROM competition_monthly_records
+                WHERE project_key = :project_key
+                  AND report_month = :yoy_start
+                LIMIT 1
+            """)
+            yoy_rec_row = session.execute(
+                sql_yoy_record,
+                {"project_key": PROJECT_KEY, "yoy_start": yoy_start},
+            ).fetchone()
+            if yoy_rec_row and yoy_rec_row[0]:
+                raw_payload = yoy_rec_row[0]
+                if isinstance(raw_payload, str):
+                    raw_payload = json.loads(raw_payload)
+                yoy_archive_actuals = _extract_yoy_record_actuals(raw_payload)
+        except Exception:
+            yoy_archive_actuals = {}
 
     # 建立底表索引：(company, item, type) -> value
     monthly_map: Dict[Tuple[str, str, str], float] = {}
@@ -336,6 +467,27 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
                 val = monthly_map.get(("主城区", item_name, val_type))
         return val, False
 
+    def get_yoy_monthly_val(comp: str, item_name: str) -> Tuple[Optional[float], bool]:
+        if comp == "北海":
+            agg_val = yoy_engine_map.get(("北海热电厂", item_name, "real"))
+            if agg_val is not None:
+                return agg_val, True
+            bh_val = yoy_monthly_map.get(("北海", item_name))
+            sl_val = yoy_monthly_map.get(("北海水炉", item_name))
+            if bh_val is not None and sl_val is not None:
+                return bh_val + sl_val, True
+            if sl_val is not None and bh_val is None:
+                return sl_val, True
+
+        val = yoy_engine_map.get((comp, item_name, "real"))
+        if val is None:
+            val = yoy_monthly_map.get((comp, item_name))
+        if val is None and comp == "供热公司":
+            val = yoy_engine_map.get(("主城区", item_name, "real"))
+            if val is None:
+                val = yoy_monthly_map.get(("主城区", item_name))
+        return val, False
+
     def build_monthly_item(
         comp: str,
         item_name: str,
@@ -344,10 +496,12 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
         scale: float = 1.0,
         percent_decimal_auto: bool = False,
     ) -> Dict[str, Any]:
-        """从月报提取单个指标；月报无实际值时不回退日报，保持 actualValue 为 None。"""
+        """从月报提取单个指标（含上年同期完成值）；月报无实际值时不回退日报，保持 actualValue 为 None。"""
         raw_plan, plan_merged = get_monthly_val(comp, item_name, "plan")
         raw_real, real_merged = get_monthly_val(comp, item_name, "real")
+        raw_yoy_real, yoy_merged = get_yoy_monthly_val(comp, item_name)
         scope_label = "北海+北海水炉" if (plan_merged or real_merged) else "monthly_data_show"
+        yoy_scope_label = "北海+北海水炉" if yoy_merged else "monthly_data_show"
 
         def _convert(val: Optional[float]) -> Optional[float]:
             if val is None:
@@ -356,11 +510,20 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
                 return round(val * 100, 2) if val <= 1.5 else round(val, 2)
             return round(val * scale, 2)
 
+        yoy_converted = _convert(raw_yoy_real)
+        yoy_source = (
+            f"{yoy_month_str} 同期月报 ({yoy_scope_label})"
+            if yoy_converted is not None
+            else f"{yoy_month_str} 暂无同期月报数据"
+        )
+
         return {
             "name": display_name,
             "unit": unit,
             "targetValue": _convert(raw_plan),
             "actualValue": _convert(raw_real),
+            "yoyActualValue": yoy_converted,
+            "yoySource": yoy_source,
             "source": _monthly_source_label(raw_plan, raw_real, scope_label=scope_label),
         }
 
@@ -369,6 +532,7 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
     spot_target = spot_metrics.get("target")
     spot_rt_date = spot_metrics.get("max_rt_date") or ""
     spot_plants = spot_metrics.get("plants") or {}
+    yoy_spot_plants = yoy_spot_metrics.get("plants") or {}
 
     for unit_code, comp_name in UNIT_MONTHLY_COMPANY_MAP.items():
         extracted_indicators: Dict[str, Dict[str, Any]] = {}
@@ -396,11 +560,23 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
             else:
                 spot_source = "电力现货 (暂无当月数据)"
 
+            yoy_p_spot = yoy_spot_plants.get(unit_code) or {}
+            yoy_p_actual = yoy_p_spot.get("actual")
+            if yoy_p_actual is None:
+                yoy_p_actual = yoy_archive_actuals.get((unit_code, "现货电价"))
+            yoy_spot_source = (
+                f"{yoy_month_str} 同期现货账单加权"
+                if yoy_p_actual is not None
+                else f"{yoy_month_str} 暂无同期现货数据"
+            )
+
             extracted_indicators["spot_price"] = {
                 "name": "现货电价",
                 "unit": "元/MWh",
                 "targetValue": spot_target,
                 "actualValue": p_actual,
+                "yoyActualValue": yoy_p_actual,
+                "yoySource": yoy_spot_source,
                 "source": spot_source,
             }
 
@@ -442,22 +618,45 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
             complaint_date = c_info["date"] if c_info else ""
             complaint_rate = round(complaint_count / area, 4) if (area and area > 0) else 0.0
 
+            yoy_c_info = yoy_complaint_records.get(d_comp)
+            yoy_area = yoy_area_records.get(d_comp) or area
+            yoy_complaint_rate: Optional[float] = None
+            yoy_complaint_source = f"{yoy_month_str} 暂无同期投诉日报"
+            if yoy_c_info is not None and yoy_area and yoy_area > 0:
+                yoy_complaint_count = yoy_c_info["complaints"]
+                yoy_complaint_date = yoy_c_info["date"]
+                yoy_complaint_rate = round(yoy_complaint_count / yoy_area, 4)
+                yoy_complaint_source = (
+                    f"{yoy_month_str} 同期日报 (截至 {yoy_complaint_date} 净投诉 {yoy_complaint_count}件 / 面积 {round(yoy_area, 2)}万㎡)"
+                )
+            elif (unit_code, "服务投诉率") in yoy_archive_actuals:
+                yoy_complaint_rate = round(yoy_archive_actuals[(unit_code, "服务投诉率")], 4)
+                yoy_complaint_source = f"{yoy_month_str} 同期竞赛归档"
+
             extracted_indicators["service_complaint_rate"] = {
                 "name": "服务投诉率",
                 "unit": "件/万㎡",
                 "targetValue": None,  # 横向排名考核，无事前固定基准
                 "actualValue": complaint_rate,
+                "yoyActualValue": yoy_complaint_rate,
+                "yoySource": yoy_complaint_source,
                 "complaintCount": complaint_count,
                 "heatingArea": round(area, 2) if area else None,
                 "source": f"日报表 (截至 {complaint_date} 净投诉 {complaint_count}件 / 面积 {round(area, 2) if area else 0}万㎡)",
             }
 
-        # 7. 台账/手动填报项的缺省值（非停、断管率、安全文明；不与日报/月报系统表联动）
+        # 7. 台账/手动填报项的缺省值（非停、断管率、安全文明；有去年归档则带出同期完成值）
+        yoy_shutdown = yoy_archive_actuals.get((unit_code, "非计划停炉停机"))
+        yoy_pipe = yoy_archive_actuals.get((unit_code, "停供断管率"))
+        yoy_civic = yoy_archive_actuals.get((unit_code, "安全文明生产"))
+
         extracted_indicators["unplanned_outage"] = {
             "name": "非计划停炉停机",
             "unit": "次",
             "targetValue": 0,
             "actualValue": 0,
+            "yoyActualValue": yoy_shutdown,
+            "yoySource": f"{yoy_month_str} 同期竞赛归档" if yoy_shutdown is not None else f"{yoy_month_str} 无同期竞赛归档",
             "source": "安全考核台账 (默认0次)",
         }
         extracted_indicators["pipe_break_rate"] = {
@@ -465,6 +664,8 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
             "unit": "%",
             "targetValue": 100,
             "actualValue": 100,
+            "yoyActualValue": yoy_pipe,
+            "yoySource": f"{yoy_month_str} 同期竞赛归档" if yoy_pipe is not None else f"{yoy_month_str} 无同期竞赛归档",
             "source": "手动填报 (默认100%)",
         }
         extracted_indicators["safety_production"] = {
@@ -472,6 +673,8 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
             "unit": "分",
             "targetValue": 10,
             "actualValue": 10,
+            "yoyActualValue": yoy_civic,
+            "yoySource": f"{yoy_month_str} 同期竞赛归档" if yoy_civic is not None else f"{yoy_month_str} 无同期竞赛归档",
             "source": "安全考核台账 (基准满分10分)",
         }
 
@@ -488,6 +691,7 @@ def get_auto_fetch_competition_data(month_str: str) -> Dict[str, Any]:
     return {
         "ok": True,
         "month": month_str,
+        "yoy_month": yoy_month_str,
         "is_historical": has_monthly_real,
         "latest_daily_date": latest_daily_date,
         "spot_latest_date": spot_rt_date,

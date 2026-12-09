@@ -4355,6 +4355,7 @@ export async function exportCompetitionExcel(month, payload = {}, projectKey = '
     status_note: payload.statusNote ?? payload.status_note ?? '',
     units_data: payload.unitsData ?? payload.units_data ?? [],
     custom_extra_rewards: payload.customExtraRewards ?? payload.custom_extra_rewards ?? [],
+    include_yoy_actual: Boolean(payload.includeYoyActual ?? payload.include_yoy_actual ?? false),
   }
   const response = await authAwareFetch(url, {
     method: 'POST',

@@ -1,3 +1,12 @@
+## 2026-12-09 指标竞赛 Excel 导出支持按 `include_yoy_actual` 开关动态加入「同期完成值」列 (`workspace.py`, `competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/api/workspace.py`**：`ExportCompetitionExcelRequest` 新增 `include_yoy_actual: bool = False`。
+- **`projects/monthly_data_show/services/competition_export_service.py`**：`generate_competition_excel()` 与 `_build_detail_sheet()` 支持在 `include_yoy_actual=True` 时于《计算过程明细》F 列（实际完成值）右侧插入 G 列「同期完成值」（无数据项输出 `-`，投诉率保留 4 位小数格式），并以 `col_offset` 动态顺延后续列、`indicator_coord_map` 与单位小计汇总公式列（`J -> K`），确保《指标得分矩阵》跨表联动公式准确无误。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：新增 `test_export_includes_yoy_actual_column_when_enabled`（`monthly_data_show/tests` 共 `24 passed`）。
+
+## 2026-12-09 指标竞赛自动取数服务新增上年同期完成值 (`yoyActualValue`) 提取 (`competition_service.py`, `test_competition_service.py`)
+- **`projects/monthly_data_show/services/competition_service.py`**：新增 `_shift_month_year_safe()`、`_resolve_heating_season_period()`、`_query_monthly_engine_map()` 与 `_extract_yoy_record_actuals()`；扩展 `get_auto_fetch_competition_data()` 返回 `yoy_month` 及各指标 `yoyActualValue` / `yoySource`（月报指标优先本期月报上年同期口径并支持北海+北海水炉双口径聚合，服务投诉率按同期供暖季面积折算，现货电价按同期账单加权，手工/台账及缺失项从去年同月 `competition_monthly_records` 归档兜底）。
+- **`projects/monthly_data_show/tests/test_competition_service.py`**：扩展 `_FakeSession` 并新增 `test_yoy_actual_values_fetched_across_sources`（`monthly_data_show/tests` 共 `23 passed`）。
+
 ## 2026-12-09 审计日志扩展终端特征字段与 `logs.user_device_profiles` 账号设备特征表 (`audit_log.py`, `admin_console.py`, `sql/`, `tests/`)
 - **`sql/create_system_audit_logs.sql` & `sql/create_user_device_profiles.sql`**：为 `logs.system_audit_logs` 新增 `os_name`、`browser_info`、`gpu_renderer`、`screen_resolution`、`cpu_cores`、`device_memory` 6 列；新建 `logs.user_device_profiles` 特征表（按 `(username, device_hash)` 唯一约束，自北京时间 `2026-12-09 00:00:00` 起聚合记录 5 项特征指纹，不含分辨率）。
 - **`services/audit_log.py`**：`ensure_audit_log_table()` 自动自愈新列与特征表；`append_events()` 与 `query_events()` 支持新特征写入及关键字检索，并通过 `_upsert_user_device_profiles()` 增量汇总设备、分辨率集合与 IP 集合；新增 `query_device_overview()` 与 `query_account_devices()` 支撑账号设备数汇总及同 IP 同设备多账号预警查询。

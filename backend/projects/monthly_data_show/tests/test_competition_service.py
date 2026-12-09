@@ -26,6 +26,7 @@ class _FakeSession:
 
     def __init__(self, responses):
         self._responses = responses
+        self._seen_start_years = {}
 
     def __enter__(self):
         return self
@@ -33,20 +34,38 @@ class _FakeSession:
     def __exit__(self, exc_type, exc, tb):
         return False
 
+    def _is_yoy_call(self, key: str, params) -> bool:
+        start_d = params.get("start_d") if isinstance(params, dict) else None
+        if start_d is None:
+            return False
+        first_year = self._seen_start_years.get(key)
+        if first_year is None:
+            self._seen_start_years[key] = start_d.year
+            return False
+        return start_d.year < first_year
+
     def execute(self, sql, params=None):
         sql_text = str(sql)
         if "FROM monthly_data_show" in sql_text:
+            if "date = :yoy_start" in sql_text:
+                return _FakeResult(self._responses.get("yoy_monthly", []))
             return _FakeResult(self._responses.get("monthly", []))
         if "sum_month_total_net_complaints" in sql_text:
-            return _FakeResult(self._responses.get("complaints", []))
+            key = "yoy_complaints" if self._is_yoy_call("complaints", params) else "complaints"
+            return _FakeResult(self._responses.get(key, []))
         if "FROM constant_data" in sql_text:
             return _FakeResult(self._responses.get("area", []))
         if "AVG(real_time_price)" in sql_text:
-            return _FakeResult(self._responses.get("spot_rt", []))
+            key = "yoy_spot_rt" if self._is_yoy_call("spot_rt", params) else "spot_rt"
+            return _FakeResult(self._responses.get(key, []))
         if "beihai_unit1_sales" in sql_text:
-            return _FakeResult(self._responses.get("spot_beihai", []))
+            key = "yoy_spot_beihai" if self._is_yoy_call("spot_beihai", params) else "spot_beihai"
+            return _FakeResult(self._responses.get(key, []))
         if "xianghai_unit1_sales" in sql_text:
-            return _FakeResult(self._responses.get("spot_xianghai", []))
+            key = "yoy_spot_xianghai" if self._is_yoy_call("spot_xianghai", params) else "spot_xianghai"
+            return _FakeResult(self._responses.get(key, []))
+        if "FROM competition_monthly_records" in sql_text:
+            return _FakeResult(self._responses.get("yoy_archive", []))
         raise AssertionError(f"未预期的 SQL 查询: {sql_text}")
 
 
@@ -552,5 +571,93 @@ def test_unapproved_extra_rewards_not_counted_in_summary():
     assert rec["custom_extra_reward"] == 3500.0
     assert rec["extra_reward"] == 8500.0
     assert rec["total_reward"] == 141500.0
+
+
+def test_yoy_actual_values_fetched_across_sources():
+    """验证各数据源（月报+北海聚合、供暖季面积匹配投诉率、现货电价、去年归档手工项）的同期完成值提取。"""
+    import json
+
+    fake_responses = {
+        "monthly": [
+            ("北海", "耗标煤总量", "吨", "plan", 26000.0),
+        ],
+        "yoy_monthly": [
+            ("北海", "耗标煤总量", 25000.0, date(2026, 11, 1)),
+            ("北海水炉", "耗标煤总量", 6500.0, date(2026, 11, 1)),
+            ("香海", "耗标煤总量", 24500.0, date(2026, 11, 1)),
+            ("主城区", "耗标煤总量", 56000.0, date(2026, 11, 1)),
+        ],
+        "complaints": [
+            ("GongRe", "供热公司", 100.0, date(2026, 11, 15)),
+        ],
+        "yoy_complaints": [
+            ("GongRe", "供热公司", 137.0, date(2025, 11, 30)),
+        ],
+        "area": [
+            ("GongRe", 2323.0925, "26-27", None),
+            ("GongRe", 2294.8925, "25-26", None),
+        ],
+        "spot_rt": [(200.0, date(2026, 11, 15))],
+        "yoy_spot_rt": [(180.0, date(2025, 11, 30))],
+        "spot_beihai": [(22000.0, 100.0, date(2026, 11, 15))],
+        "yoy_spot_beihai": [(19550.0, 100.0, date(2025, 11, 30))],
+        "spot_xianghai": [(21000.0, 100.0, date(2026, 11, 15))],
+        "yoy_spot_xianghai": [],
+        "yoy_archive": [
+            (
+                json.dumps([
+                    {
+                        "code": "GongRe",
+                        "indicators": [
+                            {"name": "停供断管率", "actualValue": 98.5},
+                            {"name": "安全文明生产", "actualValue": 9.0},
+                        ],
+                    }
+                ]),
+            )
+        ],
+    }
+
+    def _mock_engine(req):
+        # 2025-11 同期查询（types=["real"], date_from="2025-11-01"）
+        if req.date_from == "2025-11-01" and req.types == ["real"]:
+            if getattr(req, "aggregate_companies", False):
+                return SimpleNamespace(
+                    rows=[
+                        {"company": "聚合口径", "item": "耗标煤总量", "type": "real", "value": 31500.0},
+                        {"company": "聚合口径", "item": "全厂热效率", "type": "real", "value": 0.79834},
+                    ]
+                )
+            return SimpleNamespace(
+                rows=[
+                    {"company": "供热公司", "item": "供暖热耗率", "type": "real", "value": 0.026303},
+                ]
+            )
+        return SimpleNamespace(rows=[])
+
+    with (
+        patch.object(competition_service, "SessionLocal", return_value=_FakeSession(fake_responses)),
+        patch("backend.projects.monthly_data_show.api.workspace.query_month_data_show", side_effect=_mock_engine),
+    ):
+        res = competition_service.get_auto_fetch_competition_data("2026-11")
+
+    assert res["yoy_month"] == "2025-11"
+    beihai = res["units"]["BeiHai"]
+    assert beihai["coal_consumption"]["yoyActualValue"] == 31500.0
+    assert beihai["heat_efficiency"]["yoyActualValue"] == 79.83
+    assert beihai["spot_price"]["yoyActualValue"] == 195.5
+    assert beihai["unplanned_outage"]["yoyActualValue"] is None
+
+    xianghai = res["units"]["XiangHai"]
+    assert xianghai["coal_consumption"]["yoyActualValue"] == 24500.0
+    assert xianghai["spot_price"]["yoyActualValue"] is None
+
+    gongre = res["units"]["GongRe"]
+    assert gongre["coal_consumption"]["yoyActualValue"] == 56000.0
+    assert gongre["heat_unit_consumption"]["yoyActualValue"] == 263.03
+    # 137 / 2294.8925 (匹配 25-26 供暖季面积) = 0.0597
+    assert gongre["service_complaint_rate"]["yoyActualValue"] == 0.0597
+    assert gongre["pipe_break_rate"]["yoyActualValue"] == 98.5
+    assert gongre["safety_production"]["yoyActualValue"] == 9.0
 
 

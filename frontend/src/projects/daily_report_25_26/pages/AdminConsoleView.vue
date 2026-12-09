@@ -1540,7 +1540,7 @@
                 <button
                   class="btn ghost r2-action-btn"
                   type="button"
-                  @click="showR2ConfigPanel = !showR2ConfigPanel"
+                  @click="toggleR2ConfigPanel"
                 >
                   <span>⚙️ 连接配置 {{ showR2ConfigPanel ? '▲' : '▼' }}</span>
                 </button>
@@ -1587,7 +1587,9 @@
                 <label class="remote-sync-label">Account ID</label>
                 <input
                   v-model.trim="r2ConfigForm.account_id"
+                  name="r2_account_id_cfg"
                   type="text"
+                  autocomplete="off"
                   placeholder="32位 Account ID（自动生成 Endpoint）"
                   class="remote-sync-input"
                   @input="handleR2AccountIdInput"
@@ -1597,54 +1599,81 @@
                 <label class="remote-sync-label">Endpoint URL</label>
                 <input
                   v-model.trim="r2ConfigForm.endpoint_url"
+                  name="r2_endpoint_url_cfg"
                   type="text"
+                  autocomplete="off"
                   placeholder="https://<account_id>.r2.cloudflarestorage.com"
                   class="remote-sync-input"
+                  @input="markR2ConfigDirty"
                 />
               </div>
               <div>
                 <label class="remote-sync-label">Bucket 名称</label>
                 <input
                   v-model.trim="r2ConfigForm.bucket_name"
+                  name="r2_bucket_name_cfg"
                   type="text"
+                  autocomplete="off"
                   placeholder="phoenix-backups"
                   class="remote-sync-input"
+                  @input="markR2ConfigDirty"
                 />
               </div>
               <div>
                 <label class="remote-sync-label">Access Key ID</label>
                 <input
                   v-model.trim="r2ConfigForm.access_key_id"
+                  name="r2_access_key_id_cfg"
                   type="text"
+                  autocomplete="off"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
                   placeholder="R2 Access Key ID"
                   class="remote-sync-input"
+                  @input="markR2ConfigDirty"
                 />
               </div>
               <div>
                 <label class="remote-sync-label">Secret Access Key</label>
                 <input
                   v-model="r2ConfigForm.secret_access_key"
+                  name="r2_secret_access_key_cfg"
                   type="password"
+                  autocomplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
+                  :readonly="r2SecretReadonly"
                   :placeholder="r2ConfigForm.has_secret_access_key ? `已保存（${r2ConfigForm.secret_access_key_masked || '留空不变'}）` : '输入 Secret Access Key'"
                   class="remote-sync-input"
+                  @focus="unlockR2SecretInput"
+                  @pointerdown="unlockR2SecretInput"
+                  @input="handleR2SecretInput"
                 />
               </div>
               <div>
                 <label class="remote-sync-label">目录前缀</label>
                 <input
                   v-model.trim="r2ConfigForm.prefix"
+                  name="r2_prefix_cfg"
                   type="text"
+                  autocomplete="off"
                   placeholder="phoenix-backups"
                   class="remote-sync-input"
+                  @input="markR2ConfigDirty"
                 />
               </div>
               <div>
                 <label class="remote-sync-label">Region</label>
                 <input
                   v-model.trim="r2ConfigForm.region"
+                  name="r2_region_cfg"
                   type="text"
+                  autocomplete="off"
                   placeholder="auto"
                   class="remote-sync-input"
+                  @input="markR2ConfigDirty"
                 />
               </div>
             </div>
@@ -3622,7 +3651,10 @@ async function handlePullLatestRemoteBackup(createFreshFirst = false) {
 // --------------------------------------------------------------------------
 // Cloudflare R2 云端备份状态与控制逻辑
 // --------------------------------------------------------------------------
-const showR2ConfigPanel = ref(true)
+const showR2ConfigPanel = ref(false)
+const r2ConfigDirty = ref(false)
+const r2SecretDirty = ref(false)
+const r2SecretReadonly = ref(true)
 const r2ConfigLoading = ref(false)
 const r2SavingConfig = ref(false)
 const r2Testing = ref(false)
@@ -3710,7 +3742,34 @@ function formatR2Speed(bps) {
   return `${Math.round(n)} B/s`
 }
 
+function markR2ConfigDirty() {
+  r2ConfigDirty.value = true
+}
+
+function unlockR2SecretInput() {
+  r2SecretReadonly.value = false
+}
+
+function handleR2SecretInput() {
+  if (r2SecretReadonly.value) {
+    // 防止未主动聚焦时浏览器或扩展程序静默注入密码
+    r2ConfigForm.secret_access_key = ''
+    return
+  }
+  r2SecretDirty.value = true
+  r2ConfigDirty.value = true
+}
+
+function toggleR2ConfigPanel() {
+  showR2ConfigPanel.value = !showR2ConfigPanel.value
+  r2SecretReadonly.value = true
+  if (!showR2ConfigPanel.value && !r2SecretDirty.value) {
+    r2ConfigForm.secret_access_key = ''
+  }
+}
+
 function handleR2AccountIdInput() {
+  markR2ConfigDirty()
   const acc = r2ConfigForm.account_id.trim()
   if (acc && (!r2ConfigForm.endpoint_url || /^https:\/\/[a-zA-Z0-9_-]*\.r2\.cloudflarestorage\.com\/?$/.test(r2ConfigForm.endpoint_url))) {
     r2ConfigForm.endpoint_url = `https://${acc}.r2.cloudflarestorage.com`
@@ -3718,12 +3777,13 @@ function handleR2AccountIdInput() {
 }
 
 function buildR2ConfigPayload() {
+  const manualSecret = r2SecretDirty.value ? String(r2ConfigForm.secret_access_key || '').trim() : ''
   return {
     account_id: r2ConfigForm.account_id,
     endpoint_url: r2ConfigForm.endpoint_url,
     bucket_name: r2ConfigForm.bucket_name,
     access_key_id: r2ConfigForm.access_key_id,
-    secret_access_key: r2ConfigForm.secret_access_key || undefined,
+    secret_access_key: manualSecret || undefined,
     region: r2ConfigForm.region || 'auto',
     prefix: r2ConfigForm.prefix || 'phoenix-backups',
   }
@@ -3739,20 +3799,23 @@ async function loadR2Config() {
       r2ConfigForm.endpoint_url = cfg.endpoint_url || cfg.resolved_endpoint_url || ''
       r2ConfigForm.bucket_name = cfg.bucket_name || ''
       r2ConfigForm.access_key_id = cfg.access_key_id || ''
+      r2ConfigForm.secret_access_key = ''
       r2ConfigForm.has_secret_access_key = Boolean(cfg.has_secret_access_key)
       r2ConfigForm.secret_access_key_masked = cfg.secret_access_key_masked || ''
       r2ConfigForm.region = cfg.region || 'auto'
       r2ConfigForm.prefix = cfg.prefix || 'phoenix-backups'
+
+      r2ConfigDirty.value = false
+      r2SecretDirty.value = false
+      r2SecretReadonly.value = true
 
       r2LastStatus.at = cfg.last_backup_at || ''
       r2LastStatus.status = cfg.last_backup_status || ''
       r2LastStatus.message = cfg.last_backup_message || ''
       r2LastStatus.prefix = cfg.last_backup_prefix || ''
 
-      // 若已配置完整凭证，默认折叠配置区突出上传操作
-      if (cfg.bucket_name && cfg.access_key_id && cfg.has_secret_access_key) {
-        showR2ConfigPanel.value = false
-      }
+      // 已配置完整凭证时保持折叠；仅在尚未配置完整时展开引导填写
+      showR2ConfigPanel.value = !(cfg.bucket_name && cfg.access_key_id && cfg.has_secret_access_key)
     }
   } catch (err) {
     console.warn('加载 R2 备份配置失败:', err)
@@ -3770,6 +3833,9 @@ async function handleSaveR2Config() {
       r2StatusMsg.value = `✅ ${res.message || '已保存 R2 配置'}`
       r2StatusType.value = 'success'
       r2ConfigForm.secret_access_key = ''
+      r2ConfigDirty.value = false
+      r2SecretDirty.value = false
+      r2SecretReadonly.value = true
       await loadR2Config()
       if (r2ConfigForm.bucket_name && r2ConfigForm.access_key_id && r2ConfigForm.has_secret_access_key) {
         await loadR2Objects()
@@ -3965,14 +4031,14 @@ async function handleStartR2Upload() {
   }
 
   r2StatusMsg.value = ''
-  // 若表单中有未保存的修改（或刚填完新密钥），先自动保存一次配置
-  if (
-    r2ConfigForm.secret_access_key ||
-    (!r2ConfigForm.has_secret_access_key && r2ConfigForm.bucket_name)
-  ) {
+  // 仅当用户本轮在界面手动修改过连接配置或刚输入了新密钥时，才先自动保存一次配置
+  if (r2ConfigDirty.value || r2SecretDirty.value) {
     try {
       await saveAdminR2BackupConfig(buildR2ConfigPayload())
       r2ConfigForm.secret_access_key = ''
+      r2ConfigDirty.value = false
+      r2SecretDirty.value = false
+      r2SecretReadonly.value = true
       await loadR2Config()
     } catch (err) {
       r2StatusMsg.value = '❌ 自动保存 R2 配置失败: ' + (err?.message || '未知错误')

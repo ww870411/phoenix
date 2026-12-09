@@ -630,6 +630,18 @@
             </div>
           </div>
           <div class="unt-right">
+            <label
+              class="toggle-source-opt toggle-switch-opt"
+              :class="{ 'is-active': showSamePeriodActual }"
+              :title="showSamePeriodActual ? '点击隐藏上年同期完成值列' : '默认关闭；打开后在“实际完成值”旁显示上年同期完成值'"
+            >
+              <input type="checkbox" v-model="showSamePeriodActual" class="toggle-switch-input" />
+              <span class="toggle-switch-track" aria-hidden="true">
+                <span class="toggle-switch-thumb"></span>
+              </span>
+              <span>显示同期完成值</span>
+              <span v-if="showSamePeriodActual && isLoadingSamePeriod" class="toggle-loading-hint">加载中...</span>
+            </label>
             <label class="toggle-source-opt" title="显示或隐藏各指标的数据取数来源">
               <input type="checkbox" v-model="showSourceTags" />
               <span>显示取数来源</span>
@@ -734,6 +746,7 @@
                         <th class="th-weight">权重分</th>
                         <th class="th-target">计划值</th>
                         <th class="th-actual">实际完成值</th>
+                        <th v-if="showSamePeriodActual" class="th-yoy-actual">同期完成值</th>
                         <th class="th-unit">单位</th>
                         <th class="th-rate">达成率</th>
                         <th class="th-rule">计分规则</th>
@@ -853,6 +866,22 @@
                                 @click.stop="restoreIndicatorField(ind, 'actual')"
                               >↺</button>
                             </div>
+                          </div>
+                        </td>
+                        <td v-if="showSamePeriodActual" class="td-yoy-actual">
+                          <div
+                            class="ind-yoy-cell"
+                            :title="ind.yoySource || '上年同期完成值（只读参考）'"
+                          >
+                            <span
+                              v-if="!isBlankMetric(ind.yoyActualValue)"
+                              class="ind-yoy-val font-mono"
+                            >
+                              {{ formatYoyMetricValue(ind.yoyActualValue, ind) }}
+                            </span>
+                            <span v-else class="ind-yoy-empty font-mono">
+                              {{ isLoadingSamePeriod ? '加载中...' : '-' }}
+                            </span>
                           </div>
                         </td>
                         <td class="text-center text-muted font-mono">{{ ind.unit }}</td>
@@ -2996,6 +3025,9 @@ function computeDefaultMonth() {
 }
 
 const showSourceTags = ref(true)
+const showSamePeriodActual = ref(false)
+const isLoadingSamePeriod = ref(false)
+const loadedYoyMonth = ref('')
 
 const availableMonths = [
   { value: '2026-11', label: '2026年11月' },
@@ -3336,6 +3368,14 @@ function formatMetricValue(val, ind) {
     return num.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 4 })
   }
   return num.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+}
+
+function formatYoyMetricValue(val, ind) {
+  if (isBlankMetric(val)) return ''
+  if (ind && ind.calcType === 'shutdown') {
+    return `${Number(val)} 次`
+  }
+  return formatMetricValue(val, ind)
 }
 
 function saveLocalCompetitionDraft(noteText) {
@@ -4677,6 +4717,73 @@ const recordStatusClass = computed(() => {
   }
 })
 
+function matchExtractedIndicator(ind, uExt) {
+  if (!ind || !uExt) return null
+  if (ind.name.includes('标煤')) return uExt.coal_consumption || null
+  if (ind.name === '厂内水耗量') return uExt.water_consumption || null
+  if (ind.name === '现货电价') return uExt.spot_price || null
+  if (ind.name === '全厂热效率') return uExt.heat_efficiency || null
+  if (ind.name === '外购热量') return uExt.purchased_heat || null
+  if (ind.name === '供暖热单耗') return uExt.heat_unit_consumption || null
+  if (ind.name === '供暖电单耗') return uExt.elec_unit_consumption || null
+  if (ind.name === '供暖水单耗') return uExt.water_unit_consumption || null
+  if (ind.name === '服务投诉率') return uExt.service_complaint_rate || null
+  if (ind.name === '非计划停炉停机') return uExt.unplanned_outage || null
+  if (ind.name === '停供断管率') return uExt.pipe_break_rate || null
+  if (ind.name === '安全文明生产') return uExt.safety_production || null
+  return null
+}
+
+function applyYoyFieldsFromFetched(fetchedUnits) {
+  if (!fetchedUnits || typeof fetchedUnits !== 'object') return
+  unitsData.value.forEach((unit) => {
+    const uExt = fetchedUnits[unit.code]
+    if (!uExt || !Array.isArray(unit.indicators)) return
+    unit.indicators.forEach((ind) => {
+      if (!ind) return
+      const extItem = matchExtractedIndicator(ind, uExt)
+      if (!extItem) return
+      ind.yoyActualValue = extItem.yoyActualValue ?? null
+      ind.yoySource = extItem.yoySource || ''
+    })
+  })
+}
+
+async function ensureSamePeriodActualLoaded(monthVal) {
+  if (!showSamePeriodActual.value) return
+  if (!/^\d{4}-\d{2}$/.test(String(monthVal || ''))) return
+  if (loadedYoyMonth.value === monthVal) return
+
+  const hasAllYoyFields = unitsData.value.every(
+    (unit) =>
+      !Array.isArray(unit.indicators) ||
+      unit.indicators.every((ind) => !ind || Object.prototype.hasOwnProperty.call(ind, 'yoyActualValue')),
+  )
+  if (hasAllYoyFields) {
+    loadedYoyMonth.value = monthVal
+    return
+  }
+
+  isLoadingSamePeriod.value = true
+  try {
+    const res = await fetchCompetitionAutoData(monthVal)
+    if (res && res.ok && selectedMonth.value === monthVal) {
+      applyYoyFieldsFromFetched(res.units || {})
+      loadedYoyMonth.value = monthVal
+    }
+  } catch (err) {
+    console.warn('按需加载同期完成值异常:', err)
+  } finally {
+    isLoadingSamePeriod.value = false
+  }
+}
+
+watch(showSamePeriodActual, (enabled) => {
+  if (enabled) {
+    ensureSamePeriodActualLoaded(selectedMonth.value)
+  }
+})
+
 async function applyAutoFetchData(monthVal, showSummaryModal = true) {
   if (!/^\d{4}-\d{2}$/.test(String(monthVal || ''))) {
     if (showSummaryModal) {
@@ -4703,21 +4810,7 @@ async function applyAutoFetchData(monthVal, showSummaryModal = true) {
 
       unit.indicators.forEach((ind) => {
         if (!ind) return
-        let extItem = null
-
-        // 统一按指标名称智能对齐
-        if (ind.name.includes('标煤')) extItem = uExt.coal_consumption
-        else if (ind.name === '厂内水耗量') extItem = uExt.water_consumption
-        else if (ind.name === '现货电价') extItem = uExt.spot_price
-        else if (ind.name === '全厂热效率') extItem = uExt.heat_efficiency
-        else if (ind.name === '外购热量') extItem = uExt.purchased_heat
-        else if (ind.name === '供暖热单耗') extItem = uExt.heat_unit_consumption
-        else if (ind.name === '供暖电单耗') extItem = uExt.elec_unit_consumption
-        else if (ind.name === '供暖水单耗') extItem = uExt.water_unit_consumption
-        else if (ind.name === '服务投诉率') extItem = uExt.service_complaint_rate
-        else if (ind.name === '非计划停炉停机') extItem = uExt.unplanned_outage
-        else if (ind.name === '停供断管率') extItem = uExt.pipe_break_rate
-        else if (ind.name === '安全文明生产') extItem = uExt.safety_production
+        const extItem = matchExtractedIndicator(ind, uExt)
 
         if (extItem) {
           if (MANUAL_DEFAULT_CALC_TYPES.has(ind.calcType)) {
@@ -4757,6 +4850,8 @@ async function applyAutoFetchData(monthVal, showSummaryModal = true) {
           if (extItem.source) {
             ind.sourceLabel = extItem.source
           }
+          ind.yoyActualValue = extItem.yoyActualValue ?? null
+          ind.yoySource = extItem.yoySource || ''
           if (extItem.complaintCount !== undefined) {
             ind.complaintCount = extItem.complaintCount
             ind.heatingArea = extItem.heatingArea
@@ -4766,6 +4861,7 @@ async function applyAutoFetchData(monthVal, showSummaryModal = true) {
       })
     })
 
+    loadedYoyMonth.value = monthVal
     recalculateAllScores()
     recordStatus.value = 'fetched'
 
@@ -4823,6 +4919,7 @@ async function resetToDefaultData() {
     return
   }
   localStorage.removeItem(`competition_draft_${selectedMonth.value}`)
+  loadedYoyMonth.value = ''
   unitsData.value = buildInitialUnitData()
   customExtraRewards.value = []
   recalculateAllScores()
@@ -4830,6 +4927,7 @@ async function resetToDefaultData() {
 }
 
 async function onMonthChange() {
+  loadedYoyMonth.value = ''
   recordStatus.value = 'default'
   recordStatusNote.value = '正在检索系统已存测算记录...'
 
@@ -4861,6 +4959,9 @@ async function onMonthChange() {
         ? `已加载数据库正式定稿结果（已锁定只读，定稿时间：${timeStr}；如需修改请先解除定稿）`
         : `已加载数据库已保存记录 (更新时间：${timeStr}，尚未点击“发布结果”定稿)`
       recalculateAllScores()
+      if (showSamePeriodActual.value) {
+        ensureSamePeriodActualLoaded(selectedMonth.value)
+      }
       return
     }
   } catch (err) {
@@ -4885,6 +4986,9 @@ async function onMonthChange() {
         recordStatus.value = 'draft'
         recordStatusNote.value = '已加载本地暂存草稿 (尚未持久化至系统数据库)'
         recalculateAllScores()
+        if (showSamePeriodActual.value) {
+          ensureSamePeriodActualLoaded(selectedMonth.value)
+        }
         return
       }
     } catch {
@@ -5141,11 +5245,15 @@ async function handleExportExcel() {
   isExportingExcel.value = true
   let blobUrl = ''
   try {
+    if (showSamePeriodActual.value) {
+      await ensureSamePeriodActualLoaded(selectedMonth.value)
+    }
     const { blob, filename } = await exportCompetitionExcel(selectedMonth.value, {
       monthLabel: selectedMonthLabel.value,
       statusNote: recordStatusNote.value,
       unitsData: unitsData.value,
       customExtraRewards: customExtraRewards.value,
+      includeYoyActual: showSamePeriodActual.value,
     })
     blobUrl = window.URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -6519,6 +6627,56 @@ onBeforeUnmount(() => {
   color: #0f172a;
 }
 
+.toggle-switch-opt.is-active {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.toggle-switch-input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.toggle-switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  transition: background-color 0.18s ease;
+  flex-shrink: 0;
+}
+
+.toggle-switch-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
+  transform: translateX(2px);
+  transition: transform 0.18s ease;
+}
+
+.toggle-switch-input:checked + .toggle-switch-track {
+  background: #2563eb;
+}
+
+.toggle-switch-input:checked + .toggle-switch-track .toggle-switch-thumb {
+  transform: translateX(14px);
+}
+
+.toggle-loading-hint {
+  font-size: 0.7rem;
+  color: #3b82f6;
+}
+
 .btn-tool-mini {
   background: #f8fafc;
   border: 1px solid #cbd5e1;
@@ -6807,6 +6965,35 @@ onBeforeUnmount(() => {
 .th-weight { width: 85px; white-space: nowrap; }
 .th-target { width: 145px; min-width: 120px; }
 .th-actual { width: 145px; min-width: 120px; }
+.th-yoy-actual {
+  width: 135px;
+  min-width: 112px;
+  color: #475569;
+  background: #f8fafc;
+}
+.td-yoy-actual {
+  background: #f8fafc;
+}
+.ind-yoy-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 28px;
+  padding: 0 0.45rem;
+  border-radius: 6px;
+  background: #f1f5f9;
+  border: 1px dashed #cbd5e1;
+  color: #334155;
+  font-size: 0.84rem;
+}
+.ind-yoy-val {
+  font-weight: 600;
+  color: #334155;
+}
+.ind-yoy-empty {
+  color: #94a3b8;
+  font-size: 0.78rem;
+}
 .th-unit { width: 88px; white-space: nowrap; }
 .th-rate { width: 85px; white-space: nowrap; }
 .th-rule { min-width: 190px; }

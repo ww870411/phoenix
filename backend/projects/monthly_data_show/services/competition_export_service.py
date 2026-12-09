@@ -430,6 +430,7 @@ def _build_detail_sheet(
     complaint_rows: List[Dict[str, Any]],
     now_str: str,
     custom_extra_items: Optional[List[Dict[str, Any]]] = None,
+    include_yoy_actual: bool = False,
 ) -> Tuple[Dict[Tuple[str, str], str], Dict[str, str]]:
     """
     构建 Sheet 3《计算过程明细》，返回：
@@ -439,25 +440,37 @@ def _build_detail_sheet(
     ws = wb.create_sheet(title="计算过程明细")
     ws.views.sheetView[0].showGridLines = True
 
+    col_offset = 1 if include_yoy_actual else 0
+    total_cols = 11 + col_offset
+    target_col = 5
+    actual_col = 6
+    yoy_col = 7 if include_yoy_actual else None
+    unit_col = 7 + col_offset
+    rate_col = 8 + col_offset
+    proc_col = 9 + col_offset
+    score_col = 10 + col_offset
+    source_col = 11 + col_offset
+    score_col_letter = get_column_letter(score_col)
+
     complaint_rank_map: Dict[str, Tuple[int, int]] = {
         r["code"]: (r["rank"], len(complaint_rows)) for r in complaint_rows
     }
     complaint_row_map: Dict[str, Dict[str, Any]] = {r["code"]: r for r in complaint_rows}
 
     # 标题
-    ws.merge_cells("A1:K1")
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
     ws["A1"] = f"{month_label} 供暖期指标竞赛各单位得分计算过程明细表"
     ws["A1"].font = _FONT_TITLE
     ws["A1"].alignment = _ALIGN_CENTER
     ws.row_dimensions[1].height = 28
 
-    ws.merge_cells("A2:K2")
+    ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=total_cols)
     ws["A2"] = f"状态说明：{status_note or '在线实时测算'}   |   导出时间：{now_str}"
     ws["A2"].font = _FONT_SUBTITLE
     ws["A2"].alignment = _ALIGN_CENTER
     ws.row_dimensions[2].height = 20
 
-    ws.merge_cells("A3:K3")
+    ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=total_cols)
     ws["A3"] = "着色说明：浅琥珀色底纹单元格表示该指标“实际完成值”经过人工填写或手动调整。"
     ws["A3"].font = _FONT_MANUAL_TAG
     ws["A3"].fill = _FILL_MANUAL
@@ -466,7 +479,9 @@ def _build_detail_sheet(
 
     headers = [
         "参评单位", "指标类别", "考核指标", "权重分",
-        "计划值(标准)", "实际完成值", "计量单位", "达成率/排名",
+        "计划值(标准)", "实际完成值",
+        *(["同期完成值"] if include_yoy_actual else []),
+        "计量单位", "达成率/排名",
         "得分计算过程（算式与规则说明）", "核算得分", "数据来源",
     ]
     ws.row_dimensions[4].height = 24
@@ -505,6 +520,7 @@ def _build_detail_sheet(
             weight = _to_num(ind.get("weight"))
             target = _to_num(ind.get("targetValue")) if ind.get("hasTarget") else (0.0 if ind.get("calcType") == "shutdown" else None)
             actual = _to_num(ind.get("actualValue"))
+            yoy_actual = _to_num(ind.get("yoyActualValue")) if include_yoy_actual else None
             score = _to_num(ind.get("score"))
             ind_ctx = ind
             if ind.get("calcType") == "complaint_rank":
@@ -553,6 +569,7 @@ def _build_detail_sheet(
                 weight,
                 target if target is not None else ("-" if ind.get("calcType") == "complaint_rank" else None),
                 actual,
+                *([yoy_actual if yoy_actual is not None else "-"] if include_yoy_actual else []),
                 str(ind.get("unit") or ""),
                 rate_str,
                 proc_str,
@@ -567,29 +584,29 @@ def _build_detail_sheet(
             ws.row_dimensions[cur_row].height = max(22, line_cnt * 15 + 6)
             for c_idx, val in enumerate(row_vals, start=1):
                 cell = ws.cell(row=cur_row, column=c_idx, value=val)
-                cell.font = _FONT_TD_BOLD if c_idx == 10 else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD)
+                cell.font = _FONT_TD_BOLD if c_idx == score_col else (_FONT_TD_MUTED if c_idx == source_col else _FONT_TD)
                 cell.border = _BORDER_ALL
                 if (
-                    (is_manual_target and c_idx == 5)
-                    or (is_manual_actual and c_idx == 6)
-                    or (is_manual_score and c_idx == 10)
-                    or ((is_manual_target or is_manual_actual or is_manual_score) and c_idx == 11)
+                    (is_manual_target and c_idx == target_col)
+                    or (is_manual_actual and c_idx == actual_col)
+                    or (is_manual_score and c_idx == score_col)
+                    or ((is_manual_target or is_manual_actual or is_manual_score) and c_idx == source_col)
                 ):
                     cell.fill = _FILL_MANUAL
-                    cell.font = _FONT_TD_MANUAL if c_idx in (5, 6, 10) else _FONT_MANUAL_TAG
-                if c_idx in (1, 2, 4, 7, 8):
+                    cell.font = _FONT_TD_MANUAL if c_idx in (target_col, actual_col, score_col) else _FONT_MANUAL_TAG
+                if c_idx in (1, 2, 4, unit_col, rate_col) or (c_idx == yoy_col and not isinstance(val, (int, float))):
                     cell.alignment = _ALIGN_CENTER
-                elif c_idx in (5, 6, 10):
+                elif c_idx in (target_col, actual_col, score_col) or (c_idx == yoy_col and isinstance(val, (int, float))):
                     cell.alignment = _ALIGN_RIGHT
                 else:
                     cell.alignment = _ALIGN_LEFT
-                if c_idx in (5, 6) and isinstance(val, (int, float)):
+                if (c_idx in (target_col, actual_col) or c_idx == yoy_col) and isinstance(val, (int, float)):
                     cell.number_format = "#,##0.0000" if ind.get("calcType") == "complaint_rank" else "#,##0.00"
-                elif c_idx == 10 and isinstance(val, (int, float)):
+                elif c_idx == score_col and isinstance(val, (int, float)):
                     cell.number_format = "0.00"
 
             # 记录精确坐标供 Sheet 2 矩阵表引用
-            coord = f"J{cur_row}"
+            coord = f"{score_col_letter}{cur_row}"
             if "标煤" in ind_name:
                 indicator_coord_map[(unit_code, "coal")] = coord
             elif ind_name == "外购热量":
@@ -621,6 +638,7 @@ def _build_detail_sheet(
             {"name": "安全文明生产", "weight": 10, "unit": "分", "targetValue": 10, "actualValue": 10, "score": 10, "calcType": "civic", "sourceLabel": "安全考核台账"},
         )
         civic_actual = _to_num(civic_ind.get("actualValue"))
+        civic_yoy = _to_num(civic_ind.get("yoyActualValue")) if include_yoy_actual else None
         civic_score = _to_num(civic_ind.get("score"))
         civic_is_manual = bool(civic_ind.get("isManualActual"))
         _, civic_proc = _build_rate_and_process(civic_ind, complaint_rank_map, unit_code)
@@ -631,7 +649,9 @@ def _build_detail_sheet(
         if civic_is_manual and "人工调整" not in civic_source:
             civic_source = f"{civic_source}【人工调整】"
         civic_vals = [
-            unit_name, "管理指标", "安全文明生产", 10.0, 10.0, civic_actual, "分",
+            unit_name, "管理指标", "安全文明生产", 10.0, 10.0, civic_actual,
+            *([civic_yoy if civic_yoy is not None else "-"] if include_yoy_actual else []),
+            "分",
             f"{civic_actual:.1f} / 10" if civic_actual is not None else "-",
             civic_proc,
             round(civic_score, 2) if civic_score is not None else None,
@@ -645,15 +665,20 @@ def _build_detail_sheet(
         ws.row_dimensions[cur_row].height = max(22, civic_lines * 15 + 6)
         for c_idx, val in enumerate(civic_vals, start=1):
             cell = ws.cell(row=cur_row, column=c_idx, value=val)
-            cell.font = _FONT_TD_BOLD if c_idx == 10 else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD)
+            cell.font = _FONT_TD_BOLD if c_idx == score_col else (_FONT_TD_MUTED if c_idx == source_col else _FONT_TD)
             cell.border = _BORDER_ALL
-            if civic_is_manual and c_idx in (6, 11):
+            if civic_is_manual and c_idx in (actual_col, source_col):
                 cell.fill = _FILL_MANUAL
-                cell.font = _FONT_TD_MANUAL if c_idx == 6 else _FONT_MANUAL_TAG
-            cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 4, 7, 8) else (_ALIGN_RIGHT if c_idx in (5, 6, 10) else _ALIGN_LEFT)
-            if c_idx in (5, 6, 10) and isinstance(val, (int, float)):
+                cell.font = _FONT_TD_MANUAL if c_idx == actual_col else _FONT_MANUAL_TAG
+            if c_idx in (1, 2, 4, unit_col, rate_col) or (c_idx == yoy_col and not isinstance(val, (int, float))):
+                cell.alignment = _ALIGN_CENTER
+            elif c_idx in (target_col, actual_col, score_col) or (c_idx == yoy_col and isinstance(val, (int, float))):
+                cell.alignment = _ALIGN_RIGHT
+            else:
+                cell.alignment = _ALIGN_LEFT
+            if (c_idx in (target_col, actual_col, score_col) or c_idx == yoy_col) and isinstance(val, (int, float)):
                 cell.number_format = "0.00"
-        indicator_coord_map[(unit_code, "civic")] = f"J{cur_row}"
+        indicator_coord_map[(unit_code, "civic")] = f"{score_col_letter}{cur_row}"
         cur_row += 1
 
         # 3) 安全环保事故
@@ -673,17 +698,21 @@ def _build_detail_sheet(
             acc_status, acc_proc = "无异常", "未发生安全环保事故 → 0.00分"
 
         acc_source = "安全考核台账" if (general_records or major_records) else "手动认定"
-        acc_vals = [unit_name, "管理指标", "安全环保事故", "-", "-", acc_status, "-", "-", acc_proc, acc_score, acc_source]
+        acc_vals = [
+            unit_name, "管理指标", "安全环保事故", "-", "-", acc_status,
+            *(["-"] if include_yoy_actual else []),
+            "-", "-", acc_proc, acc_score, acc_source,
+        ]
         acc_lines = max(1, _estimate_wrapped_lines(acc_proc, 48))
         ws.row_dimensions[cur_row].height = max(21, acc_lines * 15 + 6)
         for c_idx, val in enumerate(acc_vals, start=1):
             cell = ws.cell(row=cur_row, column=c_idx, value=val)
-            cell.font = _FONT_TD_RED if (has_major or has_general) and c_idx in (6, 9, 10) else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD)
+            cell.font = _FONT_TD_RED if (has_major or has_general) and c_idx in (actual_col, proc_col, score_col) else (_FONT_TD_MUTED if c_idx == source_col else _FONT_TD)
             cell.border = _BORDER_ALL
-            cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 4, 5, 6, 7, 8) else (_ALIGN_RIGHT if c_idx == 10 else _ALIGN_LEFT)
-            if c_idx == 10:
+            cell.alignment = _ALIGN_CENTER if (c_idx in (1, 2, 4, target_col, actual_col, unit_col, rate_col) or c_idx == yoy_col) else (_ALIGN_RIGHT if c_idx == score_col else _ALIGN_LEFT)
+            if c_idx == score_col:
                 cell.number_format = "0.00"
-        indicator_coord_map[(unit_code, "accident")] = f"J{cur_row}"
+        indicator_coord_map[(unit_code, "accident")] = f"{score_col_letter}{cur_row}"
         cur_row += 1
 
         # 4) 红黑榜情况（红榜+5分已计入“服务投诉率”指标，黑榜触发一票否决，此处不单独计分，仅记录并提示红黑榜情况；
@@ -707,14 +736,18 @@ def _build_detail_sheet(
             else:
                 rb_status, rb_proc = "无", "未进入红黑榜（不涉及加分与否决）"
 
-            rb_vals = [unit_name, "管理指标", "红黑榜情况", "-", "-", rb_status, "-", "-", rb_proc, "-", "手动认定"]
+            rb_vals = [
+                unit_name, "管理指标", "红黑榜情况", "-", "-", rb_status,
+                *(["-"] if include_yoy_actual else []),
+                "-", "-", rb_proc, "-", "手动认定",
+            ]
             rb_lines = max(1, _estimate_wrapped_lines(rb_proc, 48))
             ws.row_dimensions[cur_row].height = max(21, rb_lines * 15 + 6)
             for c_idx, val in enumerate(rb_vals, start=1):
                 cell = ws.cell(row=cur_row, column=c_idx, value=val)
-                cell.font = _FONT_TD_RED if is_black and c_idx in (6, 9) else (_FONT_TD_GREEN if is_red and c_idx in (6, 9) else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD))
+                cell.font = _FONT_TD_RED if is_black and c_idx in (actual_col, proc_col) else (_FONT_TD_GREEN if is_red and c_idx in (actual_col, proc_col) else (_FONT_TD_MUTED if c_idx == source_col else _FONT_TD))
                 cell.border = _BORDER_ALL
-                cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 4, 5, 6, 7, 8, 10) else _ALIGN_LEFT
+                cell.alignment = _ALIGN_CENTER if (c_idx in (1, 2, 4, target_col, actual_col, unit_col, rate_col, score_col) or c_idx == yoy_col) else _ALIGN_LEFT
             # 矩阵表第13行联动显示红黑榜状态文本（F列），不参与SUM数值求和
             indicator_coord_map[(unit_code, "redblack")] = f"F{cur_row}"
             cur_row += 1
@@ -728,28 +761,32 @@ def _build_detail_sheet(
             disq_reason if not eligible
             else (f"阶段测算（尚有{pending_cnt}项待月报出数）" if pending_cnt > 0 else "正常兑现")
         )
-        ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=8)
+        ws.merge_cells(start_row=cur_row, start_column=1, end_row=cur_row, end_column=rate_col)
         ws.cell(row=cur_row, column=1, value=f"【{unit_name}】综合得分小计（基数：¥{int(unit.get('baseAmount') or 0):,}）")
-        ws.cell(row=cur_row, column=9, value=f"资格状态：{status_desc}")
-        ws.cell(row=cur_row, column=10, value=f"=MAX(0, SUM(J{unit_start_row}:J{unit_end_row}))")
-        ws.cell(row=cur_row, column=11, value="公式汇总")
+        ws.cell(row=cur_row, column=proc_col, value=f"资格状态：{status_desc}")
+        ws.cell(row=cur_row, column=score_col, value=f"=MAX(0, SUM({score_col_letter}{unit_start_row}:{score_col_letter}{unit_end_row}))")
+        ws.cell(row=cur_row, column=source_col, value="公式汇总")
         ws.row_dimensions[cur_row].height = 22
         _style_range(
-            ws, 1, cur_row, 11, cur_row,
+            ws, 1, cur_row, total_cols, cur_row,
             fill=_FILL_DISQUALIFIED if not eligible else _FILL_SUBTOTAL,
             font=_FONT_TD_BOLD,
             border=_BORDER_ALL,
         )
         ws.cell(row=cur_row, column=1).alignment = _ALIGN_LEFT
-        ws.cell(row=cur_row, column=9).alignment = _ALIGN_LEFT
-        ws.cell(row=cur_row, column=10).alignment = _ALIGN_RIGHT
-        ws.cell(row=cur_row, column=10).number_format = "0.00"
-        ws.cell(row=cur_row, column=11).alignment = _ALIGN_CENTER
-        subtotal_coord_map[unit_code] = f"J{cur_row}"
+        ws.cell(row=cur_row, column=proc_col).alignment = _ALIGN_LEFT
+        ws.cell(row=cur_row, column=score_col).alignment = _ALIGN_RIGHT
+        ws.cell(row=cur_row, column=score_col).number_format = "0.00"
+        ws.cell(row=cur_row, column=source_col).alignment = _ALIGN_CENTER
+        subtotal_coord_map[unit_code] = f"{score_col_letter}{cur_row}"
 
         cur_row += 2  # 单位之间空一行，视觉更透气
 
-    col_widths = {1: 14, 2: 11, 3: 18, 4: 10, 5: 15, 6: 15, 7: 11, 8: 16, 9: 54, 10: 12, 11: 30}
+    col_widths = {
+        1: 14, 2: 11, 3: 18, 4: 10, target_col: 15, actual_col: 15,
+        **({yoy_col: 15} if yoy_col is not None else {}),
+        unit_col: 11, rate_col: 16, proc_col: 54, score_col: 12, source_col: 30,
+    }
     for col_idx, width in col_widths.items():
         ws.column_dimensions[get_column_letter(col_idx)].width = width
 
@@ -1424,6 +1461,7 @@ def generate_competition_excel(payload: Dict[str, Any]) -> Tuple[bytes, str]:
     if not isinstance(units_data, list) or len(units_data) == 0:
         raise ValueError("缺少有效的参评单位测算数据，无法导出报表")
     custom_extra_items = _get_custom_extra_rewards(payload.get("custom_extra_rewards"))
+    include_yoy_actual = bool(payload.get("include_yoy_actual"))
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
     wb = openpyxl.Workbook()
@@ -1441,6 +1479,7 @@ def generate_competition_excel(payload: Dict[str, Any]) -> Tuple[bytes, str]:
         complaint_rows=complaint_rows,
         now_str=now_str,
         custom_extra_items=custom_extra_items,
+        include_yoy_actual=include_yoy_actual,
     )
     _build_complaint_appendix_sheet(
         wb=wb,

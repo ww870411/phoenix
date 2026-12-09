@@ -784,6 +784,91 @@ class CompetitionExportTests(unittest.TestCase):
         self.assertIn("已批准 1 项", summary_text)
         self.assertIn("未批准 1 项（不计入）", summary_text)
 
+    def test_export_includes_yoy_actual_column_when_enabled(self):
+        """开启 include_yoy_actual=True 时，《计算过程明细》在实际完成值右侧加入同期完成值列且公式联动同步顺延。"""
+        units = _sample_complete_units()
+        units[0]["indicators"][0]["yoyActualValue"] = 49888.5
+        units[0]["indicators"][6]["yoyActualValue"] = 9.0
+        # 供热公司服务投诉率补充 4 位小数同期完成值
+        gongre = next(u for u in units if u["code"] == "GongRe")
+        for ind in gongre["indicators"]:
+            if isinstance(ind, dict) and ind.get("calcType") == "complaint_rank":
+                ind["yoyActualValue"] = 0.0597
+
+        # 1) 默认关闭：保持 11 列（A~K）
+        default_bytes, _ = generate_competition_excel(
+            {
+                "month": "2026-11",
+                "month_label": "2026年11月",
+                "units_data": units,
+            }
+        )
+        wb_default = openpyxl.load_workbook(io.BytesIO(default_bytes), data_only=False)
+        ws_default_detail = wb_default["计算过程明细"]
+        default_headers = [ws_default_detail.cell(row=4, column=c).value for c in range(1, 13)]
+        self.assertNotIn("同期完成值", default_headers)
+        self.assertEqual(ws_default_detail["J4"].value, "核算得分")
+
+        # 2) 开启开关：新增 G 列「同期完成值」，后续列顺延至 L 列，矩阵表公式自动引用 K 列
+        req = ExportCompetitionExcelRequest(
+            month="2026-11",
+            month_label="2026年11月",
+            units_data=units,
+            include_yoy_actual=True,
+        )
+        resp = post_competition_export_excel(req, session=None)
+        self.assertEqual(resp.status_code, 200)
+        xlsx_bytes, _ = generate_competition_excel(req.model_dump())
+        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
+        ws_detail = wb["计算过程明细"]
+
+        headers = [ws_detail.cell(row=4, column=c).value for c in range(1, 13)]
+        self.assertEqual(
+            headers,
+            [
+                "参评单位", "指标类别", "考核指标", "权重分",
+                "计划值(标准)", "实际完成值", "同期完成值", "计量单位",
+                "达成率/排名", "得分计算过程（算式与规则说明）", "核算得分", "数据来源",
+            ],
+        )
+        # 北海热电厂第 1 行（耗标煤总量）在 row=5，G5=49888.5，K5=30.58
+        self.assertEqual(ws_detail["C5"].value, "耗标煤总量")
+        self.assertEqual(ws_detail["G5"].value, 49888.5)
+        self.assertEqual(ws_detail["G5"].number_format, "#,##0.00")
+        self.assertEqual(ws_detail["K5"].value, 30.58)
+        # 北海厂内水耗量无 yoyActualValue -> "-"
+        self.assertEqual(ws_detail["G6"].value, "-")
+        # 北海安全文明生产 -> 9.0
+        self.assertEqual(ws_detail["C10"].value, "安全文明生产")
+        self.assertEqual(ws_detail["G10"].value, 9.0)
+        # 北海安全环保事故 -> "-"
+        self.assertEqual(ws_detail["C11"].value, "安全环保事故")
+        self.assertEqual(ws_detail["G11"].value, "-")
+        # 小计行公式汇总 K 列
+        self.assertEqual(ws_detail["K12"].value, "=MAX(0, SUM(K5:K11))")
+
+        # 供热公司服务投诉率保留 4 位小数格式
+        complaint_row = next(
+            r for r in range(5, ws_detail.max_row + 1)
+            if ws_detail.cell(row=r, column=1).value == "供热公司"
+            and ws_detail.cell(row=r, column=3).value == "服务投诉率"
+        )
+        self.assertEqual(ws_detail.cell(row=complaint_row, column=7).value, 0.0597)
+        self.assertEqual(ws_detail.cell(row=complaint_row, column=7).number_format, "#,##0.0000")
+
+        # 验证《指标得分矩阵》已自动同步指向 K 列（红黑榜第 13 行仍指向 F 列）
+        ws_matrix = wb["指标得分矩阵"]
+        self.assertEqual(ws_matrix["C5"].value, "=IF('计算过程明细'!K5=\"\", \"-\", '计算过程明细'!K5)")
+        gongre_rb_row = next(
+            r for r in range(5, ws_detail.max_row + 1)
+            if ws_detail.cell(row=r, column=1).value == "供热公司"
+            and ws_detail.cell(row=r, column=3).value == "红黑榜情况"
+        )
+        self.assertEqual(
+            ws_matrix["G13"].value,
+            f"=IF('计算过程明细'!F{gongre_rb_row}=\"\", \"-\", '计算过程明细'!F{gongre_rb_row})",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

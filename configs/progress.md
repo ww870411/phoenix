@@ -1,5 +1,39 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-09 精简「同期完成值」表头展示并支持按开关状态联动导出至 Excel (`HeatingCompetitionView.vue`, `api.js`, `workspace.py`, `competition_export_service.py`)
+- **缘由**：测算台“同期完成值”列无需展示 `(YYYY-MM)` 括号月份；同时在用户打开「显示同期完成值」开关时，导出竞赛 Excel 报表时也应同步包含该字段。
+- **改动点**：
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue` & `frontend/src/projects/daily_report_25_26/services/api.js`：
+    1. 移除表头 `(YYYY-MM)` 副文案及 `yoyMonthLabel`、`.th-sub-month` 样式，直接显示「同期完成值」。
+    2. `handleExportExcel()` 在 `showSamePeriodActual` 为真时先调用 `ensureSamePeriodActualLoaded()` 补齐同期数值，并通过 `exportCompetitionExcel()` 透传 `include_yoy_actual` 参数。
+  - `backend/projects/monthly_data_show/api/workspace.py` & `backend/projects/monthly_data_show/services/competition_export_service.py`：
+    1. `ExportCompetitionExcelRequest` 新增 `include_yoy_actual: bool = False`。
+    2. `generate_competition_excel()` 与 `_build_detail_sheet()` 根据 `include_yoy_actual` 在《计算过程明细》的「实际完成值」（F 列）右侧动态插入「同期完成值」（G 列），使用 `col_offset` 自动顺延后续列、`indicator_coord_map` 坐标与单位小计公式列（`J -> K`），确保《指标得分矩阵》跨表引用公式同步准确。
+  - `backend/projects/monthly_data_show/tests/test_competition_export.py`：新增 `test_export_includes_yoy_actual_column_when_enabled` 校验开关关闭/开启下的列结构、格式与跨表引用公式。
+- **验证**：`python -m pytest backend/projects/monthly_data_show/tests/`（**24 passed**）；`npm --prefix frontend run build`（1120 modules，24.39s，0 错误）。
+
+## 2026-12-09 供暖期指标竞赛测算台新增「显示同期完成值」开关及上年同期数据自动提取 (`competition_service.py`, `HeatingCompetitionView.vue`, `test_competition_service.py`)
+- **缘由**：在指标评分测算工作台（`/projects/monthly_data_show/competition?tab=calculation`）“实际完成值”列旁增加一个默认关闭的开关，打开后可直观对照各指标的上年同期完成值。
+- **改动点**：
+  - `backend/projects/monthly_data_show/services/competition_service.py`：
+    1. 新增 `_shift_month_year_safe()`、`_resolve_heating_season_period()`、`_query_monthly_engine_map()` 与 `_extract_yoy_record_actuals()` 辅助函数。
+    2. 扩展 `get_auto_fetch_competition_data()`：在抽取当期数据的同时，按「本期月报上年同期列优先、去年同月月报实际值回退」口径调用月报计算引擎与底表提取 7 家单位各月报指标（含北海+北海水炉聚合口径）的 `yoyActualValue`；复用 `_fetch_spot_price_metrics()` 提取去年同期现货电价；从 `daily_basic_data` 与对应供暖季 `constant_data` 供暖收费面积折算去年同期万平米服务投诉率；对非停/断管率/安全文明等手动项及上述缺失项从去年同月 `competition_monthly_records` 归档兜底提取同期完成值，并在响应顶层补充 `yoy_month` 与各指标 `yoySource`。
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`：
+    1. 在 `tab=calculation` 快速定位工具栏右侧新增默认关闭（`showSamePeriodActual = ref(false)`）的「显示同期完成值」滑块开关及对应样式（`.toggle-switch-opt` / `.toggle-switch-track`）。
+    2. 开关打开时在「实际完成值」右侧动态渲染只读参考列「同期完成值 (`YYYY-MM`)」（`.th-yoy-actual` / `.td-yoy-actual`），无数据时显示 `-` 并支持悬停展示 `yoySource` 来源说明。
+    3. 提取共享指标对齐函数 `matchExtractedIndicator()` 与按需只读补齐逻辑 `ensureSamePeriodActualLoaded()`：除点击“自动取数”写入 `yoyActualValue` 外，加载已保存（`saved`）或已定稿（`final`）月份记录后一旦打开开关，会自动静默补齐同期完成值而不改动任何已保存/定稿业务字段。
+  - `backend/projects/monthly_data_show/tests/test_competition_service.py`：增强 `_FakeSession` 区分当期与同期查询，新增 `test_yoy_actual_values_fetched_across_sources` 覆盖月报聚合、供暖季匹配投诉率、现货电价与去年归档兜底场景。
+- **验证**：`python -m pytest backend/projects/monthly_data_show/tests/`（**23 passed**）；`npm --prefix frontend run build`（1120 modules，20.17s，0 错误）；实库验证 `get_auto_fetch_competition_data('2026-11')` 返回 `2025-11` 同期全量指标正常。
+
+## 2026-12-09 修复 R2 备份配置密钥框被浏览器自动填充用户密码并静默覆写的问题 (`AdminConsoleView.vue`)
+- **缘由**：进入 R2 备份页签时 `showR2ConfigPanel` 初始为 `true`，且 `Secret Access Key` 密码框未禁止自动填充，导致浏览器将站点保存的登录密码自动填入 `r2ConfigForm.secret_access_key`；随后 `loadR2Config()` 仅折叠面板未清空该字段，点击“立即上传备份”时 `handleStartR2Upload()` 触发静默自动保存，将服务器 `r2_backup_config.json` 中的 R2 密钥覆写为用户登录密码。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/AdminConsoleView.vue`：
+    1. 将 `showR2ConfigPanel` 默认值改为 `false`，在 `loadR2Config()` 完成后仅当尚未配置完整时才自动展开，同时强制重置 `r2ConfigForm.secret_access_key = ''` 与脏标记。
+    2. 为 R2 表单各输入框补充独立的 `name` 与 `autocomplete="off"`/`autocomplete="new-password"` 及密码管理器忽略属性（`data-lpignore`/`data-1p-ignore`/`data-bwignore`），并对 `Secret Access Key` 采用“聚焦前 `readonly`（`r2SecretReadonly`）+ 聚焦解锁 + 未解锁时丢弃合成 `input`”机制阻止浏览器自动填充。
+    3. 新增 `r2ConfigDirty` 与 `r2SecretDirty` 显式脏标记：`buildR2ConfigPayload()` 仅在用户主动输入密钥后才携带 `secret_access_key`，`handleStartR2Upload()` 仅在 `r2ConfigDirty || r2SecretDirty` 为真时才先保存配置。
+- **验证**：`npm --prefix frontend run build`（1120 modules，21.82s，0 错误）。
+
 ## 2026-12-09 操作审计新增终端硬件与环境特征采集、账号设备去重统计及同 IP 多账号预警 (`audit.js`, `audit_log.py`, `admin_console.py`, `AdminConsoleView.vue`)
 - **缘由**：为在生产环境（HTTPS）中识别用户本地终端配置并在 `/admin-console?tab=audit` 展示，同时自北京时间 `2026-12-09` 起统计每个账号登录的不同设备数量并排查同设备多账号共用情况。
 - **改动点**：
