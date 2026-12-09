@@ -510,13 +510,30 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
+def _resolve_extra_reward_status(item: Dict[str, Any]) -> str:
+    """解析额外嘉奖审批状态：'pending'（待批准，默认）、'approved'（已批准）、'rejected'（未批准）。"""
+    raw_status = str(item.get("approvalStatus") or item.get("approval_status") or "").strip().lower()
+    if raw_status in ("pending", "待批准"):
+        return "pending"
+    if raw_status in ("approved", "已批准"):
+        return "approved"
+    if raw_status in ("rejected", "unapproved", "未批准"):
+        return "rejected"
+    raw_approved = item.get("approved")
+    if raw_approved is False:
+        return "rejected"
+    if raw_approved is True:
+        return "approved"
+    return "pending"
+
+
 def _is_extra_reward_approved(item: Dict[str, Any]) -> bool:
-    """判断额外嘉奖条目是否已批准（缺省/None 兼容视为 True，仅显式 False 为未批准）。"""
-    return item.get("approved") is not False
+    """判断额外嘉奖条目是否计入总额（待批准与已批准均计入总额，仅未批准不计入）。"""
+    return _resolve_extra_reward_status(item) != "rejected"
 
 
 def _extract_unit_extra_total(unit: Dict[str, Any]) -> float:
-    """汇总单位已批准的额外嘉奖列表或小计金额。"""
+    """汇总单位计入总额的额外嘉奖列表（待批准/已批准）或小计金额。"""
     extra_items = unit.get("extraRewards")
     if isinstance(extra_items, list) and len(extra_items) > 0:
         total = 0.0

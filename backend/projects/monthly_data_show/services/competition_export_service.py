@@ -74,13 +74,30 @@ def _to_num(val: Any) -> Optional[float]:
         return None
 
 
+def _resolve_extra_reward_status(item: Dict[str, Any]) -> str:
+    """解析额外嘉奖审批状态：'pending'（待批准，默认）、'approved'（已批准）、'rejected'（未批准）。"""
+    raw_status = str(item.get("approvalStatus") or item.get("approval_status") or "").strip().lower()
+    if raw_status in ("pending", "待批准"):
+        return "pending"
+    if raw_status in ("approved", "已批准"):
+        return "approved"
+    if raw_status in ("rejected", "unapproved", "未批准"):
+        return "rejected"
+    raw_approved = item.get("approved")
+    if raw_approved is False:
+        return "rejected"
+    if raw_approved is True:
+        return "approved"
+    return "pending"
+
+
 def _is_extra_reward_approved(item: Dict[str, Any]) -> bool:
-    """判断额外嘉奖条目是否已批准（缺省/None 兼容视为 True，仅显式 False 为未批准）。"""
-    return item.get("approved") is not False
+    """判断额外嘉奖条目是否计入总额（待批准与已批准均计入总额，仅未批准不计入）。"""
+    return _resolve_extra_reward_status(item) != "rejected"
 
 
 def _get_unit_extra_rewards(unit: Dict[str, Any]) -> Tuple[float, List[Dict[str, Any]]]:
-    """提取单位的额外嘉奖明细与已批准合计金额。"""
+    """提取单位的额外嘉奖明细与计入总额的合计金额（含待批准、已批准）。"""
     raw_items = unit.get("extraRewards")
     cleaned_items: List[Dict[str, Any]] = []
     total = 0.0
@@ -94,11 +111,12 @@ def _get_unit_extra_rewards(unit: Dict[str, Any]) -> Tuple[float, List[Dict[str,
             reason = str(item.get("reason") or "").strip()
             remark = str(item.get("remark") or "").strip()
             amount = _to_num(item.get("amount"))
-            approved = _is_extra_reward_approved(item)
+            approval_status = _resolve_extra_reward_status(item)
+            counted = approval_status != "rejected"
             if not title and not reason and amount is None and not remark:
                 continue
             amt_val = float(amount) if amount is not None else 0.0
-            if approved:
+            if counted:
                 total += amt_val
             cleaned_items.append(
                 {
@@ -106,7 +124,8 @@ def _get_unit_extra_rewards(unit: Dict[str, Any]) -> Tuple[float, List[Dict[str,
                     "reason": reason,
                     "amount": amt_val,
                     "remark": remark,
-                    "approved": approved,
+                    "approvalStatus": approval_status,
+                    "approved": counted,
                 }
             )
     if not has_dict_item:
@@ -257,7 +276,8 @@ def _get_custom_extra_rewards(raw_items: Any) -> List[Dict[str, Any]]:
         reason = str(item.get("reason") or "").strip()
         remark = str(item.get("remark") or "").strip()
         amt = _to_num(item.get("amount"))
-        approved = _is_extra_reward_approved(item)
+        approval_status = _resolve_extra_reward_status(item)
+        counted = approval_status != "rejected"
         if not unit_name and not title and not reason and amt is None:
             continue
         items.append({
@@ -266,7 +286,8 @@ def _get_custom_extra_rewards(raw_items: Any) -> List[Dict[str, Any]]:
             "reason": reason,
             "amount": float(amt) if amt is not None else 0.0,
             "remark": remark,
-            "approved": approved,
+            "approvalStatus": approval_status,
+            "approved": counted,
         })
     return items
 
@@ -665,7 +686,7 @@ def _build_detail_sheet(
         indicator_coord_map[(unit_code, "accident")] = f"J{cur_row}"
         cur_row += 1
 
-        # 4) 红黑榜奖惩（红榜+5分已计入“服务投诉率”指标，此处不再重复计分，仅记录核查状态；
+        # 4) 红黑榜情况（红榜+5分已计入“服务投诉率”指标，黑榜触发一票否决，此处不单独计分，仅记录并提示红黑榜情况；
         #    北海热电厂、香海热电厂无供暖红黑榜考核，不写入《计算过程明细》）
         has_redblack_assessment = (
             unit_code not in ("BeiHai", "XiangHai")
@@ -677,27 +698,25 @@ def _build_detail_sheet(
         if has_redblack_assessment:
             is_red = bool(unit.get("isRedListed"))
             is_black = bool(unit.get("isBlackListed"))
-            rb_score = 0.0
             if is_black and is_red:
-                rb_status, rb_proc = "红榜+黑榜", "进入民心网黑榜触发一票否决（取消当月资格）；红榜+5.00分已计入“服务投诉率”"
+                rb_status, rb_proc = "红榜+黑榜", "进入黑榜触发一票否决（取消当月资格）；红榜+5.00分已计入“服务投诉率”"
             elif is_black:
-                rb_status, rb_proc = "民心网黑榜", "进入民心网投诉黑榜，一票否决取消当月兑现资格（服务投诉率仍按排名计分）"
+                rb_status, rb_proc = "黑榜", "进入投诉黑榜，一票否决取消当月兑现资格（服务投诉率仍按排名计分）"
             elif is_red:
-                rb_status, rb_proc = "民心网红榜", "进入民心网投诉红榜（+5.00分已计入“服务投诉率”指标最终得分，不在此重复计分）"
+                rb_status, rb_proc = "红榜", "进入投诉红榜（+5.00分已计入“服务投诉率”指标最终得分，此处不重复计分）"
             else:
-                rb_status, rb_proc = "无", "未进入民心网红黑榜 → 0.00分"
+                rb_status, rb_proc = "无", "未进入红黑榜（不涉及加分与否决）"
 
-            rb_vals = [unit_name, "管理指标", "红黑榜奖惩", "-", "-", rb_status, "-", "-", rb_proc, rb_score, "手动认定"]
+            rb_vals = [unit_name, "管理指标", "红黑榜情况", "-", "-", rb_status, "-", "-", rb_proc, "-", "手动认定"]
             rb_lines = max(1, _estimate_wrapped_lines(rb_proc, 48))
             ws.row_dimensions[cur_row].height = max(21, rb_lines * 15 + 6)
             for c_idx, val in enumerate(rb_vals, start=1):
                 cell = ws.cell(row=cur_row, column=c_idx, value=val)
-                cell.font = _FONT_TD_RED if is_black and c_idx in (6, 9) else (_FONT_TD_GREEN if is_red and c_idx in (6, 9, 10) else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD))
+                cell.font = _FONT_TD_RED if is_black and c_idx in (6, 9) else (_FONT_TD_GREEN if is_red and c_idx in (6, 9) else (_FONT_TD_MUTED if c_idx == 11 else _FONT_TD))
                 cell.border = _BORDER_ALL
-                cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 4, 5, 6, 7, 8) else (_ALIGN_RIGHT if c_idx == 10 else _ALIGN_LEFT)
-                if c_idx == 10:
-                    cell.number_format = "0.00"
-            indicator_coord_map[(unit_code, "redblack")] = f"J{cur_row}"
+                cell.alignment = _ALIGN_CENTER if c_idx in (1, 2, 4, 5, 6, 7, 8, 10) else _ALIGN_LEFT
+            # 矩阵表第13行联动显示红黑榜状态文本（F列），不参与SUM数值求和
+            indicator_coord_map[(unit_code, "redblack")] = f"F{cur_row}"
             cur_row += 1
 
         # 5) 单位小计行
@@ -835,8 +854,8 @@ def _build_extra_rewards_appendix_sheet(
     custom_extra_items: Optional[List[Dict[str, Any]]],
     now_str: str,
 ) -> None:
-    """独立子工作表：各单位额外嘉奖项目及金额明细（含未批准记录留痕与动态行高自适应打印）。"""
-    extra_rows: List[Tuple[str, str, float, str, str, bool]] = []
+    """独立子工作表：各单位额外嘉奖项目及金额明细（区分待批准/已批准/未批准状态与动态行高自适应打印）。"""
+    extra_rows: List[Tuple[str, str, float, str, str, str]] = []
     for unit_code in STANDARD_UNIT_ORDER:
         unit_obj = next((u for u in units_data if str(u.get("code") or "") == unit_code), None)
         if not unit_obj:
@@ -845,11 +864,11 @@ def _build_extra_rewards_appendix_sheet(
         _, items = _get_unit_extra_rewards(unit_obj)
         for item in items:
             extra_rows.append(
-                (u_name, item["title"], item["amount"], item.get("reason") or "", item["remark"], bool(item.get("approved", True)))
+                (u_name, item["title"], item["amount"], item.get("reason") or "", item["remark"], _resolve_extra_reward_status(item))
             )
     for c_item in custom_extra_items or []:
         extra_rows.append(
-            (c_item["unitName"], c_item["title"], c_item["amount"], c_item.get("reason") or "", c_item["remark"], bool(c_item.get("approved", True)))
+            (c_item["unitName"], c_item["title"], c_item["amount"], c_item.get("reason") or "", c_item["remark"], _resolve_extra_reward_status(c_item))
         )
 
     if not extra_rows:
@@ -865,7 +884,7 @@ def _build_extra_rewards_appendix_sheet(
     ws.row_dimensions[1].height = 28
 
     ws.merge_cells("A2:G2")
-    ws["A2"] = f"口径说明：保留全部申报记录；未批准项核定金额计 0 元（不计入兑现汇总）   |   导出：{now_str}"
+    ws["A2"] = f"口径说明：保留全部申报记录；待批准与已批准项计入总额供讨论，未批准项核定金额计 0 元（不计入兑现汇总）   |   导出：{now_str}"
     ws["A2"].font = _FONT_BLACK
     ws["A2"].alignment = _ALIGN_CENTER
     ws.row_dimensions[2].height = 20
@@ -882,14 +901,23 @@ def _build_extra_rewards_appendix_sheet(
     cur_row = 5
     extra_start_row = cur_row
     approved_extra_count = 0
-    for idx_e, (u_name, title, amt, reason, remark, is_approved) in enumerate(extra_rows, start=1):
-        if is_approved:
+    pending_extra_count = 0
+    rejected_extra_count = 0
+    for idx_e, (u_name, title, amt, reason, remark, approval_status) in enumerate(extra_rows, start=1):
+        if approval_status == "approved":
             approved_extra_count += 1
             disp_title = title
             disp_amt = _normalize_excel_money(amt)
             status_str = "已批准"
             disp_remark = remark or "-"
+        elif approval_status == "pending":
+            pending_extra_count += 1
+            disp_title = title
+            disp_amt = _normalize_excel_money(amt)
+            status_str = "待批准"
+            disp_remark = remark or "-"
         else:
+            rejected_extra_count += 1
             amt_txt = f"{amt:,.0f}" if amt == int(amt) else f"{amt:,.2f}"
             disp_title = f"【未批准】{title}"
             disp_amt = 0
@@ -922,10 +950,16 @@ def _build_extra_rewards_appendix_sheet(
     ws.merge_cells(start_row=cur_row, start_column=5, end_row=cur_row, end_column=7)
     ws.cell(row=cur_row, column=1, value="核定额外嘉奖合计")
     ws.cell(row=cur_row, column=4, value=f"=SUM(D{extra_start_row}:D{extra_end_row})")
-    unapproved_extra_count = len(extra_rows) - approved_extra_count
+    status_parts: List[str] = []
+    if approved_extra_count > 0:
+        status_parts.append(f"已批准 {approved_extra_count} 项")
+    if pending_extra_count > 0:
+        status_parts.append(f"待批准 {pending_extra_count} 项（计入总额）")
+    if rejected_extra_count > 0:
+        status_parts.append(f"未批准 {rejected_extra_count} 项（不计入）")
     summary_label = (
-        f"共申报 {len(extra_rows)} 项，已批准计入 {approved_extra_count} 项（未批准 {unapproved_extra_count} 项不计入）"
-        if unapproved_extra_count > 0
+        f"共申报 {len(extra_rows)} 项：" + "、".join(status_parts)
+        if (pending_extra_count > 0 or rejected_extra_count > 0)
         else f"共 {len(extra_rows)} 项额外嘉奖"
     )
     ws.cell(row=cur_row, column=5, value=summary_label)
@@ -1030,7 +1064,7 @@ def _build_matrix_sheet(
     构建 Sheet 2《指标得分矩阵》，完全参照《考评意见报告》内嵌表格样式：
     - 灰底双行表头，7 家单位横向并列（项目 | 分值）；
     - 运营指标 6 行，供热公司第 1~2 行为主城区耗标煤总量+供暖热单耗，其余 6 家前 2 行纵向合并；
-    - 管理指标 3 行（安全文明生产、安全环保事故、红黑榜奖惩）；
+    - 管理指标：5 家供热单位为 3 行（安全文明生产、安全环保事故、红黑榜情况）；北海、香海热电厂无红黑榜考核，第 12~13 行纵向合并展示安全环保事故；
     - 合计行使用 =MAX(0, SUM(...)) 自动合计。
     返回 {unit_code: "C14"} 供 Sheet 1 引用。
     """
@@ -1147,11 +1181,18 @@ def _build_matrix_sheet(
         s_col = p_col + 1
         s_letter = get_column_letter(s_col)
 
-        slots = list(unit_slots[u_code]) + [
-            (11, 11, "安全文明生产", "civic"),
-            (12, 12, "安全环保事故", "accident"),
-            (13, 13, "红黑榜奖惩", "redblack"),
-        ]
+        if u_code in ("BeiHai", "XiangHai"):
+            mgmt_slots = [
+                (11, 11, "安全文明生产", "civic"),
+                (12, 13, "安全环保事故", "accident"),
+            ]
+        else:
+            mgmt_slots = [
+                (11, 11, "安全文明生产", "civic"),
+                (12, 12, "安全环保事故", "accident"),
+                (13, 13, "红黑榜情况", "redblack"),
+            ]
+        slots = list(unit_slots[u_code]) + mgmt_slots
 
         for r_start, r_end, label, item_key in slots:
             if r_end > r_start:
@@ -1159,7 +1200,8 @@ def _build_matrix_sheet(
                 ws.merge_cells(start_row=r_start, start_column=s_col, end_row=r_end, end_column=s_col)
             ws.cell(row=r_start, column=p_col, value=label)
             score_cell = ws.cell(row=r_start, column=s_col, value=_ref_formula(u_code, item_key))
-            score_cell.number_format = "0.00"
+            if item_key != "redblack":
+                score_cell.number_format = "0.00"
 
         # 合计行
         total_cell = ws.cell(row=14, column=s_col, value=f"=MAX(0, SUM({s_letter}5:{s_letter}13))")
@@ -1236,9 +1278,14 @@ def _build_summary_sheet(
         eligible = bool(unit.get("eligible", True))
         disq_reason = str(unit.get("disqualifyReason") or "取消资格")
         extra_total, extra_items = _get_unit_extra_rewards(unit)
-        approved_items = [it for it in extra_items if it.get("approved", True)]
-        if approved_items:
-            desc_parts = [f"{it['title']} ¥{it['amount']:,.0f}" if it['amount'] == int(it['amount']) else f"{it['title']} ¥{it['amount']:,.2f}" for it in approved_items]
+        counted_items = [it for it in extra_items if it.get("approved", True)]
+        if counted_items:
+            desc_parts = [
+                f"{'【待批准】' if it.get('approvalStatus') == 'pending' else ''}{it['title']} ¥{it['amount']:,.0f}"
+                if it["amount"] == int(it["amount"])
+                else f"{'【待批准】' if it.get('approvalStatus') == 'pending' else ''}{it['title']} ¥{it['amount']:,.2f}"
+                for it in counted_items
+            ]
             extra_summary_notes.append(f"{u_name}（{'、'.join(desc_parts)}）")
         elif extra_total != 0:
             extra_summary_notes.append(f"{u_name}（¥{extra_total:,.0f}）")
@@ -1298,7 +1345,9 @@ def _build_summary_sheet(
     for u_name, c_total, c_items in custom_unit_groups:
         row_num = cur_summary_row
         desc_parts = [
-            f"{it['title']} ¥{it['amount']:,.0f}" if it["amount"] == int(it["amount"]) else f"{it['title']} ¥{it['amount']:,.2f}"
+            f"{'【待批准】' if it.get('approvalStatus') == 'pending' else ''}{it['title']} ¥{it['amount']:,.0f}"
+            if it["amount"] == int(it["amount"])
+            else f"{'【待批准】' if it.get('approvalStatus') == 'pending' else ''}{it['title']} ¥{it['amount']:,.2f}"
             for it in c_items
         ]
         extra_summary_notes.append(f"{u_name}（{'、'.join(desc_parts)}）")
@@ -1336,35 +1385,22 @@ def _build_summary_sheet(
         if c_idx in (3, 5, 6, 7):
             cell.number_format = "#,##0"
 
-    # 备注与汇报指引
-    note_row = sum_row + 2
-    ws.merge_cells(start_row=note_row, start_column=1, end_row=note_row, end_column=8)
-    ws.cell(
-        row=note_row,
-        column=1,
-        value=f"注：1. 复制 A4:G{sum_row} 区域即可直接粘贴至《考评意见报告》正文；“指标得分矩阵”工作表可直接截图作为报告附图。",
-    )
-    ws.cell(row=note_row, column=1).font = _FONT_TD_MUTED
-    ws.cell(row=note_row, column=1).alignment = _ALIGN_LEFT
-
-    note_row2 = note_row + 1
-    ws.merge_cells(start_row=note_row2, start_column=1, end_row=note_row2, end_column=8)
-    ws.cell(
-        row=note_row2,
-        column=1,
-        value="2. 竞赛指标奖励金额 = ROUND((基数 × 指标结果%)/5, 0) × 5；其余嘉奖已同步页面“额外嘉奖”填报值（也可在 F 列微调），奖励合计自动联动更新。",
-    )
-    ws.cell(row=note_row2, column=1).font = _FONT_TD_MUTED
-    ws.cell(row=note_row2, column=1).alignment = _ALIGN_LEFT
-
+    # 备注说明
+    notes_list: List[str] = [
+        "竞赛指标奖励金额 = ROUND((基数 × 指标结果%)/5, 0) × 5；其余嘉奖已同步页面“额外嘉奖”填报值（也可在 F 列微调），奖励合计自动联动更新。",
+    ]
     if extra_summary_notes:
-        note_row3 = note_row2 + 1
-        note3_text = f"3. 本期额外嘉奖项目：{'；'.join(extra_summary_notes)}（详见《额外嘉奖明细》）。"
-        ws.merge_cells(start_row=note_row3, start_column=1, end_row=note_row3, end_column=8)
-        ws.cell(row=note_row3, column=1, value=note3_text)
-        ws.cell(row=note_row3, column=1).font = _FONT_TD_MUTED
-        ws.cell(row=note_row3, column=1).alignment = _ALIGN_LEFT
-        ws.row_dimensions[note_row3].height = max(18, _estimate_wrapped_lines(note3_text, 105) * 15)
+        notes_list.append(f"本期额外嘉奖项目：{'；'.join(extra_summary_notes)}（详见《额外嘉奖明细》）。")
+
+    for n_idx, note_body in enumerate(notes_list, start=1):
+        r_note = sum_row + 1 + n_idx
+        prefix = "注：1. " if n_idx == 1 else f"{n_idx}. "
+        full_note = f"{prefix}{note_body}"
+        ws.merge_cells(start_row=r_note, start_column=1, end_row=r_note, end_column=8)
+        ws.cell(row=r_note, column=1, value=full_note)
+        ws.cell(row=r_note, column=1).font = _FONT_TD_MUTED
+        ws.cell(row=r_note, column=1).alignment = _ALIGN_LEFT
+        ws.row_dimensions[r_note].height = max(18, _estimate_wrapped_lines(full_note, 105) * 15)
 
     col_widths = {1: 8, 2: 15, 3: 13, 4: 13, 5: 19, 6: 13, 7: 14, 8: 28}
     for col_idx, width in col_widths.items():

@@ -1,3 +1,17 @@
+## 2026-12-09 操作审计新增终端特征采集展示、账号设备统计弹窗与同设备多账号预警 (`audit.js`, `api.js`, `AdminConsoleView.vue`)
+- **`src/projects/daily_report_25_26/services/audit.js`**：新增物理分辨率（`screen.width x screen.height`）、CPU 逻辑核数、内存（`deviceMemory`）、操作系统（`userAgentData` 区分 Win10/Win11）、浏览器主版本与 WebGL 显卡渲染器（`UNMASKED_RENDERER_WEBGL`）采集缓存，确保每条 `page_open` / `click` 事件均完整附带终端特征上报。
+- **`src/projects/daily_report_25_26/services/api.js`**：新增 `getAdminAuditDevicesOverview()` 与 `getAdminAuditAccountDevices(username)` 接口函数。
+- **`src/projects/daily_report_25_26/pages/AdminConsoleView.vue`**：`tab=audit` 操作日志列表与移动端卡片末尾新增分辨率、CPU、内存、操作系统、浏览器、显卡名称 6 个独立展示字段；上方新增默认折叠的「账号终端设备统计与同设备预警」面板（含各账号设备数列表、点击账号弹出详细设备表弹窗，以及同 IP + 同 5 项特征登录多账号报告区；`npm --prefix frontend run build` 1120 modules，26.22s 通过）。
+
+## 2026-12-08 为总览表与测算台中的「待批准」额外嘉奖补充简要提示 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：新增 `unitsPendingExtraCount` 计算属性与 `.ov-extra-cell` / `.ov-extra-pending-hint` 样式，在 `tab=overview`「7 家参评单位综合排名与奖金总览表」的「额外嘉奖」列与汇总行下方按需展示 `待批准` / `待批准(X项)` / `含待批准` 胶囊提示，并在 `tab=calculation` 单位卡片头 `.usp-extra-hint` 与顶部奖金 KPI 副文案补充 `（待批准）` / `（含待批）` 提示（`npm --prefix frontend run build` 1120 modules，23.11s 通过）。
+
+## 2026-12-08 精简「结果总览」综合排名表拟兑现奖金单元格移除冗余拆行提示 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除 `tab=overview`「7 家参评单位综合排名与奖金总览表」`测算拟兑现奖金` 列下方的 `.reward-extra-tag`（`竞赛 ¥... + 嘉奖 ¥...`）字样及对应 CSS 选择器，保留总金额与否决提示（`npm --prefix frontend run build` 1120 modules，23.30s 通过）。
+
+## 2026-12-08 额外嘉奖升级为「待批准 / 已批准 / 未批准」三态且默认待批准计入总额 (`HeatingCompetitionView.vue`)
+- **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：新增 `EXTRA_APPROVAL_STATUS_OPTIONS`、`getExtraRewardStatus()`、`setExtraRewardStatus()` 与 `getUnitPendingExtraCount()`；`addExtraRewardItem()` / `addCustomExtraRewardItem()` 新增条目默认为 `approvalStatus: 'pending'`（待批准）且 `approved: true`，使申请额度直接计入小计、总额与总览供讨论测算；将原二态复选框升级为三态分段按钮组 `.extra-status-segmented`（支持定稿锁定与历史布尔字段兼容），并在 KPI 栏、单位头部胶囊、金额标签（`待批计入` / `不计入`）及总览自定义单位明细（`【待批准】` / `【未批准 · 不计入】`）同步区分展示（`npm --prefix frontend run build` 1120 modules，26.63s 通过）。
+
 ## 2026-12-08 全面优化指标竞赛专题全页面组手机窄屏响应式排版 (`HeatingCompetitionView.vue`)
 - **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：构建 `1024px / 768px / 640px` 三层响应式与触屏 `(hover: none)` 适配体系——顶部 Hero 操作组改 2 列等宽网格、7 页签导航改横向顺滑滚动条、KPI 卡片收拢为 2 列紧凑网格、测算台「快速定位单位」改为防溢出的紧凑换行药丸（`min-width: 0; max-width: 100%`）且触屏隐藏遮挡数字的悬浮编辑按钮、安全考核台账表格手机端卡片化两行录入、投诉率直方图改两行卡片条、额外嘉奖卡片统计 3 列栅格与单条满宽分行排版、7 家参评单位排名总览表（`.overview-leaderboard-table`）等全部宽表在 `<= 900px` 赋予 `min-width` 与关键列 `white-space: nowrap` 避免挤压串行（`npm --prefix frontend run build` 1120 modules，20.30s 通过）。
 

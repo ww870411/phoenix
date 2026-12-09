@@ -589,7 +589,7 @@
               </div>
               <div class="kpi-sub">
                 <template v-if="totalExtraReward !== 0">
-                  竞赛 ¥{{ Math.round(totalBaseReward).toLocaleString() }} + 嘉奖 ¥{{ Math.round(totalExtraReward).toLocaleString() }}
+                  竞赛 ¥{{ Math.round(totalBaseReward).toLocaleString() }} + 嘉奖 ¥{{ Math.round(totalExtraReward).toLocaleString() }}<template v-if="extraRewardPendingCount > 0">（含待批）</template>
                 </template>
                 <template v-else>
                   全网兑现率 {{ ((totalSimulatedReward / 280000) * 100).toFixed(1) }}%
@@ -691,7 +691,7 @@
                     ¥{{ Math.round(unit.calculatedReward || 0).toLocaleString() }}
                   </span>
                   <span v-if="unit.extraRewardTotal" class="usp-extra-hint font-mono">
-                    含嘉奖 {{ unit.extraRewardTotal >= 0 ? '+' : '' }}¥{{ Math.round(unit.extraRewardTotal).toLocaleString() }}
+                    含嘉奖 {{ unit.extraRewardTotal >= 0 ? '+' : '' }}¥{{ Math.round(unit.extraRewardTotal).toLocaleString() }}<template v-if="getUnitPendingExtraCount(unit) > 0">（待批准）</template>
                   </span>
                 </div>
 
@@ -1627,11 +1627,11 @@
                 {{ extraRewardUnitCount }} <span class="unit-text">家 · {{ extraRewardItemCount }} 项</span>
               </div>
               <div class="kpi-sub">
-                <template v-if="extraRewardUnapprovedCount > 0">
-                  已批准 {{ extraRewardApprovedCount }} 项 · 未批准 {{ extraRewardUnapprovedCount }} 项（不计入奖金）
+                <template v-if="extraRewardItemCount > 0">
+                  已批准 {{ extraRewardApprovedCount }} 项 · 待批准 {{ extraRewardPendingCount }} 项（计入讨论）<template v-if="extraRewardUnapprovedCount > 0"> · 未批准 {{ extraRewardUnapprovedCount }} 项（不计入）</template>
                 </template>
                 <template v-else>
-                  支持每家单位配置多项嘉奖（可勾选是否批准）
+                  支持每家单位配置多项嘉奖（默认为待批准并计入总额）
                 </template>
               </div>
             </div>
@@ -1654,7 +1654,7 @@
               <div class="kpi-label">全网拟兑现总奖金</div>
               <div class="kpi-val text-green font-mono">¥{{ Math.round(totalSimulatedReward).toLocaleString() }}</div>
               <div class="kpi-sub">
-                竞赛 ¥{{ Math.round(totalBaseReward).toLocaleString() }} + 嘉奖 ¥{{ Math.round(totalExtraReward).toLocaleString() }}
+                竞赛 ¥{{ Math.round(totalBaseReward).toLocaleString() }} + 嘉奖 ¥{{ Math.round(totalExtraReward).toLocaleString() }}<template v-if="extraRewardPendingCount > 0">（含待批）</template>
               </div>
             </div>
           </div>
@@ -1725,6 +1725,13 @@
                   竞赛奖金否决(¥0)
                 </span>
                 <span
+                  v-if="getUnitPendingExtraCount(unit) > 0"
+                  class="extra-pending-pill"
+                  title="存在待批准项目，当前申请额度已计入总额供讨论使用"
+                >
+                  待批 {{ getUnitPendingExtraCount(unit) }} 项
+                </span>
+                <span
                   v-if="getUnitUnapprovedExtraCount(unit) > 0"
                   class="extra-unapproved-pill"
                   title="存在未批准的申报记录，未批准项已保留原貌但不计入小计与总奖金"
@@ -1776,7 +1783,10 @@
                   v-for="(item, rIdx) in unit.extraRewards"
                   :key="`${unit.code}-er-${rIdx}`"
                   class="extra-record-card"
-                  :class="{ 'is-unapproved': !isExtraRewardApproved(item) }"
+                  :class="{
+                    'is-pending': getExtraRewardStatus(item) === 'pending',
+                    'is-unapproved': getExtraRewardStatus(item) === 'rejected',
+                  }"
                 >
                   <div class="extra-record-top">
                     <span class="extra-row-idx font-mono">#{{ rIdx + 1 }}</span>
@@ -1794,9 +1804,10 @@
                     <div class="extra-field extra-field-amount">
                       <label class="extra-field-label">
                         嘉奖金额（元）
-                        <span v-if="!isExtraRewardApproved(item)" class="extra-amount-skip-tag">不计入</span>
+                        <span v-if="getExtraRewardStatus(item) === 'pending'" class="extra-amount-pending-tag">待批计入</span>
+                        <span v-else-if="getExtraRewardStatus(item) === 'rejected'" class="extra-amount-skip-tag">不计入</span>
                       </label>
-                      <div class="extra-amount-wrap" :class="{ 'is-unapproved-amt': !isExtraRewardApproved(item) }">
+                      <div class="extra-amount-wrap" :class="{ 'is-unapproved-amt': getExtraRewardStatus(item) === 'rejected' }">
                         <span class="extra-currency">¥</span>
                         <input
                           v-model.number="item.amount"
@@ -1821,21 +1832,29 @@
                       />
                     </div>
                     <div class="extra-field extra-field-approve">
-                      <label class="extra-field-label">审批认定</label>
-                      <label
-                        class="extra-approve-toggle"
-                        :class="[isExtraRewardApproved(item) ? 'is-approved' : 'is-rejected', { 'is-disabled': isFinalLocked }]"
-                        :title="isFinalLocked ? '已定稿锁定' : (isExtraRewardApproved(item) ? '已批准：计入奖金汇总（点击可取消批准并保留原记录）' : '未批准：保留原申报记录但不计入奖金（点击可重新批准）')"
+                      <label class="extra-field-label">审批状态</label>
+                      <div
+                        class="extra-status-segmented"
+                        :class="{ 'is-disabled': isFinalLocked }"
+                        role="group"
+                        aria-label="额外嘉奖审批状态"
                       >
-                        <input
-                          type="checkbox"
-                          class="extra-approve-checkbox"
-                          :checked="isExtraRewardApproved(item)"
+                        <button
+                          v-for="opt in EXTRA_APPROVAL_STATUS_OPTIONS"
+                          :key="opt.value"
+                          type="button"
+                          class="extra-status-btn"
+                          :class="[
+                            `status-${opt.value}`,
+                            { active: getExtraRewardStatus(item) === opt.value },
+                          ]"
                           :disabled="isFinalLocked"
-                          @change="toggleExtraRewardApproved(item, $event.target.checked)"
-                        />
-                        <span>{{ isExtraRewardApproved(item) ? '已批准' : '未批准' }}</span>
-                      </label>
+                          :title="isFinalLocked ? '已定稿锁定' : opt.hint"
+                          @click="setExtraRewardStatus(item, opt.value)"
+                        >
+                          {{ opt.label }}
+                        </button>
+                      </div>
                     </div>
                     <div class="extra-field extra-field-action">
                       <button
@@ -1893,6 +1912,20 @@
               >
                 已报 {{ customExtraRewards.length }} 项
               </span>
+              <span
+                v-if="customPendingExtraCount > 0"
+                class="extra-pending-pill"
+                title="存在待批准项目，当前申请额度已计入总额供讨论使用"
+              >
+                待批 {{ customPendingExtraCount }} 项
+              </span>
+              <span
+                v-if="customUnapprovedExtraCount > 0"
+                class="extra-unapproved-pill"
+                title="存在未批准的申报记录，未批准项已保留原貌但不计入小计与总奖金"
+              >
+                含 {{ customUnapprovedExtraCount }} 项未批准
+              </span>
             </div>
             <div class="euh-right">
               <div class="euh-stat">
@@ -1930,7 +1963,10 @@
                 v-for="(cItem, cIdx) in customExtraRewards"
                 :key="`custom-er-${cIdx}`"
                 class="extra-record-card extra-record-card-custom"
-                :class="{ 'is-unapproved': !isExtraRewardApproved(cItem) }"
+                :class="{
+                  'is-pending': getExtraRewardStatus(cItem) === 'pending',
+                  'is-unapproved': getExtraRewardStatus(cItem) === 'rejected',
+                }"
               >
                 <div class="extra-record-top">
                   <span class="extra-row-idx font-mono">#{{ cIdx + 1 }}</span>
@@ -1959,9 +1995,10 @@
                   <div class="extra-field extra-field-amount">
                     <label class="extra-field-label">
                       嘉奖金额（元）
-                      <span v-if="!isExtraRewardApproved(cItem)" class="extra-amount-skip-tag">不计入</span>
+                      <span v-if="getExtraRewardStatus(cItem) === 'pending'" class="extra-amount-pending-tag">待批计入</span>
+                      <span v-else-if="getExtraRewardStatus(cItem) === 'rejected'" class="extra-amount-skip-tag">不计入</span>
                     </label>
-                    <div class="extra-amount-wrap" :class="{ 'is-unapproved-amt': !isExtraRewardApproved(cItem) }">
+                    <div class="extra-amount-wrap" :class="{ 'is-unapproved-amt': getExtraRewardStatus(cItem) === 'rejected' }">
                       <span class="extra-currency">¥</span>
                       <input
                         v-model.number="cItem.amount"
@@ -1986,21 +2023,29 @@
                     />
                   </div>
                   <div class="extra-field extra-field-approve">
-                    <label class="extra-field-label">审批认定</label>
-                    <label
-                      class="extra-approve-toggle"
-                      :class="[isExtraRewardApproved(cItem) ? 'is-approved' : 'is-rejected', { 'is-disabled': isFinalLocked }]"
-                      :title="isFinalLocked ? '已定稿锁定' : (isExtraRewardApproved(cItem) ? '已批准：计入奖金汇总（点击可取消批准并保留原记录）' : '未批准：保留原申报记录但不计入奖金（点击可重新批准）')"
+                    <label class="extra-field-label">审批状态</label>
+                    <div
+                      class="extra-status-segmented"
+                      :class="{ 'is-disabled': isFinalLocked }"
+                      role="group"
+                      aria-label="其他单位额外嘉奖审批状态"
                     >
-                      <input
-                        type="checkbox"
-                        class="extra-approve-checkbox"
-                        :checked="isExtraRewardApproved(cItem)"
+                      <button
+                        v-for="opt in EXTRA_APPROVAL_STATUS_OPTIONS"
+                        :key="opt.value"
+                        type="button"
+                        class="extra-status-btn"
+                        :class="[
+                          `status-${opt.value}`,
+                          { active: getExtraRewardStatus(cItem) === opt.value },
+                        ]"
                         :disabled="isFinalLocked"
-                        @change="toggleExtraRewardApproved(cItem, $event.target.checked)"
-                      />
-                      <span>{{ isExtraRewardApproved(cItem) ? '已批准' : '未批准' }}</span>
-                    </label>
+                        :title="isFinalLocked ? '已定稿锁定' : opt.hint"
+                        @click="setExtraRewardStatus(cItem, opt.value)"
+                      >
+                        {{ opt.label }}
+                      </button>
+                    </div>
                   </div>
                   <div class="extra-field extra-field-action">
                     <button
@@ -2085,7 +2130,7 @@
               </div>
               <div class="kpi-sub">
                 <template v-if="totalExtraReward !== 0">
-                  竞赛 ¥{{ Math.round(totalBaseReward).toLocaleString() }} + 嘉奖 ¥{{ Math.round(totalExtraReward).toLocaleString() }}
+                  竞赛 ¥{{ Math.round(totalBaseReward).toLocaleString() }} + 嘉奖 ¥{{ Math.round(totalExtraReward).toLocaleString() }}<template v-if="extraRewardPendingCount > 0">（含待批）</template>
                 </template>
                 <template v-else>
                   全网兑现率 {{ ((totalSimulatedReward / 280000) * 100).toFixed(1) }}%
@@ -2198,9 +2243,14 @@
                     </span>
                   </td>
                   <td class="text-center font-mono" :title="getUnitExtraRewardTooltip(unit)">
-                    <span :class="(unit.extraRewardTotal || 0) !== 0 ? 'text-amber font-bold' : 'text-muted'">
-                      ¥{{ Math.round(unit.extraRewardTotal || 0).toLocaleString() }}
-                    </span>
+                    <div class="ov-extra-cell">
+                      <span :class="(unit.extraRewardTotal || 0) !== 0 ? 'text-amber font-bold' : 'text-muted'">
+                        ¥{{ Math.round(unit.extraRewardTotal || 0).toLocaleString() }}
+                      </span>
+                      <span v-if="getUnitPendingExtraCount(unit) > 0" class="ov-extra-pending-hint">
+                        {{ getUnitPendingExtraCount(unit) > 1 ? `待批准(${getUnitPendingExtraCount(unit)}项)` : '待批准' }}
+                      </span>
+                    </div>
                   </td>
                   <td class="text-center">
                     <div class="calculated-reward-box">
@@ -2210,9 +2260,6 @@
                       >
                         ¥{{ Math.round(unit.calculatedReward || 0).toLocaleString() }}
                       </strong>
-                      <span v-if="unit.extraRewardTotal" class="reward-extra-tag font-mono">
-                        竞赛 ¥{{ Math.round(unit.baseReward || 0).toLocaleString() }} + 嘉奖 ¥{{ Math.round(unit.extraRewardTotal || 0).toLocaleString() }}
-                      </span>
                       <span v-if="!unit.eligible && !unit.extraRewardTotal" class="text-disqualified-hint">取消资格(¥0)</span>
                       <span v-else-if="!unit.eligible && unit.extraRewardTotal" class="text-disqualified-hint">竞赛奖金归零，额外嘉奖正常兑现</span>
                     </div>
@@ -2253,7 +2300,10 @@
                     </span>
                   </td>
                   <td class="text-center font-mono font-bold text-amber">
-                    ¥{{ Math.round(totalExtraReward).toLocaleString() }}
+                    <div class="ov-extra-cell">
+                      <span>¥{{ Math.round(totalExtraReward).toLocaleString() }}</span>
+                      <span v-if="extraRewardPendingCount > 0" class="ov-extra-pending-hint">含待批准</span>
+                    </div>
                   </td>
                   <td class="text-center font-mono font-bold text-green lb-sum-reward">
                     ¥{{ Math.round(totalSimulatedReward).toLocaleString() }}
@@ -2273,7 +2323,10 @@
                       </span>
                     </td>
                     <td class="text-center font-mono font-bold text-amber">
-                      ¥{{ Math.round(unitsExtraRewardTotal).toLocaleString() }}
+                      <div class="ov-extra-cell">
+                        <span>¥{{ Math.round(unitsExtraRewardTotal).toLocaleString() }}</span>
+                        <span v-if="unitsPendingExtraCount > 0" class="ov-extra-pending-hint">含待批准</span>
+                      </div>
                     </td>
                     <td class="text-center font-mono font-bold text-blue">
                       ¥{{ Math.round(totalBaseReward + unitsExtraRewardTotal).toLocaleString() }}
@@ -2286,7 +2339,10 @@
                     <td class="text-center text-muted">非竞赛单位（仅额外嘉奖）</td>
                     <td class="text-center text-muted">-</td>
                     <td class="text-center font-mono font-bold text-amber">
-                      ¥{{ Math.round(customExtraRewardTotal).toLocaleString() }}
+                      <div class="ov-extra-cell">
+                        <span>¥{{ Math.round(customExtraRewardTotal).toLocaleString() }}</span>
+                        <span v-if="customPendingExtraCount > 0" class="ov-extra-pending-hint">含待批准</span>
+                      </div>
                     </td>
                     <td class="text-center font-mono font-bold text-amber">
                       ¥{{ Math.round(customExtraRewardTotal).toLocaleString() }}
@@ -2301,7 +2357,10 @@
                     <td class="text-center text-muted font-mono">含全部竞赛与非竞赛单位嘉奖</td>
                     <td class="text-center text-muted">-</td>
                     <td class="text-center font-mono font-bold text-amber">
-                      ¥{{ Math.round(totalExtraReward).toLocaleString() }}
+                      <div class="ov-extra-cell">
+                        <span>¥{{ Math.round(totalExtraReward).toLocaleString() }}</span>
+                        <span v-if="extraRewardPendingCount > 0" class="ov-extra-pending-hint">含待批准</span>
+                      </div>
                     </td>
                     <td class="text-center font-mono font-bold text-green lb-sum-reward">
                       ¥{{ Math.round(totalSimulatedReward).toLocaleString() }}
@@ -2319,7 +2378,7 @@
           <div class="block-header">
             <div class="bh-left">
               <h4>🏅 其他单位额外嘉奖汇总（手动输入单位名称，不参与指标排名）</h4>
-              <span class="bh-sub">合计 {{ approvedCustomExtraGroupedUnits.length }} 家已批准兑现 · 额外嘉奖 ¥{{ Math.round(customExtraRewardTotal).toLocaleString() }}</span>
+              <span class="bh-sub">合计 {{ approvedCustomExtraGroupedUnits.length }} 家计入总额（含待批准） · 额外嘉奖 ¥{{ Math.round(customExtraRewardTotal).toLocaleString() }}</span>
             </div>
             <button type="button" class="btn-lb-jump" @click="activeTab = 'extra_rewards'">前往额外嘉奖编辑 ✍️</button>
           </div>
@@ -2343,11 +2402,18 @@
                         v-for="(it, iIdx) in cg.items"
                         :key="`ov-cgi-${cgIdx}-${iIdx}`"
                         class="custom-extra-ov-item"
-                        :class="{ 'is-unapproved': !it.approved }"
+                        :class="{ 'is-unapproved': it.approvalStatus === 'rejected' }"
                       >
                         <div class="custom-extra-ov-head">
-                          <span class="custom-extra-ov-tag" :class="{ 'tag-rejected': !it.approved }">
-                            <template v-if="!it.approved">【未批准 · 不计入】</template>
+                          <span
+                            class="custom-extra-ov-tag"
+                            :class="{
+                              'tag-rejected': it.approvalStatus === 'rejected',
+                              'tag-pending': it.approvalStatus === 'pending',
+                            }"
+                          >
+                            <template v-if="it.approvalStatus === 'rejected'">【未批准 · 不计入】</template>
+                            <template v-else-if="it.approvalStatus === 'pending'">【待批准】</template>
                             {{ it.title || '其他专项嘉奖' }}（¥{{ Math.round(Number(it.amount || 0)).toLocaleString() }}<template v-if="it.remark"> · {{ it.remark }}</template>）
                           </span>
                         </div>
@@ -3184,25 +3250,46 @@ function buildInitialUnitData() {
 const unitsData = ref(buildInitialUnitData())
 const customExtraRewards = ref([])
 
+const EXTRA_APPROVAL_STATUS_OPTIONS = [
+  { value: 'pending', label: '待批准', hint: '待批准：计入总额，供讨论使用' },
+  { value: 'approved', label: '已批准', hint: '已批准：正式计入奖金汇总' },
+  { value: 'rejected', label: '未批准', hint: '未批准：保留申报记录但不计入总额' },
+]
+
+function getExtraRewardStatus(item) {
+  if (!item) return 'pending'
+  const raw = String(item.approvalStatus ?? item.approval_status ?? '').trim().toLowerCase()
+  if (raw === 'pending' || raw === '待批准') return 'pending'
+  if (raw === 'approved' || raw === '已批准') return 'approved'
+  if (raw === 'rejected' || raw === 'unapproved' || raw === '未批准') return 'rejected'
+  if (item.approved === false) return 'rejected'
+  if (item.approved === true) return 'approved'
+  return 'pending'
+}
+
 function isExtraRewardApproved(item) {
-  return !item || item.approved !== false
+  return getExtraRewardStatus(item) !== 'rejected'
 }
 
 function normalizeCustomExtraRewards(list) {
   if (!Array.isArray(list)) return []
   return list
     .filter((item) => item && typeof item === 'object')
-    .map((item) => ({
-      unitName: String(item.unitName ?? item.unit_name ?? ''),
-      title: String(item.title ?? ''),
-      reason: String(item.reason ?? ''),
-      amount:
-        item.amount === '' || item.amount === null || item.amount === undefined || Number.isNaN(Number(item.amount))
-          ? null
-          : Number(item.amount),
-      remark: String(item.remark ?? ''),
-      approved: item.approved === undefined || item.approved === null ? true : Boolean(item.approved),
-    }))
+    .map((item) => {
+      const approvalStatus = getExtraRewardStatus(item)
+      return {
+        unitName: String(item.unitName ?? item.unit_name ?? ''),
+        title: String(item.title ?? ''),
+        reason: String(item.reason ?? ''),
+        amount:
+          item.amount === '' || item.amount === null || item.amount === undefined || Number.isNaN(Number(item.amount))
+            ? null
+            : Number(item.amount),
+        remark: String(item.remark ?? ''),
+        approvalStatus,
+        approved: approvalStatus !== 'rejected',
+      }
+    })
 }
 
 // 6.5 安全获取/补充各单位安全文明生产指标（兜底防越界）
@@ -3975,16 +4062,20 @@ function normalizeLoadedUnits(list) {
     } else {
       u.extraRewards = u.extraRewards
         .filter((item) => item && typeof item === 'object')
-        .map((item) => ({
-          title: String(item.title ?? ''),
-          reason: String(item.reason ?? ''),
-          amount:
-            item.amount === '' || item.amount === null || item.amount === undefined || Number.isNaN(Number(item.amount))
-              ? null
-              : Number(item.amount),
-          remark: String(item.remark ?? ''),
-          approved: item.approved === undefined || item.approved === null ? true : Boolean(item.approved),
-        }))
+        .map((item) => {
+          const approvalStatus = getExtraRewardStatus(item)
+          return {
+            title: String(item.title ?? ''),
+            reason: String(item.reason ?? ''),
+            amount:
+              item.amount === '' || item.amount === null || item.amount === undefined || Number.isNaN(Number(item.amount))
+                ? null
+                : Number(item.amount),
+            remark: String(item.remark ?? ''),
+            approvalStatus,
+            approved: approvalStatus !== 'rejected',
+          }
+        })
     }
     u.isManualDisqualified = Boolean(u.isManualDisqualified)
     u.manualDisqualifyReason = String(u.manualDisqualifyReason || '')
@@ -4124,6 +4215,7 @@ function addExtraRewardItem(unit) {
     reason: '',
     amount: null,
     remark: '',
+    approvalStatus: 'pending',
     approved: true,
   })
   onExtraRewardChange()
@@ -4143,20 +4235,28 @@ function addCustomExtraRewardItem() {
     reason: '',
     amount: null,
     remark: '',
+    approvalStatus: 'pending',
     approved: true,
   })
   onExtraRewardChange()
 }
 
-function toggleExtraRewardApproved(item, checked) {
+function setExtraRewardStatus(item, nextStatus) {
   if (!item || isFinalLocked.value) return
-  item.approved = Boolean(checked)
+  const normalized = nextStatus === 'approved' || nextStatus === 'rejected' ? nextStatus : 'pending'
+  item.approvalStatus = normalized
+  item.approved = normalized !== 'rejected'
   onExtraRewardChange()
+}
+
+function getUnitPendingExtraCount(unit) {
+  if (!unit || !Array.isArray(unit.extraRewards)) return 0
+  return unit.extraRewards.filter((item) => item && getExtraRewardStatus(item) === 'pending').length
 }
 
 function getUnitUnapprovedExtraCount(unit) {
   if (!unit || !Array.isArray(unit.extraRewards)) return 0
-  return unit.extraRewards.filter((item) => item && !isExtraRewardApproved(item)).length
+  return unit.extraRewards.filter((item) => item && getExtraRewardStatus(item) === 'rejected').length
 }
 
 function getUnitExtraRewardTooltip(unit) {
@@ -4166,8 +4266,8 @@ function getUnitExtraRewardTooltip(unit) {
   return unit.extraRewards
     .filter((it) => it && (it.title || it.reason || !isBlankMetric(it.amount) || it.remark))
     .map((it, idx) => {
-      const approved = isExtraRewardApproved(it)
-      const statusTag = approved ? '' : '[未批准·不计入] '
+      const status = getExtraRewardStatus(it)
+      const statusTag = status === 'rejected' ? '[未批准·不计入] ' : (status === 'pending' ? '[待批准] ' : '')
       const title = String(it.title || '').trim() || '专项嘉奖'
       const amt = !isBlankMetric(it.amount) ? `¥${Math.round(Number(it.amount)).toLocaleString()}` : '¥0'
       const reason = String(it.reason || '').trim()
@@ -4354,7 +4454,8 @@ const customExtraGroupedUnits = computed(() => {
     const reason = String(item.reason || '').trim()
     const hasAmount = !isBlankMetric(item.amount)
     if (!unitName && !title && !reason && !hasAmount) return
-    const approved = isExtraRewardApproved(item)
+    const approvalStatus = getExtraRewardStatus(item)
+    const approved = approvalStatus !== 'rejected'
     const resolvedName = unitName || '未命名其他单位'
     if (!groupMap.has(resolvedName)) {
       groupMap.set(resolvedName, {
@@ -4375,6 +4476,7 @@ const customExtraGroupedUnits = computed(() => {
       reason,
       amount: amt,
       remark: String(item.remark || '').trim(),
+      approvalStatus,
       approved,
     })
   })
@@ -4383,6 +4485,14 @@ const customExtraGroupedUnits = computed(() => {
 
 const approvedCustomExtraGroupedUnits = computed(() => {
   return customExtraGroupedUnits.value.filter((g) => g.approvedCount > 0)
+})
+
+const customPendingExtraCount = computed(() => {
+  return customExtraRewards.value.filter((r) => r && getExtraRewardStatus(r) === 'pending').length
+})
+
+const customUnapprovedExtraCount = computed(() => {
+  return customExtraRewards.value.filter((r) => r && getExtraRewardStatus(r) === 'rejected').length
 })
 
 const totalExtraReward = computed(() => {
@@ -4396,17 +4506,29 @@ const extraRewardUnitCount = computed(() => {
   return standardCount + customExtraGroupedUnits.value.length
 })
 
+const unitsPendingExtraCount = computed(() => {
+  return unitsData.value.reduce((acc, u) => acc + getUnitPendingExtraCount(u), 0)
+})
+
+const extraRewardPendingCount = computed(() => {
+  return unitsPendingExtraCount.value + customPendingExtraCount.value
+})
+
 const extraRewardApprovedCount = computed(() => {
   const standardApproved = unitsData.value.reduce(
-    (acc, u) => acc + (Array.isArray(u.extraRewards) ? u.extraRewards.filter((r) => r && isExtraRewardApproved(r)).length : 0),
+    (acc, u) => acc + (Array.isArray(u.extraRewards) ? u.extraRewards.filter((r) => r && getExtraRewardStatus(r) === 'approved').length : 0),
     0,
   )
-  const customApproved = customExtraRewards.value.filter((r) => r && isExtraRewardApproved(r)).length
+  const customApproved = customExtraRewards.value.filter((r) => r && getExtraRewardStatus(r) === 'approved').length
   return standardApproved + customApproved
 })
 
 const extraRewardUnapprovedCount = computed(() => {
-  return Math.max(0, extraRewardItemCount.value - extraRewardApprovedCount.value)
+  const standardRejected = unitsData.value.reduce(
+    (acc, u) => acc + (Array.isArray(u.extraRewards) ? u.extraRewards.filter((r) => r && getExtraRewardStatus(r) === 'rejected').length : 0),
+    0,
+  )
+  return standardRejected + customUnapprovedExtraCount.value
 })
 
 const extraRewardItemCount = computed(() => {
@@ -7542,8 +7664,7 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
-.usp-extra-hint,
-.reward-extra-tag {
+.usp-extra-hint {
   display: inline-block;
   margin-top: 2px;
   font-size: 0.72rem;
@@ -7552,6 +7673,27 @@ onBeforeUnmount(() => {
   border: 1px solid #fde68a;
   padding: 0.05rem 0.4rem;
   border-radius: 4px;
+}
+
+.ov-extra-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.ov-extra-pending-hint {
+  display: inline-block;
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  padding: 0.04rem 0.42rem;
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .extra-kpi-grid {
@@ -7831,11 +7973,25 @@ onBeforeUnmount(() => {
   border-color: #fde68a;
 }
 
+.extra-record-card.is-pending {
+  border-left: 3px solid #f59e0b;
+}
+
 .extra-record-card.is-unapproved {
   background: #f8fafc;
   border-style: dashed;
   border-color: #cbd5e1;
   opacity: 0.86;
+}
+
+.extra-pending-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
 }
 
 .extra-unapproved-pill {
@@ -7846,6 +8002,16 @@ onBeforeUnmount(() => {
   background: #f1f5f9;
   color: #64748b;
   border: 1px solid #cbd5e1;
+}
+
+.extra-amount-pending-tag {
+  margin-left: 0.25rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 0.02rem 0.3rem;
+  border-radius: 4px;
 }
 
 .extra-amount-skip-tag {
@@ -7867,60 +8033,64 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
 }
 
-.extra-approve-toggle {
+.extra-status-segmented {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.35rem 0.65rem;
-  border-radius: 6px;
-  font-size: 0.8rem;
-  font-weight: 700;
-  cursor: pointer;
-  user-select: none;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.extra-status-segmented.is-disabled {
+  opacity: 0.72;
+}
+
+.extra-status-btn {
   border: 1px solid transparent;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.28rem 0.55rem;
+  border-radius: 5px;
+  cursor: pointer;
   transition: all 0.15s ease;
   white-space: nowrap;
 }
 
-.extra-approve-toggle.is-approved {
+.extra-status-btn:hover:not(:disabled):not(.active) {
+  background: #e2e8f0;
+  color: #1e293b;
+}
+
+.extra-status-btn:disabled {
+  cursor: not-allowed;
+}
+
+.extra-status-btn.status-pending.active {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fcd34d;
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(245, 158, 11, 0.14);
+}
+
+.extra-status-btn.status-approved.active {
   background: #ecfdf5;
   color: #047857;
-  border-color: #a7f3d0;
+  border-color: #6ee7b7;
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(16, 185, 129, 0.14);
 }
 
-.extra-approve-toggle.is-approved:hover:not(.is-disabled) {
-  background: #d1fae5;
-}
-
-.extra-approve-toggle.is-rejected {
+.extra-status-btn.status-rejected.active {
   background: #fef2f2;
   color: #b91c1c;
-  border-color: #fecaca;
-}
-
-.extra-approve-toggle.is-rejected:hover:not(.is-disabled) {
-  background: #fee2e2;
-}
-
-.extra-approve-toggle.is-disabled {
-  cursor: not-allowed;
-  opacity: 0.72;
-}
-
-.extra-approve-checkbox {
-  width: 14px;
-  height: 14px;
-  accent-color: #059669;
-  cursor: pointer;
-  margin: 0;
-}
-
-.extra-approve-toggle.is-rejected .extra-approve-checkbox {
-  accent-color: #dc2626;
-}
-
-.extra-approve-toggle.is-disabled .extra-approve-checkbox {
-  cursor: not-allowed;
+  border-color: #fca5a5;
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(239, 68, 68, 0.14);
 }
 
 .extra-record-top {
@@ -9113,6 +9283,12 @@ onBeforeUnmount(() => {
   border: 1px solid #fde68a;
   font-size: 0.78rem;
   font-weight: 600;
+}
+
+.custom-extra-ov-tag.tag-pending {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fcd34d;
 }
 
 .custom-extra-ov-tag.tag-rejected {

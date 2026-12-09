@@ -522,6 +522,7 @@ def test_unapproved_extra_rewards_not_counted_in_summary():
                             "baseReward": 63000.0,
                             "extraRewards": [
                                 {"title": "已批项目", "amount": 3000, "approved": True},
+                                {"title": "待批项目", "amount": 2000, "approvalStatus": "pending"},
                                 {"title": "未批项目", "amount": 8000, "approved": False},
                             ],
                             "eligible": True,
@@ -530,7 +531,8 @@ def test_unapproved_extra_rewards_not_counted_in_summary():
                     {
                         "customExtraRewards": [
                             {"unitName": "调度中心", "title": "已批协同奖", "amount": 2500, "approved": True},
-                            {"unitName": "检修公司", "title": "未批抢修奖", "amount": 4500, "approved": False},
+                            {"unitName": "调度中心", "title": "待批申请奖", "amount": 1000},
+                            {"unitName": "检修公司", "title": "未批抢修奖", "amount": 4500, "approvalStatus": "rejected"},
                         ]
                     },
                     "2026-12-08T10:00:00",
@@ -547,8 +549,8 @@ def test_unapproved_extra_rewards_not_counted_in_summary():
     assert res["ok"] is True
     rec = res["records"][0]
     assert rec["base_reward"] == 133000.0
-    assert rec["custom_extra_reward"] == 2500.0
-    assert rec["extra_reward"] == 5500.0
-    assert rec["total_reward"] == 138500.0
+    assert rec["custom_extra_reward"] == 3500.0
+    assert rec["extra_reward"] == 8500.0
+    assert rec["total_reward"] == 141500.0
 
 

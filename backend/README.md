@@ -1,3 +1,29 @@
+## 2026-12-09 审计日志扩展终端特征字段与 `logs.user_device_profiles` 账号设备特征表 (`audit_log.py`, `admin_console.py`, `sql/`, `tests/`)
+- **`sql/create_system_audit_logs.sql` & `sql/create_user_device_profiles.sql`**：为 `logs.system_audit_logs` 新增 `os_name`、`browser_info`、`gpu_renderer`、`screen_resolution`、`cpu_cores`、`device_memory` 6 列；新建 `logs.user_device_profiles` 特征表（按 `(username, device_hash)` 唯一约束，自北京时间 `2026-12-09 00:00:00` 起聚合记录 5 项特征指纹，不含分辨率）。
+- **`services/audit_log.py`**：`ensure_audit_log_table()` 自动自愈新列与特征表；`append_events()` 与 `query_events()` 支持新特征写入及关键字检索，并通过 `_upsert_user_device_profiles()` 增量汇总设备、分辨率集合与 IP 集合；新增 `query_device_overview()` 与 `query_account_devices()` 支撑账号设备数汇总及同 IP 同设备多账号预警查询。
+- **`api/v1/admin_console.py`**：扩展 `AuditEventPayload` 与 `collect_audit_events()`；新增 `GET /admin/audit/devices/overview` 与 `GET /admin/audit/devices/account` 管理员接口；新增 `tests/test_audit_device_profiles.py`（与 `test_r2_backup.py`、`test_admin_database_sync.py` 共 `20 passed`）。
+
+## 2026-12-08 精简《考评兑现汇总》底部备注（保留第 2 条【待批准】标注，移除第 3 条重复提示） (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py`**：`_build_summary_sheet()` 移除重复的第 3 条待批准汇总提示行及对应统计变量，底部备注仅保留 `注：1.`（计算规则）与 `2. 本期额外嘉奖项目`（已逐条标注 `【待批准】`）。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：更新 `test_pending_extra_rewards_default_and_counted_for_discussion` 断言（`monthly_data_show/tests` 共 `22 passed`）。
+
+## 2026-12-08 精简《考评兑现汇总》底部备注并补充「待批准」额外嘉奖提示 (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py`**：`_build_summary_sheet()` 移除原“复制 A4:G... 粘贴至《考评意见报告》正文……”第 1 条备注并顺延动态编号；同步统计 `pending_extra_count` 与 `pending_extra_amount`，若存在「待批准」额外嘉奖则在底部备注区域追加琥珀色加粗简要提示行。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：完善 `test_pending_extra_rewards_default_and_counted_for_discussion` 对旧备注移除与待批准备注提示的校验（`monthly_data_show/tests` 共 `22 passed`）。
+
+## 2026-12-08 将导出报表「红黑榜奖惩」改为「红黑榜情况」（不算分，联动展示状态且去掉“民心网”字样） (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py`**：`_build_detail_sheet()` 将 5 家供热单位第 4 项管理指标改为「红黑榜情况」，F 列显示 `红榜 / 黑榜 / 红榜+黑榜 / 无`、I 列去掉“民心网”字样、J 列（核算得分）输出 `"-"`（不算分），并将 `indicator_coord_map[(unit_code, "redblack")]` 指向 `F{cur_row}`；`_build_matrix_sheet()` 第 13 行同步改为「红黑榜情况」并跨表引用 F 列状态文字，Excel `SUM` 公式自动跳过文本不影响总分。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：更新 `test_generate_complete_3_sheet_workbook` 与 `test_beihai_and_xianghai_exclude_redblack_from_detail_sheet` 校验「红黑榜情况」、`"-"` 及无“民心网”字样（`monthly_data_show/tests` 共 `22 passed`）。
+
+## 2026-12-08 移除《指标得分矩阵》中北海、香海热电厂的“红黑榜奖惩”项 (`competition_export_service.py`, `test_competition_export.py`)
+- **`projects/monthly_data_show/services/competition_export_service.py`**：`_build_matrix_sheet()` 对 `BeiHai`、`XiangHai` 不再写入第 13 行「红黑榜奖惩」，并将第 12~13 行纵向合并为「安全环保事故」，保障矩阵表格结构规整且与《计算过程明细》口径一致。
+- **`projects/monthly_data_show/tests/test_competition_export.py`**：更新矩阵表合并区域与无红黑榜占位断言（`monthly_data_show/tests` 共 `22 passed`）。
+
+## 2026-12-08 额外嘉奖后端与 Excel 导出支持「待批准」默认状态并计入总额供讨论 (`competition_service.py`, `competition_export_service.py`, `tests`)
+- **`projects/monthly_data_show/services/competition_service.py`**：新增 `_resolve_extra_reward_status()`（`pending` 默认 / `approved` / `rejected`，兼容历史布尔 `approved`），更新 `_is_extra_reward_approved()` 对 `pending` 与 `approved` 均计入单位及自定义额外嘉奖总额，仅 `rejected` 不计入。
+- **`projects/monthly_data_show/services/competition_export_service.py`**：同步新增 `_resolve_extra_reward_status()`；`_get_unit_extra_rewards()` 与 `_get_custom_extra_rewards()` 携带 `approvalStatus`；Sheet 1《考评兑现汇总》计入待批准金额并在附注前缀 `【待批准】`；《额外嘉奖明细》工作表输出「待批准 / 已批准 / 未批准」三态与汇总分布说明。
+- **`projects/monthly_data_show/tests/`**：新增 `test_pending_extra_rewards_default_and_counted_for_discussion` 并扩展 `test_unapproved_extra_rewards_not_counted_in_summary`（`monthly_data_show/tests` 共 `22 passed`）。
+
 ## 2026-12-08 去掉竞赛导出《计算过程明细》中北海、香海热电厂的红黑榜奖惩记录 (`competition_export_service.py`, `test_competition_export.py`)
 - **`projects/monthly_data_show/services/competition_export_service.py`**：`_build_detail_sheet()` 在输出「红黑榜奖惩」行前增加 `has_redblack_assessment` 判定（排除 `BeiHai`、`XiangHai` 且仅针对含 `complaint_rank` 指标的 5 家供热单位生成该行及 `indicator_coord_map[(unit_code, "redblack")]`），使北海、香海在《计算过程明细》中不再出现红黑榜记录，且《指标得分矩阵》对应分值通过 `_ref_formula()` 自动展示 `-`。
 - **`projects/monthly_data_show/tests/test_competition_export.py`**：新增 `test_beihai_and_xianghai_exclude_redblack_from_detail_sheet` 并完善矩阵行 13 引用断言（`monthly_data_show/tests` 共 `21 passed`）。

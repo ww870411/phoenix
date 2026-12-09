@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS logs.system_audit_logs (
     unit VARCHAR(128),
     client_ip VARCHAR(64),
     user_agent TEXT,
+    os_name VARCHAR(128),
+    browser_info VARCHAR(128),
+    gpu_renderer TEXT,
+    screen_resolution VARCHAR(64),
+    cpu_cores INTEGER,
+    device_memory DOUBLE PRECISION,
     detail JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -60,6 +66,12 @@ COMMENT ON COLUMN logs.system_audit_logs.user_group IS '操作人系统角色组
 COMMENT ON COLUMN logs.system_audit_logs.unit IS '操作人归属单位/分公司名称';
 COMMENT ON COLUMN logs.system_audit_logs.client_ip IS '操作人客户端 IP 地址';
 COMMENT ON COLUMN logs.system_audit_logs.user_agent IS '客户端浏览器或设备 User-Agent 信息';
+COMMENT ON COLUMN logs.system_audit_logs.os_name IS '客户端操作系统名称及版本（如 Windows 11、macOS 15）';
+COMMENT ON COLUMN logs.system_audit_logs.browser_info IS '客户端浏览器名称及主版本（如 Edge 131、Chrome 131）';
+COMMENT ON COLUMN logs.system_audit_logs.gpu_renderer IS '客户端 WebGL 显卡渲染器名称';
+COMMENT ON COLUMN logs.system_audit_logs.screen_resolution IS '客户端物理屏幕分辨率（如 1920x1080）';
+COMMENT ON COLUMN logs.system_audit_logs.cpu_cores IS '客户端 CPU 逻辑核数';
+COMMENT ON COLUMN logs.system_audit_logs.device_memory IS '客户端浏览器估算内存档位（GB）';
 COMMENT ON COLUMN logs.system_audit_logs.detail IS '操作参数详情、数据前后快照(before/after)或补充数据的 JSONB 结构体';
 COMMENT ON COLUMN logs.system_audit_logs.created_at IS '记录写入数据库的时间';
 

@@ -1,5 +1,70 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-09 操作审计新增终端硬件与环境特征采集、账号设备去重统计及同 IP 多账号预警 (`audit.js`, `audit_log.py`, `admin_console.py`, `AdminConsoleView.vue`)
+- **缘由**：为在生产环境（HTTPS）中识别用户本地终端配置并在 `/admin-console?tab=audit` 展示，同时自北京时间 `2026-12-09` 起统计每个账号登录的不同设备数量并排查同设备多账号共用情况。
+- **改动点**：
+  - `backend/sql/create_system_audit_logs.sql` & `backend/sql/create_user_device_profiles.sql`：为 `logs.system_audit_logs` 补充 `os_name`、`browser_info`、`gpu_renderer`、`screen_resolution`、`cpu_cores`、`device_memory` 6 个字段；新建账号终端设备特征汇总表 `logs.user_device_profiles`（主键/唯一键 `(username, device_hash)`，`device_hash` 由操作系统+浏览器+显卡+CPU核数+内存 5 项特征计算，不含分辨率；同步记录 `observed_resolutions` 与 `observed_ips`）。
+  - `backend/services/audit_log.py` & `backend/api/v1/admin_console.py`：在 `ensure_audit_log_table()` 自动自愈上述新列与特征表；`AuditEventPayload` 与 `collect_audit_events()`、`append_events()` 全量透传 6 个终端特征并在满足 `ts >= 2026-12-09 00:00:00+08:00` 时聚合更新 `logs.user_device_profiles`；`query_events()` 支持返回并按终端特征关键字检索；新增 `query_device_overview()`、`query_account_devices()` 及接口 `GET /admin/audit/devices/overview`、`GET /admin/audit/devices/account`。
+  - `frontend/src/projects/daily_report_25_26/services/audit.js` & `api.js`：采集并缓存物理分辨率、CPU 逻辑核数、设备内存、OS（含 UA-CH 区分 Win10/Win11）、浏览器主版本及 WebGL 显卡名称，随每条操作日志上报；`api.js` 新增设备总览与单账号设备明细请求函数。
+  - `frontend/src/projects/daily_report_25_26/pages/AdminConsoleView.vue`：操作日志表格末尾与移动端卡片新增 6 项终端特征独立展示；页面上方新增默认折叠的「账号终端设备统计与同设备预警」区域（展示各账号登录设备数，点击账号弹出详细设备信息表；同步展示同 IP + 同 5 项特征登录多个账号的预警报告）。
+- **验证**：`npm --prefix frontend run build`（1120 modules，26.22s，0 错误）；`python -m pytest backend/tests/test_audit_device_profiles.py backend/tests/test_r2_backup.py backend/tests/test_admin_database_sync.py -v`（**20 passed**）；实库已自动完成建表与实机采集写入验证。
+
+## 2026-12-08 精简《考评兑现汇总》底部备注（保留第 2 条【待批准】标注，移除第 3 条重复提示） (`competition_export_service.py`, `test_competition_export.py`)
+- **缘由**：第 2 条「本期额外嘉奖项目」中已为每项待批准嘉奖标注 `【待批准】`，无需再于下方追加第 3 条待批准汇总提示行。
+- **改动点**：
+  - `backend/projects/monthly_data_show/services/competition_export_service.py`：在 `_build_summary_sheet()` 中移除 `pending_extra_count`/`pending_extra_amount` 统计及第 3 条重复提示备注，底部仅保留 `注：1.`（计算规则）与 `2. 本期额外嘉奖项目`（含各条 `【待批准】` 标注）。
+  - `backend/projects/monthly_data_show/tests/test_competition_export.py`：更新 `test_pending_extra_rewards_default_and_counted_for_discussion` 校验仅保留前两条备注且无重复第 3 条提示。
+- **验证**：`python -m pytest backend/projects/monthly_data_show/tests -v`：**22 passed**（in 4.35s）。
+
+## 2026-12-08 精简《考评兑现汇总》底部备注并补充「待批准」额外嘉奖提示 (`competition_export_service.py`, `test_competition_export.py`)
+- **缘由**：移除《考评兑现汇总》底部复制区域与截图指引备注；同时当存在处于「待批准」状态的额外嘉奖时，在底部备注中简要提示项数与合计金额，便于会前核对。
+- **改动点**：
+  - `backend/projects/monthly_data_show/services/competition_export_service.py`：在 `_build_summary_sheet()` 中统计 `pending_extra_count` 与 `pending_extra_amount`（覆盖 7 家竞赛单位与自定义单位）；删除原“复制 A4:G... 粘贴至《考评意见报告》正文……”第 1 条备注，动态顺延编号为 `注：1.`（计算规则）、`2.`（本期额外嘉奖项目明细），并在存在待批准项时追加以琥珀色加粗高亮的提示行（`提示：本期含 X 项“待批准”额外嘉奖（合计 ¥...），已暂计入上表 F 列及奖励合计供讨论使用，最终兑现以正式审批为准。`）。
+  - `backend/projects/monthly_data_show/tests/test_competition_export.py`：在 `test_pending_extra_rewards_default_and_counted_for_discussion` 补充移除旧注记与待批准汇总提示断言。
+- **验证**：`python -m pytest backend/projects/monthly_data_show/tests -v`：**22 passed**（in 5.16s）。
+
+## 2026-12-08 为总览表与测算台中的「待批准」额外嘉奖补充简要提示徽标 (`HeatingCompetitionView.vue`)
+- **缘由**：在「结果总览」综合排名表去掉冗余的 `竞赛 + 嘉奖` 拆行字样后，若某单位额外嘉奖处于「待批准」状态，需在总额及分项展示处给出简洁提示，避免阅表时误以为已正式批准。
+- **改动点**：
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`：
+    1. 新增 `unitsPendingExtraCount` 计算属性，在 `tab=overview`「7 家参评单位综合排名与奖金总览表」的「额外嘉奖」列与底部汇总行（全网总计、7 家小计、其他单位、全口径总计）下方，按需显示简洁的琥珀色胶囊提示 `.ov-extra-pending-hint`（`待批准` / `待批准(X项)` / `含待批准`）。
+    2. 在 `tab=calculation` 单位折叠卡片头部的 `.usp-extra-hint`（`含嘉奖 +¥...`）及各页签顶部「当前拟兑现奖金总额」KPI 副文案中，同步追加简洁的 `（待批准）` / `（含待批）` 提示。
+- **验证**：`npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 23.11s**（0 错误）。
+
+## 2026-12-08 精简「结果总览」综合排名表拟兑现奖金单元格，移除冗余「竞赛 + 嘉奖」拆行提示 (`HeatingCompetitionView.vue`)
+- **缘由**：「7 家参评单位综合排名与奖金总览表」已专设「额外嘉奖」列，无需在右侧「测算拟兑现奖金」列重复展示 `竞赛 ¥... + 嘉奖 ¥...` 拆行标签。
+- **改动点**：
+  - `frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`：移除 `.overview-leaderboard-table` 中 `测算拟兑现奖金` 列的 `<span v-if="unit.extraRewardTotal" class="reward-extra-tag">` 拆行提示，并清理未再使用的 `.reward-extra-tag` CSS 选择器。
+- **验证**：`npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 23.30s**（0 错误）。
+
+## 2026-12-08 将导出报表「红黑榜奖惩」改为「红黑榜情况」（不算分，联动展示状态且去掉“民心网”字样） (`competition_export_service.py`, `test_competition_export.py`)
+- **缘由**：红榜 `+5` 分已直接计入「服务投诉率」，黑榜仅触发一票否决而不扣分；为避免分值列写 `0.00` 引起误解，同时在《指标得分矩阵》与《计算过程明细》保留是否存在奖惩/否决情况的提示，且不体现“民心网”字样。
+- **改动点**：
+  - `backend/projects/monthly_data_show/services/competition_export_service.py`：
+    1. `_build_detail_sheet()` 将 5 家供热单位的「红黑榜奖惩」行改为「红黑榜情况」，F 列显示 `红榜` / `黑榜` / `红榜+黑榜` / `无`，I 列口径说明同步去掉“民心网”字样，J 列（核算得分）改为 `"-"`（不再写 `0.00`）；`indicator_coord_map[(unit_code, "redblack")]` 改为指向 `F{cur_row}`。
+    2. `_build_matrix_sheet()` 将 5 家供热单位第 13 行项目名改为「红黑榜情况」，右侧单元格公式联动引用《计算过程明细》F 列状态文字（并跳过 `"0.00"` 数字格式），Excel `SUM` 公式自动跳过文本不影响总分计算。
+  - `backend/projects/monthly_data_show/tests/test_competition_export.py`：更新矩阵第 13 行联动、明细行 `"-"` 与不含“民心网”字样断言。
+- **验证**：`python -m pytest backend/projects/monthly_data_show/tests -v`：**22 passed**（in 5.98s）。
+
+## 2026-12-08 移除《指标得分矩阵》中北海、香海热电厂的“红黑榜奖惩”项 (`competition_export_service.py`, `test_competition_export.py`)
+- **缘由**：北海热电厂、香海热电厂无供暖红黑榜考核，继《计算过程明细》去掉两家单位的「红黑榜奖惩」行后，《指标得分矩阵》中也无需保留该项占位。
+- **改动点**：
+  - `backend/projects/monthly_data_show/services/competition_export_service.py`：在 `_build_matrix_sheet()` 中对 `BeiHai`、`XiangHai` 不再生成第 13 行「红黑榜奖惩」，改为将管理指标第 12~13 行纵向合并展示「安全环保事故」（与运营指标第 5~6 行合并方式保持一致），其余 5 家供热单位暂保留第 13 行「红黑榜奖惩」。
+  - `backend/projects/monthly_data_show/tests/test_competition_export.py`：更新 `test_generate_complete_3_sheet_workbook` 与 `test_beihai_and_xianghai_exclude_redblack_from_detail_sheet`，校验 `B12:B13` / `C12:C13` / `D12:D13` / `E12:E13` 合并及无红黑榜项。
+- **验证**：`python -m pytest backend/projects/monthly_data_show/tests -v`：**22 passed**（in 4.27s）。
+
+## 2026-12-08 额外嘉奖新增“待批准”默认状态且申请额度计入总额供讨论使用 (`HeatingCompetitionView.vue`, `competition_service.py`, `competition_export_service.py`, `tests`)
+- **缘由**：此前额外嘉奖仅支持「已批准 / 未批准」二态且默认「已批准」；实际会前测算与内部讨论阶段，新增申报项尚未正式过会，需支持默认为「待批准」状态并将申报金额计入总额供讨论决策，待确定后再切换为「已批准」或「未批准」。
+- **改动点**：
+  - **前端 (`frontend/src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`)**：
+    1. 新增 `approvalStatus` 三态（`pending` 待批准、`approved` 已批准、`rejected` 未批准），`addExtraRewardItem()` 与 `addCustomExtraRewardItem()` 默认设为 `'pending'`（`approved: true`）；`getExtraRewardStatus()`、`normalizeLoadedUnits()` 与 `normalizeCustomExtraRewards()` 兼容历史记录（仅有 `approved: true` 识别为 `approved`，`approved: false` 识别为 `rejected`，缺省为 `pending`）。
+    2. 将 `tab=extra_rewards` 中 7 家单位与“其他单位”的复选框升级为「待批准 | 已批准 | 未批准」三态分段切换按钮（`.extra-status-segmented`），受 `isFinalLocked` 定稿保护；待批准条目标注琥珀色左侧条与 `待批计入` 标签，顶部 KPI 栏、单位卡片头与 `tab=overview` 同步区分展示「已批 / 待批（计入讨论）/ 未批（不计）」。
+  - **后端 (`backend/projects/monthly_data_show/services/competition_service.py`, `competition_export_service.py`)**：
+    1. `_resolve_extra_reward_status()` 与 `_is_extra_reward_approved()` 统一识别 `approvalStatus`（缺省为 `'pending'`）与历史 `approved` 字段：`'pending'` 与 `'approved'` 均计入单位/自定义额外嘉奖总额及月度/供暖期汇总，仅 `'rejected'` 不计入。
+    2. `competition_export_service.py` 在 Sheet 1《考评兑现汇总》计入待批准金额并在附注前缀 `【待批准】`，在《额外嘉奖明细》工作表「审批状态」列准确输出 `待批准 / 已批准 / 未批准` 及汇总计数说明。
+  - **单测 (`backend/projects/monthly_data_show/tests/test_competition_export.py`, `test_competition_service.py`)**：新增 `test_pending_extra_rewards_default_and_counted_for_discussion` 与扩展 `test_unapproved_extra_rewards_not_counted_in_summary` 覆盖默认 `pending` 计入、明细状态标注与 `rejected` 排除。
+- **验证**：`python -m pytest backend/projects/monthly_data_show/tests -v`（**22 passed** in 5.51s）；`npm --prefix frontend run build`（**✓ 1120 modules transformed，built in 26.63s**，0 错误）。
+
 ## 2026-12-08 去掉竞赛导出《计算过程明细》中北海、香海热电厂的红黑榜奖惩记录 (`competition_export_service.py`, `test_competition_export.py`)
 - **缘由**：北海热电厂、香海热电厂为纯热电厂，本身不参与“服务投诉率”及供暖红黑榜考核；此前《计算过程明细》子工作表仍为全部 7 家单位无条件生成「红黑榜奖惩」行，导致两家热电厂出现多余的红黑榜记录。
 - **改动点**：

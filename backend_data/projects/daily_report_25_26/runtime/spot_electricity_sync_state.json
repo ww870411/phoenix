@@ -1,11 +1,11 @@
 {
   "last_sync_date": "2026-12-07",
-  "last_run_time": "2026-12-08 08:33:11",
-  "last_run_status": "SUCCESS",
-  "last_run_message": "成功入库【2026-12-07】电力现货数据，共写入 96 个 15 分钟时点！",
-  "next_run_time": "2026-12-09 07:40:00",
+  "last_run_time": "2026-12-09 08:31:32",
+  "last_run_status": "FAILED",
+  "last_run_message": "第 2 次探测未就绪: 连接发改委接口异常: 发改委接口请求失败: The read operation timed out，将在 20 分钟后重试",
+  "next_run_time": "2026-12-09 08:51:32",
   "live_last_sync_date": "2026-12-08",
-  "live_last_run_time": "2026-12-08 14:21:09",
+  "live_last_run_time": "2026-12-09 08:41:09",
   "live_last_run_status": "SUCCESS",
-  "live_last_run_message": "已刷新【2026-12-08】准实时电价 (source_type=real)：更新 96 点位（日前有效 96 点，实时有效 44 点）"
+  "live_last_run_message": "已刷新【2026-12-08】准实时电价 (source_type=real)：更新 96 点位（日前有效 96 点，实时有效 80 点）"
 }

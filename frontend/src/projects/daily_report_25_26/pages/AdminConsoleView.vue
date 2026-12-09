@@ -849,11 +849,151 @@
                 >
                   <span>{{ auditMigrating ? '⏳ 正在迁移入库…' : '📥 迁移历史日志入库 (明细)' }}</span>
                 </button>
+                <button class="btn ghost header-action-btn" type="button" @click="toggleAuditDevicePanel">
+                  <span>{{ auditDevicesCollapsed ? '💻 展开账号设备统计' : '💻 收起账号设备统计' }}</span>
+                  <span v-if="auditDeviceOverview.shared_alerts_count > 0" class="device-alert-mini-badge">
+                    {{ auditDeviceOverview.shared_alerts_count }}
+                  </span>
+                </button>
                 <button class="btn ghost header-action-btn" type="button" @click="auditStatsCollapsed = !auditStatsCollapsed">
                   <span>{{ auditStatsCollapsed ? '📊 展开统计大盘' : '📊 收起统计大盘' }}</span>
                 </button>
               </div>
             </header>
+
+            <!-- 默认折叠：账号登录设备统计 & 疑似同一设备登录多账号报告区域 -->
+            <div v-if="!auditDevicesCollapsed" class="audit-device-panel">
+              <div class="device-panel-header">
+                <div class="device-panel-meta">
+                  <strong>💻 账号终端设备统计与同设备预警</strong>
+                  <span class="device-panel-hint">
+                    自北京时间 {{ auditDeviceOverview.stats_since || '2026-12-09 00:00:00' }} 起不限时间累计；
+                    按「操作系统 + 浏览器 + 显卡 + CPU核数 + 内存」5 项特征判重（分辨率仅记录，不参与判重）
+                  </span>
+                </div>
+                <div class="device-panel-actions">
+                  <span class="device-kpi-pill">已统计账号：{{ auditDeviceOverview.total_accounts }}</span>
+                  <span class="device-kpi-pill">累计设备实例：{{ auditDeviceOverview.total_devices }}</span>
+                  <span
+                    class="device-kpi-pill"
+                    :class="{ 'is-warn': auditDeviceOverview.shared_alerts_count > 0 }"
+                  >
+                    同设备多账号预警：{{ auditDeviceOverview.shared_alerts_count }}
+                  </span>
+                  <button
+                    class="btn ghost btn-sm"
+                    type="button"
+                    :disabled="auditDevicesLoading"
+                    @click="loadAuditDevicesOverview"
+                  >
+                    {{ auditDevicesLoading ? '刷新中…' : '🔄 刷新设备统计' }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="auditDevicesError" class="panel-state error">{{ auditDevicesError }}</div>
+              <div v-else-if="auditDevicesLoading && !auditDeviceOverview.accounts.length" class="panel-state">
+                正在加载账号设备统计…
+              </div>
+              <div v-else class="device-panel-sections">
+                <!-- 1. 账号登录设备数列表 -->
+                <div class="device-subcard">
+                  <div class="device-subcard-title">
+                    <span>👤 各账号登录设备数量（点击账号查看详细设备表）</span>
+                  </div>
+                  <div class="device-subtable-wrap">
+                    <table class="device-summary-table">
+                      <thead>
+                        <tr>
+                          <th>账号</th>
+                          <th>归属单位</th>
+                          <th>角色组</th>
+                          <th>登录设备数</th>
+                          <th>涉及 IP 数</th>
+                          <th>累计操作数</th>
+                          <th>最近活跃时间</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr
+                          v-for="acc in auditDeviceOverview.accounts"
+                          :key="`dev-acc-${acc.username}`"
+                          class="clickable-account-row"
+                          @click="openAccountDevicesModal(acc)"
+                        >
+                          <td>
+                            <button
+                              type="button"
+                              class="account-link-btn"
+                              @click.stop="openAccountDevicesModal(acc)"
+                            >
+                              {{ acc.username }}
+                            </button>
+                          </td>
+                          <td>{{ acc.unit || '-' }}</td>
+                          <td>{{ acc.user_group || '-' }}</td>
+                          <td>
+                            <span class="device-count-badge">{{ acc.device_count }} 台</span>
+                          </td>
+                          <td>{{ acc.ip_count }} 个</td>
+                          <td>{{ acc.event_count }}</td>
+                          <td class="col-time-cell">{{ acc.last_seen_east8 || '-' }}</td>
+                        </tr>
+                        <tr v-if="!auditDeviceOverview.accounts.length">
+                          <td colspan="7" class="table-empty">自 2026-12-09 起暂无带终端特征的账号记录</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <!-- 2. 疑似同一台设备（含 IP）登录多个账号报告区域 -->
+                <div class="device-subcard shared-alert-card">
+                  <div class="device-subcard-title">
+                    <span>⚠️ 疑似同一台设备（同 IP + 同 5 项设备特征）登录多个账号报告</span>
+                  </div>
+                  <div v-if="!auditDeviceOverview.shared_devices.length" class="shared-empty-ok">
+                    ✅ 自 {{ auditDeviceOverview.stats_since || '2026-12-09 00:00:00' }} 起，暂未发现相同 IP 且终端特征完全一致的设备登录多个账号。
+                  </div>
+                  <div v-else class="shared-alert-list">
+                    <div
+                      v-for="alert in auditDeviceOverview.shared_devices"
+                      :key="`shared-${alert.device_hash}-${alert.client_ip}`"
+                      class="shared-alert-item"
+                    >
+                      <div class="shared-alert-top">
+                        <div class="shared-alert-badges">
+                          <span class="ip-pill">🌐 IP: {{ alert.client_ip }}</span>
+                          <span class="shared-count-badge">共 {{ alert.account_count }} 个账号共用</span>
+                        </div>
+                        <span class="col-time-cell">最近关联：{{ alert.latest_seen_east8 || '-' }}</span>
+                      </div>
+                      <div class="shared-device-specs">
+                        <span><strong>系统：</strong>{{ alert.os_name || '-' }}</span>
+                        <span><strong>浏览器：</strong>{{ alert.browser_info || '-' }}</span>
+                        <span><strong>CPU：</strong>{{ alert.cpu_cores != null ? `${alert.cpu_cores} 核` : '-' }}</span>
+                        <span><strong>内存：</strong>{{ alert.device_memory != null ? `${alert.device_memory} GB` : '-' }}</span>
+                        <span><strong>显卡：</strong>{{ alert.gpu_renderer || '-' }}</span>
+                      </div>
+                      <div class="shared-accounts-chips">
+                        <button
+                          v-for="u in alert.accounts"
+                          :key="`shared-u-${alert.device_hash}-${alert.client_ip}-${u.username}`"
+                          type="button"
+                          class="shared-account-chip"
+                          :title="`单位：${u.unit || '-'} | 分辨率：${u.screen_resolution || '-'} | 最近：${u.last_seen_east8 || '-'}`"
+                          @click="openAccountDevicesModal({ username: u.username, unit: u.unit, user_group: u.user_group })"
+                        >
+                          <strong>{{ u.username }}</strong>
+                          <span v-if="u.unit">({{ u.unit }})</span>
+                          <span class="chip-time">· {{ u.event_count }}次 · {{ u.last_seen_east8 }}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
 
             <!-- 现代一体化流式筛选搜索条 -->
             <div class="audit-search-filter-card">
@@ -974,6 +1114,12 @@
                     <th class="col-action">动作</th>
                     <th class="col-page">页面</th>
                     <th class="col-target">目标与操作详情</th>
+                    <th class="col-res">分辨率</th>
+                    <th class="col-cpu">CPU</th>
+                    <th class="col-mem">内存</th>
+                    <th class="col-os">操作系统</th>
+                    <th class="col-browser">浏览器</th>
+                    <th class="col-gpu">显卡名称</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1007,9 +1153,15 @@
                         </button>
                       </div>
                     </td>
+                    <td class="col-env-cell"><code>{{ item.screen_resolution || '-' }}</code></td>
+                    <td class="col-env-cell">{{ item.cpu_cores != null ? `${item.cpu_cores} 核` : '-' }}</td>
+                    <td class="col-env-cell">{{ item.device_memory != null ? `${item.device_memory} GB` : '-' }}</td>
+                    <td class="col-env-cell">{{ item.os_name || '-' }}</td>
+                    <td class="col-env-cell">{{ item.browser_info || '-' }}</td>
+                    <td class="col-gpu-cell" :title="item.gpu_renderer || ''">{{ item.gpu_renderer || '-' }}</td>
                   </tr>
                   <tr v-if="!auditEvents.length && !auditLoading">
-                    <td colspan="7" class="table-empty">暂无符合条件的审计日志</td>
+                    <td colspan="13" class="table-empty">暂无符合条件的审计日志</td>
                   </tr>
                 </tbody>
               </table>
@@ -1039,6 +1191,19 @@
                 <div v-if="item.page" class="card-page-row">
                   <span class="field-title">页面:</span>
                   <span class="page-link">{{ item.page }}</span>
+                </div>
+
+                <!-- 终端环境信息 -->
+                <div
+                  v-if="item.screen_resolution || item.cpu_cores != null || item.device_memory != null || item.os_name || item.browser_info || item.gpu_renderer"
+                  class="card-env-row"
+                >
+                  <span v-if="item.screen_resolution" class="env-pill">🖥️ {{ item.screen_resolution }}</span>
+                  <span v-if="item.cpu_cores != null" class="env-pill">⚙️ {{ item.cpu_cores }}核</span>
+                  <span v-if="item.device_memory != null" class="env-pill">💾 {{ item.device_memory }}GB</span>
+                  <span v-if="item.os_name" class="env-pill">💻 {{ item.os_name }}</span>
+                  <span v-if="item.browser_info" class="env-pill">🧭 {{ item.browser_info }}</span>
+                  <span v-if="item.gpu_renderer" class="env-pill">🎮 {{ item.gpu_renderer }}</span>
                 </div>
 
                 <!-- 操作目标与详情详情框 -->
@@ -2715,6 +2880,98 @@
         </footer>
       </div>
     </div>
+
+    <!-- 账号终端设备明细弹窗 -->
+    <div v-if="accountDeviceModalVisible" class="audit-migration-modal">
+      <div class="audit-migration-modal__mask" @click="accountDeviceModalVisible = false"></div>
+      <div class="audit-migration-modal__card device-detail-modal-card">
+        <header class="audit-migration-modal__header">
+          <div class="modal-title-group">
+            <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
+              <span>💻 账号「{{ selectedDeviceAccount.username }}」终端设备明细</span>
+              <span class="device-count-badge">{{ accountDeviceList.length }} 台设备</span>
+            </h3>
+            <p class="modal-subtext">
+              归属单位：{{ selectedDeviceAccount.unit || '未分配' }} ｜ 角色组：{{ selectedDeviceAccount.user_group || '-' }} ｜
+              统计范围：北京时间 2026-12-09 起（按 操作系统 + 浏览器 + 显卡 + CPU核数 + 内存 判重）
+            </p>
+          </div>
+          <button
+            class="audit-migration-modal__close"
+            type="button"
+            @click="accountDeviceModalVisible = false"
+          >×</button>
+        </header>
+
+        <div v-if="accountDeviceLoading" class="panel-state">正在查询该账号的设备明细…</div>
+        <div v-else-if="accountDeviceError" class="panel-state error">{{ accountDeviceError }}</div>
+        <div v-else class="migration-table-wrap">
+          <table class="migration-table device-detail-table">
+            <thead>
+              <tr>
+                <th style="width: 44px; text-align: center;">#</th>
+                <th style="width: 115px;">操作系统</th>
+                <th style="width: 110px;">浏览器</th>
+                <th style="width: 220px;">显卡名称</th>
+                <th style="width: 72px;">CPU</th>
+                <th style="width: 72px;">内存</th>
+                <th style="width: 130px;">分辨率(记录)</th>
+                <th style="width: 155px;">使用过的 IP</th>
+                <th style="width: 150px;">首次/最近活跃</th>
+                <th style="width: 75px;">操作数</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(dev, idx) in accountDeviceList" :key="dev.device_hash || idx">
+                <td style="text-align: center; color: #64748b;">{{ idx + 1 }}</td>
+                <td><strong>{{ dev.os_name || '-' }}</strong></td>
+                <td>{{ dev.browser_info || '-' }}</td>
+                <td class="gpu-wrap-cell">{{ dev.gpu_renderer || '-' }}</td>
+                <td>{{ dev.cpu_cores != null ? `${dev.cpu_cores} 核` : '-' }}</td>
+                <td>{{ dev.device_memory != null ? `${dev.device_memory} GB` : '-' }}</td>
+                <td>
+                  <div class="chip-stack">
+                    <span
+                      v-for="res in (dev.observed_resolutions?.length ? dev.observed_resolutions : (dev.screen_resolution ? [dev.screen_resolution] : []))"
+                      :key="`res-${res}`"
+                      class="mini-spec-chip"
+                    >{{ res }}</span>
+                    <span v-if="!dev.observed_resolutions?.length && !dev.screen_resolution">-</span>
+                  </div>
+                </td>
+                <td>
+                  <div class="chip-stack">
+                    <span
+                      v-for="ip in (dev.observed_ips?.length ? dev.observed_ips : (dev.last_ip ? [dev.last_ip] : []))"
+                      :key="`ip-${ip}`"
+                      class="ip-pill"
+                    >{{ ip }}</span>
+                    <span v-if="!dev.observed_ips?.length && !dev.last_ip">-</span>
+                  </div>
+                </td>
+                <td class="col-time-cell">
+                  <div>首: {{ dev.first_seen_east8 || '-' }}</div>
+                  <div>近: {{ dev.last_seen_east8 || '-' }}</div>
+                </td>
+                <td><strong>{{ dev.event_count || 0 }}</strong></td>
+              </tr>
+              <tr v-if="!accountDeviceList.length">
+                <td colspan="10" class="table-empty">该账号暂无设备明细记录</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <footer class="audit-migration-modal__footer">
+          <div class="footer-tip">
+            <span>💡 提示：同一台电脑若仅更换外接显示器导致分辨率变化，不会重复计算为新设备。</span>
+          </div>
+          <div class="footer-actions">
+            <button class="btn primary" type="button" @click="accountDeviceModalVisible = false">关闭</button>
+          </div>
+        </footer>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -2741,6 +2998,8 @@ import {
   testAdminAiSettings,
   getAdminAuditEvents,
   getAdminAuditStats,
+  getAdminAuditDevicesOverview,
+  getAdminAuditAccountDevices,
   inspectAdminAuditMigration,
   triggerAdminAuditMigration,
   getAdminSystemMetrics,
@@ -4049,6 +4308,26 @@ const auditFilters = reactive({
 })
 const auditStatsCollapsed = ref(true)
 const expandedAuditDetailKeys = ref(new Set())
+const auditDevicesCollapsed = ref(true)
+const auditDevicesLoading = ref(false)
+const auditDevicesError = ref('')
+const auditDeviceOverview = reactive({
+  stats_since: '2026-12-09 00:00:00',
+  total_accounts: 0,
+  total_devices: 0,
+  shared_alerts_count: 0,
+  accounts: [],
+  shared_devices: [],
+})
+const accountDeviceModalVisible = ref(false)
+const accountDeviceLoading = ref(false)
+const accountDeviceError = ref('')
+const selectedDeviceAccount = reactive({
+  username: '',
+  unit: '',
+  user_group: '',
+})
+const accountDeviceList = ref([])
 
 function getAuditItemKey(item, index) {
   return item?.id || `${item?.ts || ''}-${index}`
@@ -5989,12 +6268,60 @@ async function reloadAuditData() {
   auditLoading.value = true
   auditError.value = ''
   try {
-    await Promise.all([loadAuditEvents(), loadAuditStats()])
+    await Promise.all([loadAuditEvents(), loadAuditStats(), loadAuditDevicesOverview()])
   } catch (err) {
     console.error(err)
     auditError.value = err instanceof Error ? err.message : '加载日志失败'
   } finally {
     auditLoading.value = false
+  }
+}
+
+async function loadAuditDevicesOverview() {
+  if (auditDevicesLoading.value) return
+  auditDevicesLoading.value = true
+  auditDevicesError.value = ''
+  try {
+    const payload = await getAdminAuditDevicesOverview()
+    auditDeviceOverview.stats_since = payload?.stats_since || '2026-12-09 00:00:00'
+    auditDeviceOverview.total_accounts = Number(payload?.total_accounts || 0)
+    auditDeviceOverview.total_devices = Number(payload?.total_devices || 0)
+    auditDeviceOverview.shared_alerts_count = Number(payload?.shared_alerts_count || 0)
+    auditDeviceOverview.accounts = Array.isArray(payload?.accounts) ? payload.accounts : []
+    auditDeviceOverview.shared_devices = Array.isArray(payload?.shared_devices) ? payload.shared_devices : []
+  } catch (err) {
+    console.error(err)
+    auditDevicesError.value = err instanceof Error ? err.message : '加载账号设备统计失败'
+  } finally {
+    auditDevicesLoading.value = false
+  }
+}
+
+async function toggleAuditDevicePanel() {
+  auditDevicesCollapsed.value = !auditDevicesCollapsed.value
+  if (!auditDevicesCollapsed.value) {
+    await loadAuditDevicesOverview()
+  }
+}
+
+async function openAccountDevicesModal(acc) {
+  const uname = String(acc?.username || '').trim()
+  if (!uname) return
+  selectedDeviceAccount.username = uname
+  selectedDeviceAccount.unit = acc?.unit || ''
+  selectedDeviceAccount.user_group = acc?.user_group || ''
+  accountDeviceModalVisible.value = true
+  accountDeviceLoading.value = true
+  accountDeviceError.value = ''
+  accountDeviceList.value = []
+  try {
+    const payload = await getAdminAuditAccountDevices(uname)
+    accountDeviceList.value = Array.isArray(payload?.devices) ? payload.devices : []
+  } catch (err) {
+    console.error(err)
+    accountDeviceError.value = err instanceof Error ? err.message : '加载账号设备明细失败'
+  } finally {
+    accountDeviceLoading.value = false
   }
 }
 
@@ -7988,7 +8315,7 @@ async function togglePermission(group_name, project_key, type, key, current_val)
 
 .audit-table {
   width: 100%;
-  min-width: 980px;
+  min-width: 1740px;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: 12px;
@@ -8022,13 +8349,319 @@ async function togglePermission(group_name, project_key, type, key, current_val)
   background-color: #f0f9ff;
 }
 
-.audit-table .col-time { width: 145px; }
+.audit-table .col-time { width: 148px; }
 .audit-table .col-user { width: 95px; }
-.audit-table .col-ip { width: 110px; }
-.audit-table .col-category { width: 85px; }
-.audit-table .col-action { width: 95px; }
-.audit-table .col-page { width: 28%; }
-.audit-table .col-target { width: 32%; }
+.audit-table .col-ip { width: 112px; }
+.audit-table .col-category { width: 88px; }
+.audit-table .col-action { width: 98px; }
+.audit-table .col-page { width: 230px; }
+.audit-table .col-target { width: 250px; }
+.audit-table .col-res { width: 102px; }
+.audit-table .col-cpu { width: 68px; }
+.audit-table .col-mem { width: 72px; }
+.audit-table .col-os { width: 112px; }
+.audit-table .col-browser { width: 106px; }
+.audit-table .col-gpu { width: 250px; }
+
+.col-env-cell {
+  color: #334155;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.col-gpu-cell {
+  color: #475569;
+  font-size: 11px;
+  word-break: break-word;
+  line-height: 1.35;
+}
+
+.device-alert-mini-badge {
+  margin-left: 6px;
+  background: #ef4444;
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.audit-device-panel {
+  margin-top: 14px;
+  padding: 14px 16px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.device-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.device-panel-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.device-panel-hint {
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.device-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.device-kpi-pill {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.device-kpi-pill.is-warn {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.device-panel-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 14px;
+}
+
+.device-subcard {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.device-subcard-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.device-subtable-wrap {
+  max-height: 300px;
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+}
+
+.device-summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.device-summary-table th,
+.device-summary-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.device-summary-table th {
+  position: sticky;
+  top: 0;
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 600;
+}
+
+.clickable-account-row {
+  cursor: pointer;
+}
+
+.clickable-account-row:hover {
+  background: #f0f9ff;
+}
+
+.account-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #0284c7;
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.device-count-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-weight: 700;
+  font-size: 11.5px;
+}
+
+.shared-alert-card {
+  border-color: #fde68a;
+  background: #fffbeb;
+}
+
+.shared-empty-ok {
+  padding: 12px;
+  border-radius: 6px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+  font-size: 12px;
+}
+
+.shared-alert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 300px;
+  overflow: auto;
+}
+
+.shared-alert-item {
+  background: #ffffff;
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shared-alert-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.shared-alert-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.shared-count-badge {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.shared-device-specs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11.5px;
+  color: #475569;
+  background: #f8fafc;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+
+.shared-accounts-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.shared-account-chip {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.shared-account-chip:hover {
+  background: #dbeafe;
+}
+
+.shared-account-chip .chip-time {
+  color: #64748b;
+  font-size: 10.5px;
+}
+
+.device-detail-modal-card {
+  width: min(1160px, 95vw) !important;
+}
+
+.device-detail-table th,
+.device-detail-table td {
+  vertical-align: top;
+}
+
+.gpu-wrap-cell {
+  word-break: break-word;
+  white-space: normal !important;
+  font-size: 11px;
+  color: #475569;
+}
+
+.chip-stack {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mini-spec-chip {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #0f172a;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: monospace;
+}
+
+.card-env-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.env-pill {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  word-break: break-all;
+}
 
 .col-time-cell {
   color: #64748b;

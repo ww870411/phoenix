@@ -232,10 +232,17 @@ class CompetitionExportTests(unittest.TestCase):
         self.assertEqual(ws_mat["F5"].value, "主城区耗标煤总量")
         self.assertEqual(ws_mat["F6"].value, "供暖热单耗")
         self.assertEqual(ws_mat["B8"].value, "现货电价")
-        self.assertEqual(ws_mat["B13"].value, "红黑榜奖惩")
-        self.assertEqual(ws_mat["C13"].value, "-")
-        self.assertEqual(ws_mat["E13"].value, "-")
-        self.assertTrue(str(ws_mat["G13"].value).startswith("=IF('计算过程明细'!"))
+        # 北海、香海在《指标得分矩阵》不保留“红黑榜奖惩”项，12~13行纵向合并为“安全环保事故”
+        self.assertIn("B12:B13", merged_coords)
+        self.assertIn("C12:C13", merged_coords)
+        self.assertIn("D12:D13", merged_coords)
+        self.assertIn("E12:E13", merged_coords)
+        self.assertEqual(ws_mat["B12"].value, "安全环保事故")
+        self.assertEqual(ws_mat["D12"].value, "安全环保事故")
+        self.assertIsNone(ws_mat["B13"].value)
+        self.assertIsNone(ws_mat["D13"].value)
+        self.assertEqual(ws_mat["F13"].value, "红黑榜情况")
+        self.assertTrue(str(ws_mat["G13"].value).startswith("=IF('计算过程明细'!F"))
         self.assertEqual(ws_mat["C14"].value, "=MAX(0, SUM(C5:C13))")
         self.assertTrue(str(ws_mat["C5"].value).startswith("=IF('计算过程明细'!"))
 
@@ -264,7 +271,7 @@ class CompetitionExportTests(unittest.TestCase):
         )
         self.assertEqual(ws_comp.cell(row=beifang_complaint_row, column=6).value, 12.0)
         self.assertEqual(ws_comp.cell(row=beifang_complaint_row, column=8).value, 12.0)
-        # 2) 红榜单位（供热公司）基础分 20.0，投诉最终计分 25.0，且 Sheet 3 主表“服务投诉率”直接显示 25.0、“红黑榜奖惩”为 0.0
+        # 2) 红榜单位（供热公司）基础分 20.0，投诉最终计分 25.0，且 Sheet 3 主表“服务投诉率”直接显示 25.0、“红黑榜情况”不算分（显示“-”）且不含“民心网”字样
         gongre_complaint_row = next(
             r for r in range(5, ws_comp.max_row + 1)
             if ws_comp.cell(row=r, column=2).value == "供热公司" and ws_comp.cell(row=r, column=7).value == "红榜(+5)"
@@ -277,10 +284,12 @@ class CompetitionExportTests(unittest.TestCase):
         )
         gongre_main_rb_row = next(
             r for r in range(1, ws_det.max_row + 1)
-            if ws_det.cell(row=r, column=1).value == "供热公司" and ws_det.cell(row=r, column=3).value == "红黑榜奖惩"
+            if ws_det.cell(row=r, column=1).value == "供热公司" and ws_det.cell(row=r, column=3).value == "红黑榜情况"
         )
         self.assertEqual(ws_det.cell(row=gongre_main_complaint_row, column=10).value, 25.0)
-        self.assertEqual(ws_det.cell(row=gongre_main_rb_row, column=10).value, 0.0)
+        self.assertEqual(ws_det.cell(row=gongre_main_rb_row, column=6).value, "红榜")
+        self.assertEqual(ws_det.cell(row=gongre_main_rb_row, column=10).value, "-")
+        self.assertFalse(any("民心网" in str(t or "") for t in all_texts))
 
     def test_pending_month_keeps_blank_actuals_as_none(self):
         units = _sample_complete_units()
@@ -674,7 +683,7 @@ class CompetitionExportTests(unittest.TestCase):
     def test_beihai_and_xianghai_exclude_redblack_from_detail_sheet(self):
         """北海、香海热电厂无供暖红黑榜考核，《计算过程明细》应去掉相关记录，仅保留5家供热单位。"""
         units = _sample_complete_units()
-        # 即使脏数据中误带了红黑榜标记，北海/香海也不应在《计算过程明细》生成红黑榜奖惩行
+        # 即使脏数据中误带了红黑榜标记，北海/香海也不应在《计算过程明细》生成红黑榜情况行
         units[0]["isRedListed"] = True
         units[1]["isBlackListed"] = True
 
@@ -691,7 +700,7 @@ class CompetitionExportTests(unittest.TestCase):
         rb_units = [
             ws_det.cell(row=r, column=1).value
             for r in range(5, ws_det.max_row + 1)
-            if ws_det.cell(row=r, column=3).value == "红黑榜奖惩"
+            if ws_det.cell(row=r, column=3).value == "红黑榜情况"
         ]
         self.assertEqual(
             rb_units,
@@ -709,8 +718,71 @@ class CompetitionExportTests(unittest.TestCase):
         self.assertEqual(ws_det.cell(row=beihai_acc_row + 1, column=10).value, f"=MAX(0, SUM(J5:J{beihai_acc_row}))")
 
         ws_mat = wb["指标得分矩阵"]
-        self.assertEqual(ws_mat["C13"].value, "-")
-        self.assertEqual(ws_mat["E13"].value, "-")
+        merged_coords = {str(rng) for rng in ws_mat.merged_cells.ranges}
+        self.assertIn("B12:B13", merged_coords)
+        self.assertIn("D12:D13", merged_coords)
+        self.assertEqual(ws_mat["B12"].value, "安全环保事故")
+        self.assertEqual(ws_mat["D12"].value, "安全环保事故")
+        self.assertIsNone(ws_mat["B13"].value)
+        self.assertIsNone(ws_mat["D13"].value)
+        self.assertEqual(ws_mat["F13"].value, "红黑榜情况")
+
+    def test_pending_extra_rewards_default_and_counted_for_discussion(self):
+        """额外嘉奖新增“待批准”状态且为默认值，待批准额度应计入总额并在《额外嘉奖明细》准确标记。"""
+        units = _sample_complete_units()
+        units[0]["extraRewards"] = [
+            {"title": "待批保供申请", "reason": "寒潮抢修申报", "amount": 3500, "remark": "待专题会讨论"},
+            {"title": "已批创新奖", "reason": "已过会", "amount": 2000, "approvalStatus": "approved"},
+            {"title": "未批申报项", "reason": "材料不足", "amount": 8000, "approvalStatus": "rejected"},
+        ]
+        custom_rewards = [
+            {"unitName": "调度中心", "title": "默认待批调度奖", "amount": 1500, "approvalStatus": "pending"},
+        ]
+
+        xlsx_bytes, _ = generate_competition_excel(
+            {
+                "month": "2026-11",
+                "month_label": "2026年11月",
+                "status_note": "含待批准额外嘉奖讨论测算",
+                "units_data": units,
+                "custom_extra_rewards": custom_rewards,
+            }
+        )
+        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes), data_only=False)
+        ws_sum = wb["考评兑现汇总"]
+        # 北海热电厂(row=6)：待批 3500 + 已批 2000 = 5500（未批 8000 不计）
+        self.assertEqual(ws_sum["B6"].value, "北海热电厂")
+        self.assertEqual(ws_sum["F6"].value, 5500)
+        # 调度中心：待批 1500 计入总额
+        sum_rows = {ws_sum.cell(row=r, column=2).value: ws_sum.cell(row=r, column=6).value for r in range(5, ws_sum.max_row + 1)}
+        self.assertEqual(sum_rows.get("调度中心"), 1500)
+        summary_notes = "\n".join(str(ws_sum.cell(row=r, column=1).value or "") for r in range(13, ws_sum.max_row + 1))
+        self.assertNotIn("复制 A4:G", summary_notes)
+        self.assertNotIn("可直接截图作为报告附图", summary_notes)
+        self.assertIn("注：1. 竞赛指标奖励金额", summary_notes)
+        self.assertIn("2. 本期额外嘉奖项目：", summary_notes)
+        self.assertIn("【待批准】待批保供申请", summary_notes)
+        self.assertIn("【待批准】默认待批调度奖", summary_notes)
+        self.assertNotIn("提示：本期含", summary_notes)
+
+        ws_extra = wb["额外嘉奖明细"]
+        extra_rows = [
+            (
+                ws_extra.cell(row=r, column=2).value,
+                ws_extra.cell(row=r, column=3).value,
+                ws_extra.cell(row=r, column=4).value,
+                ws_extra.cell(row=r, column=5).value,
+            )
+            for r in range(5, ws_extra.max_row + 1)
+        ]
+        self.assertIn(("北海热电厂", "待批保供申请", 3500, "待批准"), extra_rows)
+        self.assertIn(("北海热电厂", "已批创新奖", 2000, "已批准"), extra_rows)
+        self.assertIn(("北海热电厂", "【未批准】未批申报项", 0, "未批准"), extra_rows)
+        self.assertIn(("调度中心", "默认待批调度奖", 1500, "待批准"), extra_rows)
+        summary_text = str(ws_extra.cell(row=ws_extra.max_row, column=5).value or "")
+        self.assertIn("待批准 2 项（计入总额）", summary_text)
+        self.assertIn("已批准 1 项", summary_text)
+        self.assertIn("未批准 1 项（不计入）", summary_text)
 
 
 if __name__ == "__main__":

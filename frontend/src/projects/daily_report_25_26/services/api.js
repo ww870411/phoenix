@@ -3151,6 +3151,30 @@ export async function getAdminAuditStats(params = {}) {
   return response.json()
 }
 
+export async function getAdminAuditDevicesOverview() {
+  const response = await authAwareFetch(normalized('/admin/audit/devices/overview'), {
+    headers: attachAuthHeaders(),
+  })
+  if (!response.ok) {
+    const message = await response.text()
+    throw new Error(message || `获取账号设备统计失败: ${response.status}`)
+  }
+  return response.json()
+}
+
+export async function getAdminAuditAccountDevices(username) {
+  const search = new URLSearchParams()
+  search.set('username', String(username || ''))
+  const response = await authAwareFetch(normalized(`/admin/audit/devices/account?${search.toString()}`), {
+    headers: attachAuthHeaders(),
+  })
+  if (!response.ok) {
+    const message = await response.text()
+    throw new Error(message || `获取账号设备明细失败: ${response.status}`)
+  }
+  return response.json()
+}
+
 export async function execSuperCommand(payload) {
   const response = await authAwareFetch(normalized('/admin/super/terminal/exec'), {
     method: 'POST',

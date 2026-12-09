@@ -150,6 +150,12 @@ class AuditEventPayload(BaseModel):
     target: str = ""
     detail: Dict[str, Any] = Field(default_factory=dict)
     ts: str = ""
+    os_name: str = ""
+    browser_info: str = ""
+    gpu_renderer: str = ""
+    screen_resolution: str = ""
+    cpu_cores: Optional[int] = None
+    device_memory: Optional[float] = None
 
 
 class AuditBatchPayload(BaseModel):
@@ -1316,6 +1322,12 @@ def collect_audit_events(
                 "unit": session.unit or "",
                 "client_ip": client_ip,
                 "user_agent": user_agent,
+                "os_name": str(event.os_name or "").strip(),
+                "browser_info": str(event.browser_info or "").strip(),
+                "gpu_renderer": str(event.gpu_renderer or "").strip(),
+                "screen_resolution": str(event.screen_resolution or "").strip(),
+                "cpu_cores": event.cpu_cores,
+                "device_memory": event.device_memory,
             }
         )
     written = audit_log.append_events(normalized)
@@ -1354,6 +1366,25 @@ def get_audit_stats(
     _ensure_admin_console_access(session)
     stats = audit_log.build_stats(days=days)
     return {"ok": True, "stats": stats}
+
+
+@router.get("/admin/audit/devices/overview", summary="获取账号终端设备统计及疑似同设备多账号报告")
+def get_audit_devices_overview(
+    session: AuthSession = Depends(get_current_session),
+):
+    _ensure_admin_console_access(session)
+    overview = audit_log.query_device_overview()
+    return {"ok": True, **overview}
+
+
+@router.get("/admin/audit/devices/account", summary="获取指定账号名下的终端设备明细列表")
+def get_audit_account_devices(
+    username: str = Query(..., min_length=1, description="目标账号"),
+    session: AuthSession = Depends(get_current_session),
+):
+    _ensure_admin_console_access(session)
+    devices = audit_log.query_account_devices(username=username)
+    return {"ok": True, "username": username.strip(), "devices": devices}
 
 
 @router.get("/admin/audit/migration/inspect", summary="预检服务器待迁移的历史 ndjson 文件清单与条数")

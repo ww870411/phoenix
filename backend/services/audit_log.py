@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -16,11 +17,75 @@ from backend.db.database_daily_report_25_26 import SessionLocal
 logger = logging.getLogger(__name__)
 
 EAST_8 = timezone(timedelta(hours=8))
+# 账号终端设备特征统计起始时间：北京时间 2026-12-09 00:00:00
+DEVICE_STATS_START_TS = datetime(2026, 12, 9, 0, 0, 0, tzinfo=EAST_8)
+DEVICE_STATS_START_LABEL = "2026-12-09 00:00:00"
 
 
 def _normalize_text(value: object, default: str = "") -> str:
     text_val = str(value or "").strip()
     return text_val or default
+
+
+def _normalize_int(value: Any) -> Optional[int]:
+    if value is None or value == "":
+        return None
+    try:
+        num = int(float(value))
+        return num if num >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_float(value: Any) -> Optional[float]:
+    if value is None or value == "":
+        return None
+    try:
+        num = float(value)
+        return round(num, 2) if num >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _format_east8_display(dt: Optional[datetime]) -> str:
+    if not isinstance(dt, datetime):
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _compute_device_hash(
+    os_name: str,
+    browser_info: str,
+    gpu_renderer: str,
+    cpu_cores: Optional[int],
+    device_memory: Optional[float],
+) -> str:
+    """
+    基于 5 项终端特征计算设备指纹（不含屏幕分辨率）：
+    操作系统 + 浏览器信息 + 显卡名称 + CPU核数 + 内存数。
+    """
+    cpu_str = str(cpu_cores) if cpu_cores is not None else ""
+    mem_str = f"{device_memory:g}" if device_memory is not None else ""
+    raw_sig = "|".join([
+        _normalize_text(os_name),
+        _normalize_text(browser_info),
+        _normalize_text(gpu_renderer),
+        cpu_str,
+        mem_str,
+    ])
+    return hashlib.md5(raw_sig.encode("utf-8")).hexdigest()
+
+
+def _has_device_telemetry(record: Dict[str, Any]) -> bool:
+    return bool(
+        record.get("os_name")
+        or record.get("browser_info")
+        or record.get("gpu_renderer")
+        or record.get("cpu_cores") is not None
+        or record.get("device_memory") is not None
+    )
 
 
 def _parse_time(value: object) -> datetime:
@@ -89,6 +154,12 @@ def ensure_audit_log_table() -> None:
                 unit VARCHAR(128),
                 client_ip VARCHAR(64),
                 user_agent TEXT,
+                os_name VARCHAR(128),
+                browser_info VARCHAR(128),
+                gpu_renderer TEXT,
+                screen_resolution VARCHAR(64),
+                cpu_cores INTEGER,
+                device_memory DOUBLE PRECISION,
                 detail JSONB,
                 created_at TIMESTAMPTZ DEFAULT NOW()
             );
@@ -109,6 +180,12 @@ def ensure_audit_log_table() -> None:
             ("unit", "VARCHAR(128)"),
             ("client_ip", "VARCHAR(64)"),
             ("user_agent", "TEXT"),
+            ("os_name", "VARCHAR(128)"),
+            ("browser_info", "VARCHAR(128)"),
+            ("gpu_renderer", "TEXT"),
+            ("screen_resolution", "VARCHAR(64)"),
+            ("cpu_cores", "INTEGER"),
+            ("device_memory", "DOUBLE PRECISION"),
             ("detail", "JSONB"),
             ("created_at", "TIMESTAMPTZ DEFAULT NOW()"),
         ]
@@ -137,6 +214,40 @@ def ensure_audit_log_table() -> None:
 
         session.execute(text("CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON logs.system_audit_logs (ts DESC);"))
         session.execute(text("CREATE INDEX IF NOT EXISTS idx_audit_logs_project_key ON logs.system_audit_logs (project_key);"))
+
+        # 确保账号终端设备特征表 logs.user_device_profiles 存在
+        session.execute(text("""
+            CREATE TABLE IF NOT EXISTS logs.user_device_profiles (
+                id BIGSERIAL PRIMARY KEY,
+                username VARCHAR(64) NOT NULL,
+                user_group VARCHAR(64),
+                unit VARCHAR(128),
+                device_hash VARCHAR(64) NOT NULL,
+                os_name VARCHAR(128) NOT NULL DEFAULT '',
+                browser_info VARCHAR(128) NOT NULL DEFAULT '',
+                gpu_renderer TEXT NOT NULL DEFAULT '',
+                cpu_cores INTEGER,
+                device_memory DOUBLE PRECISION,
+                screen_resolution VARCHAR(64),
+                observed_resolutions JSONB NOT NULL DEFAULT '[]'::jsonb,
+                last_ip VARCHAR(64),
+                observed_ips JSONB NOT NULL DEFAULT '[]'::jsonb,
+                first_seen_ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                first_seen_east8 VARCHAR(64),
+                last_seen_ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                last_seen_east8 VARCHAR(64),
+                event_count BIGINT NOT NULL DEFAULT 1,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT uq_user_device_profiles_user_hash UNIQUE (username, device_hash)
+            );
+        """))
+        session.execute(text("CREATE INDEX IF NOT EXISTS idx_user_dev_username ON logs.user_device_profiles (username);"))
+        session.execute(text("CREATE INDEX IF NOT EXISTS idx_user_dev_hash ON logs.user_device_profiles (device_hash);"))
+        session.execute(text("CREATE INDEX IF NOT EXISTS idx_user_dev_first_seen ON logs.user_device_profiles (first_seen_ts);"))
+        session.execute(text("CREATE INDEX IF NOT EXISTS idx_user_dev_last_seen ON logs.user_device_profiles (last_seen_ts DESC);"))
+        session.execute(text("CREATE INDEX IF NOT EXISTS idx_user_dev_ips_gin ON logs.user_device_profiles USING gin (observed_ips);"))
+
         session.commit()
         _table_ensured = True
     except Exception as e:
@@ -202,6 +313,12 @@ def append_events(events: Iterable[Dict[str, Any]]) -> int:
             "unit": _normalize_text(item.get("unit")) or None,
             "client_ip": _normalize_text(item.get("client_ip") or item.get("ip")) or None,
             "user_agent": _normalize_text(item.get("user_agent")) or None,
+            "os_name": _normalize_text(item.get("os_name")) or None,
+            "browser_info": _normalize_text(item.get("browser_info")) or None,
+            "gpu_renderer": _normalize_text(item.get("gpu_renderer")) or None,
+            "screen_resolution": _normalize_text(item.get("screen_resolution")) or None,
+            "cpu_cores": _normalize_int(item.get("cpu_cores")),
+            "device_memory": _normalize_float(item.get("device_memory")),
             "detail": detail_json,
             "created_at": now_utc,
         }
@@ -212,12 +329,16 @@ def append_events(events: Iterable[Dict[str, Any]]) -> int:
             ts, ts_east8, project_key, category, action, status, 
             duration_ms, error_msg, resource_type, resource_id, 
             page, target, request_id, username, user_group, 
-            unit, client_ip, user_agent, detail, created_at
+            unit, client_ip, user_agent, os_name, browser_info,
+            gpu_renderer, screen_resolution, cpu_cores, device_memory,
+            detail, created_at
         ) VALUES (
             :ts, :ts_east8, :project_key, :category, :action, :status,
             :duration_ms, :error_msg, :resource_type, :resource_id,
             :page, :target, :request_id, :username, :user_group,
-            :unit, :client_ip, :user_agent, :detail, :created_at
+            :unit, :client_ip, :user_agent, :os_name, :browser_info,
+            :gpu_renderer, :screen_resolution, :cpu_cores, :device_memory,
+            :detail, :created_at
         )
     """)
 
@@ -225,6 +346,7 @@ def append_events(events: Iterable[Dict[str, Any]]) -> int:
     try:
         session.execute(insert_sql, batch_params)
         session.commit()
+        _upsert_user_device_profiles(batch_params)
         return len(batch_params)
     except Exception as e:
         session.rollback()
@@ -236,6 +358,7 @@ def append_events(events: Iterable[Dict[str, Any]]) -> int:
             try:
                 retry_session.execute(insert_sql, batch_params)
                 retry_session.commit()
+                _upsert_user_device_profiles(batch_params)
                 return len(batch_params)
             except Exception as retry_err:
                 retry_session.rollback()
@@ -299,7 +422,11 @@ def query_events(
 
     wanted_keyword = _normalize_text(keyword)
     if wanted_keyword:
-        where_clauses.append("(page ILIKE :kw OR target ILIKE :kw OR username ILIKE :kw OR detail::text ILIKE :kw)")
+        where_clauses.append(
+            "(page ILIKE :kw OR target ILIKE :kw OR username ILIKE :kw "
+            "OR os_name ILIKE :kw OR browser_info ILIKE :kw OR gpu_renderer ILIKE :kw "
+            "OR screen_resolution ILIKE :kw OR detail::text ILIKE :kw)"
+        )
         params["kw"] = f"%{wanted_keyword}%"
 
     sql_query = f"""
@@ -307,7 +434,9 @@ def query_events(
             id, ts, ts_east8, project_key, category, action, status,
             duration_ms, error_msg, resource_type, resource_id,
             page, target, request_id, username, user_group,
-            unit, client_ip, user_agent, detail, created_at
+            unit, client_ip, user_agent,
+            os_name, browser_info, gpu_renderer, screen_resolution, cpu_cores, device_memory,
+            detail, created_at
         FROM logs.system_audit_logs
         WHERE {' AND '.join(where_clauses)}
         ORDER BY ts DESC
@@ -686,6 +815,364 @@ def migrate_ndjson_files_to_db(data_dir: Optional[Any] = None) -> Dict[str, Any]
         "errors_count": len(errors),
         "message": f"成功扫描 {len(ndjson_files)} 个历史文件，共导入 {inserted_count} 条操作审计日志！",
     }
+
+
+def _upsert_user_device_profiles(records: List[Dict[str, Any]]) -> None:
+    """
+    自北京时间 2026-12-09 00:00:00 起，按 (username, device_hash) 将带终端特征的事件聚合写入
+    logs.user_device_profiles 特征表。判重特征为：操作系统 + 浏览器 + 显卡 + CPU核数 + 内存（不含分辨率）。
+    """
+    aggregated: Dict[tuple, Dict[str, Any]] = {}
+    for rec in records:
+        ts_val = rec.get("ts")
+        username = _normalize_text(rec.get("username"))
+        if not isinstance(ts_val, datetime) or not username:
+            continue
+        if ts_val < DEVICE_STATS_START_TS:
+            continue
+        if not _has_device_telemetry(rec):
+            continue
+
+        os_name = _normalize_text(rec.get("os_name"))
+        browser_info = _normalize_text(rec.get("browser_info"))
+        gpu_renderer = _normalize_text(rec.get("gpu_renderer"))
+        cpu_cores = _normalize_int(rec.get("cpu_cores"))
+        device_memory = _normalize_float(rec.get("device_memory"))
+        screen_resolution = _normalize_text(rec.get("screen_resolution"))
+        client_ip = _normalize_text(rec.get("client_ip"))
+
+        device_hash = _compute_device_hash(os_name, browser_info, gpu_renderer, cpu_cores, device_memory)
+        agg_key = (username, device_hash)
+        east8_str = _format_east8_display(ts_val)
+
+        if agg_key not in aggregated:
+            aggregated[agg_key] = {
+                "username": username,
+                "user_group": _normalize_text(rec.get("user_group")) or None,
+                "unit": _normalize_text(rec.get("unit")) or None,
+                "device_hash": device_hash,
+                "os_name": os_name,
+                "browser_info": browser_info,
+                "gpu_renderer": gpu_renderer,
+                "cpu_cores": cpu_cores,
+                "device_memory": device_memory,
+                "screen_resolution": screen_resolution or None,
+                "resolutions_set": {screen_resolution} if screen_resolution else set(),
+                "last_ip": client_ip or None,
+                "ips_set": {client_ip} if client_ip else set(),
+                "first_seen_ts": ts_val,
+                "first_seen_east8": east8_str,
+                "last_seen_ts": ts_val,
+                "last_seen_east8": east8_str,
+                "event_count": 1,
+            }
+        else:
+            entry = aggregated[agg_key]
+            entry["event_count"] += 1
+            if rec.get("user_group"):
+                entry["user_group"] = _normalize_text(rec.get("user_group"))
+            if rec.get("unit"):
+                entry["unit"] = _normalize_text(rec.get("unit"))
+            if screen_resolution:
+                entry["resolutions_set"].add(screen_resolution)
+                if ts_val >= entry["last_seen_ts"]:
+                    entry["screen_resolution"] = screen_resolution
+            if client_ip:
+                entry["ips_set"].add(client_ip)
+                if ts_val >= entry["last_seen_ts"]:
+                    entry["last_ip"] = client_ip
+            if ts_val < entry["first_seen_ts"]:
+                entry["first_seen_ts"] = ts_val
+                entry["first_seen_east8"] = east8_str
+            if ts_val >= entry["last_seen_ts"]:
+                entry["last_seen_ts"] = ts_val
+                entry["last_seen_east8"] = east8_str
+
+    if not aggregated:
+        return
+
+    now_utc = datetime.now(timezone.utc)
+    upsert_rows: List[Dict[str, Any]] = []
+    for entry in aggregated.values():
+        upsert_rows.append({
+            "username": entry["username"],
+            "user_group": entry["user_group"],
+            "unit": entry["unit"],
+            "device_hash": entry["device_hash"],
+            "os_name": entry["os_name"],
+            "browser_info": entry["browser_info"],
+            "gpu_renderer": entry["gpu_renderer"],
+            "cpu_cores": entry["cpu_cores"],
+            "device_memory": entry["device_memory"],
+            "screen_resolution": entry["screen_resolution"],
+            "observed_resolutions": json.dumps(sorted(entry["resolutions_set"]), ensure_ascii=False),
+            "last_ip": entry["last_ip"],
+            "observed_ips": json.dumps(sorted(entry["ips_set"]), ensure_ascii=False),
+            "first_seen_ts": entry["first_seen_ts"],
+            "first_seen_east8": entry["first_seen_east8"],
+            "last_seen_ts": entry["last_seen_ts"],
+            "last_seen_east8": entry["last_seen_east8"],
+            "event_count": entry["event_count"],
+            "now_utc": now_utc,
+        })
+
+    upsert_sql = text("""
+        INSERT INTO logs.user_device_profiles (
+            username, user_group, unit, device_hash,
+            os_name, browser_info, gpu_renderer, cpu_cores, device_memory,
+            screen_resolution, observed_resolutions, last_ip, observed_ips,
+            first_seen_ts, first_seen_east8, last_seen_ts, last_seen_east8,
+            event_count, created_at, updated_at
+        ) VALUES (
+            :username, :user_group, :unit, :device_hash,
+            :os_name, :browser_info, :gpu_renderer, :cpu_cores, :device_memory,
+            :screen_resolution, CAST(:observed_resolutions AS jsonb), :last_ip, CAST(:observed_ips AS jsonb),
+            :first_seen_ts, :first_seen_east8, :last_seen_ts, :last_seen_east8,
+            :event_count, :now_utc, :now_utc
+        )
+        ON CONFLICT (username, device_hash) DO UPDATE SET
+            user_group = COALESCE(NULLIF(EXCLUDED.user_group, ''), logs.user_device_profiles.user_group),
+            unit = COALESCE(NULLIF(EXCLUDED.unit, ''), logs.user_device_profiles.unit),
+            screen_resolution = COALESCE(NULLIF(EXCLUDED.screen_resolution, ''), logs.user_device_profiles.screen_resolution),
+            observed_resolutions = (
+                SELECT COALESCE(jsonb_agg(DISTINCT elem), '[]'::jsonb)
+                FROM jsonb_array_elements_text(
+                    logs.user_device_profiles.observed_resolutions || EXCLUDED.observed_resolutions
+                ) AS elem
+                WHERE elem <> ''
+            ),
+            last_ip = COALESCE(NULLIF(EXCLUDED.last_ip, ''), logs.user_device_profiles.last_ip),
+            observed_ips = (
+                SELECT COALESCE(jsonb_agg(DISTINCT elem), '[]'::jsonb)
+                FROM jsonb_array_elements_text(
+                    logs.user_device_profiles.observed_ips || EXCLUDED.observed_ips
+                ) AS elem
+                WHERE elem <> ''
+            ),
+            first_seen_ts = LEAST(logs.user_device_profiles.first_seen_ts, EXCLUDED.first_seen_ts),
+            first_seen_east8 = CASE
+                WHEN EXCLUDED.first_seen_ts < logs.user_device_profiles.first_seen_ts THEN EXCLUDED.first_seen_east8
+                ELSE COALESCE(logs.user_device_profiles.first_seen_east8, EXCLUDED.first_seen_east8)
+            END,
+            last_seen_ts = GREATEST(logs.user_device_profiles.last_seen_ts, EXCLUDED.last_seen_ts),
+            last_seen_east8 = CASE
+                WHEN EXCLUDED.last_seen_ts >= logs.user_device_profiles.last_seen_ts THEN EXCLUDED.last_seen_east8
+                ELSE logs.user_device_profiles.last_seen_east8
+            END,
+            event_count = logs.user_device_profiles.event_count + EXCLUDED.event_count,
+            updated_at = EXCLUDED.updated_at
+    """)
+
+    session = SessionLocal()
+    try:
+        session.execute(upsert_sql, upsert_rows)
+        session.commit()
+    except Exception as e:
+        session.rollback()
+        logger.warning("Failed to upsert logs.user_device_profiles: %s", e)
+    finally:
+        session.close()
+
+
+def query_device_overview() -> Dict[str, Any]:
+    """
+    获取自北京时间 2026-12-09 起的账号登录设备数汇总，以及疑似同一设备(同IP+同5项特征)登录多账号报告。
+    """
+    global _table_ensured
+    if not _table_ensured:
+        ensure_audit_log_table()
+
+    session = SessionLocal()
+    accounts: List[Dict[str, Any]] = []
+    shared_devices: List[Dict[str, Any]] = []
+
+    try:
+        account_rows = session.execute(text("""
+            SELECT
+                p1.username,
+                COALESCE(MAX(NULLIF(p1.unit, '')), '') AS unit,
+                COALESCE(MAX(NULLIF(p1.user_group, '')), '') AS user_group,
+                COUNT(*)::INTEGER AS device_count,
+                COALESCE(SUM(p1.event_count), 0)::BIGINT AS event_count,
+                MIN(p1.first_seen_ts) AS first_seen_ts,
+                MAX(p1.last_seen_ts) AS last_seen_ts,
+                COALESCE(
+                    (
+                        SELECT COUNT(DISTINCT ip_elem)
+                        FROM logs.user_device_profiles p2,
+                             LATERAL jsonb_array_elements_text(p2.observed_ips) AS ip_elem
+                        WHERE p2.username = p1.username
+                          AND p2.first_seen_ts >= :start_ts
+                          AND ip_elem <> ''
+                    ),
+                    0
+                )::INTEGER AS ip_count
+            FROM logs.user_device_profiles p1
+            WHERE p1.first_seen_ts >= :start_ts
+            GROUP BY p1.username
+            ORDER BY device_count DESC, last_seen_ts DESC, p1.username ASC
+        """), {"start_ts": DEVICE_STATS_START_TS}).mappings().all()
+
+        for row in account_rows:
+            accounts.append({
+                "username": row["username"],
+                "unit": row["unit"] or "",
+                "user_group": row["user_group"] or "",
+                "device_count": int(row["device_count"] or 0),
+                "event_count": int(row["event_count"] or 0),
+                "ip_count": int(row["ip_count"] or 0),
+                "first_seen_east8": _format_east8_display(row["first_seen_ts"]),
+                "last_seen_east8": _format_east8_display(row["last_seen_ts"]),
+            })
+
+        shared_rows = session.execute(text("""
+            WITH expanded AS (
+                SELECT
+                    p.username,
+                    COALESCE(p.unit, '') AS unit,
+                    COALESCE(p.user_group, '') AS user_group,
+                    p.device_hash,
+                    p.os_name,
+                    p.browser_info,
+                    p.gpu_renderer,
+                    p.cpu_cores,
+                    p.device_memory,
+                    p.screen_resolution,
+                    p.first_seen_ts,
+                    p.last_seen_ts,
+                    p.event_count,
+                    ip_elem AS client_ip
+                FROM logs.user_device_profiles p,
+                     LATERAL jsonb_array_elements_text(p.observed_ips) AS ip_elem
+                WHERE p.first_seen_ts >= :start_ts
+                  AND ip_elem <> ''
+            ),
+            shared_keys AS (
+                SELECT
+                    device_hash,
+                    client_ip,
+                    COUNT(DISTINCT username) AS account_count,
+                    MAX(last_seen_ts) AS latest_seen_ts
+                FROM expanded
+                GROUP BY device_hash, client_ip
+                HAVING COUNT(DISTINCT username) >= 2
+            )
+            SELECT
+                e.device_hash,
+                e.client_ip,
+                s.account_count,
+                s.latest_seen_ts,
+                e.os_name,
+                e.browser_info,
+                e.gpu_renderer,
+                e.cpu_cores,
+                e.device_memory,
+                e.screen_resolution,
+                e.username,
+                e.unit,
+                e.user_group,
+                e.first_seen_ts,
+                e.last_seen_ts,
+                e.event_count
+            FROM expanded e
+            JOIN shared_keys s
+              ON e.device_hash = s.device_hash AND e.client_ip = s.client_ip
+            ORDER BY s.account_count DESC, s.latest_seen_ts DESC, e.device_hash, e.client_ip, e.last_seen_ts DESC
+        """), {"start_ts": DEVICE_STATS_START_TS}).mappings().all()
+
+        grouped_shared: Dict[tuple, Dict[str, Any]] = {}
+        for row in shared_rows:
+            group_key = (row["device_hash"], row["client_ip"])
+            if group_key not in grouped_shared:
+                grouped_shared[group_key] = {
+                    "device_hash": row["device_hash"],
+                    "client_ip": row["client_ip"],
+                    "account_count": int(row["account_count"] or 0),
+                    "latest_seen_east8": _format_east8_display(row["latest_seen_ts"]),
+                    "os_name": row["os_name"] or "",
+                    "browser_info": row["browser_info"] or "",
+                    "gpu_renderer": row["gpu_renderer"] or "",
+                    "cpu_cores": row["cpu_cores"],
+                    "device_memory": row["device_memory"],
+                    "accounts": [],
+                }
+            grouped_shared[group_key]["accounts"].append({
+                "username": row["username"],
+                "unit": row["unit"] or "",
+                "user_group": row["user_group"] or "",
+                "screen_resolution": row["screen_resolution"] or "",
+                "first_seen_east8": _format_east8_display(row["first_seen_ts"]),
+                "last_seen_east8": _format_east8_display(row["last_seen_ts"]),
+                "event_count": int(row["event_count"] or 0),
+            })
+        shared_devices = list(grouped_shared.values())
+    except Exception as e:
+        logger.error("Failed to query user device overview: %s", e)
+    finally:
+        session.close()
+
+    return {
+        "stats_since": DEVICE_STATS_START_LABEL,
+        "total_accounts": len(accounts),
+        "total_devices": sum(a["device_count"] for a in accounts),
+        "shared_alerts_count": len(shared_devices),
+        "accounts": accounts,
+        "shared_devices": shared_devices,
+    }
+
+
+def query_account_devices(username: str) -> List[Dict[str, Any]]:
+    """
+    查询指定账号自 2026-12-09 起登录过的所有去重终端设备明细。
+    """
+    global _table_ensured
+    if not _table_ensured:
+        ensure_audit_log_table()
+
+    wanted_user = _normalize_text(username)
+    if not wanted_user:
+        return []
+
+    session = SessionLocal()
+    devices: List[Dict[str, Any]] = []
+    try:
+        rows = session.execute(text("""
+            SELECT
+                id, username, user_group, unit, device_hash,
+                os_name, browser_info, gpu_renderer, cpu_cores, device_memory,
+                screen_resolution, observed_resolutions, last_ip, observed_ips,
+                first_seen_ts, first_seen_east8, last_seen_ts, last_seen_east8,
+                event_count
+            FROM logs.user_device_profiles
+            WHERE LOWER(username) = LOWER(:username)
+              AND first_seen_ts >= :start_ts
+            ORDER BY last_seen_ts DESC, id DESC
+        """), {"username": wanted_user, "start_ts": DEVICE_STATS_START_TS}).mappings().all()
+
+        for row in rows:
+            item = dict(row)
+            item["first_seen_east8"] = _format_east8_display(item.get("first_seen_ts")) or item.get("first_seen_east8") or ""
+            item["last_seen_east8"] = _format_east8_display(item.get("last_seen_ts")) or item.get("last_seen_east8") or ""
+            if isinstance(item.get("first_seen_ts"), datetime):
+                item["first_seen_ts"] = item["first_seen_ts"].isoformat()
+            if isinstance(item.get("last_seen_ts"), datetime):
+                item["last_seen_ts"] = item["last_seen_ts"].isoformat()
+            for json_col in ("observed_resolutions", "observed_ips"):
+                val = item.get(json_col)
+                if isinstance(val, str):
+                    try:
+                        item[json_col] = json.loads(val)
+                    except Exception:
+                        item[json_col] = []
+                elif not isinstance(val, list):
+                    item[json_col] = []
+            devices.append(item)
+    except Exception as e:
+        logger.error("Failed to query devices for user %s: %s", wanted_user, e)
+    finally:
+        session.close()
+
+    return devices
 
 
 
