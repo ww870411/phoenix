@@ -127,7 +127,7 @@
                   <span class="item-icon">📊</span>
                   <div class="item-text">
                     <span class="item-title">导出数据 (XLSX)</span>
-                    <span class="item-desc">生成 10 家主体 × 37 项指标、逐日宽表及电力现货分析表</span>
+                    <span class="item-desc">默认近7天至业务日期，生成 10 主体 × 43 项指标及现货宽表</span>
                   </div>
                 </button>
 
@@ -1684,123 +1684,180 @@
     </div>
 
     <!-- ==================== 弹窗：导出生产运行多维数据配置 (XLSX) ==================== -->
-    <div v-if="showExportXlsxModal" class="modal-mask" @click.self="showExportXlsxModal = false">
-      <div class="modal-card modal-card-md">
-        <div class="modal-header">
-          <div>
-            <h3 class="modal-title">📊 生产运行数据导出 (XLSX)</h3>
-            <p class="modal-subtitle">生成包含 9 个标准化 Sheet 的数据明细报表，供后续 AI Agent 自动化分析或本地审阅</p>
+    <div v-if="showExportXlsxModal" class="modal-mask" @click.self="!isExporting && closeExportXlsxModal()">
+      <div class="modal-card export-modal-card">
+        <div class="modal-header export-modal-header">
+          <div class="export-header-main">
+            <div class="export-title-row">
+              <h3 class="modal-title">📊 生产运行数据导出 (XLSX)</h3>
+              <span class="export-biz-badge">业务日期：{{ resolveDefaultExportBizEnd() }}</span>
+            </div>
+            <p class="modal-subtitle">默认按业务日期回溯 7 天，一键生成 9 张标准化生产经营分析工作表</p>
           </div>
-          <button class="btn-close" @click="showExportXlsxModal = false">✕</button>
+          <button class="btn-close export-close-btn" :disabled="isExporting" title="关闭" @click="closeExportXlsxModal()">✕</button>
         </div>
 
         <div class="export-modal-body">
-          <!-- 统计周期选择 -->
-          <div class="form-group-row">
-            <div class="form-field flex-1">
-              <label class="field-label">开始日期</label>
-              <input v-model="exportStart" type="date" class="form-input" />
+          <!-- 区块一：统计周期 -->
+          <section class="export-section-card">
+            <div class="export-section-head">
+              <span class="export-section-title">📅 统计日期区间</span>
+              <span v-if="exportDaysCount > 0" class="export-days-badge">已选 {{ exportDaysCount }} 天</span>
             </div>
-            <div class="form-field flex-1">
-              <label class="field-label">结束日期</label>
-              <input v-model="exportEnd" type="date" class="form-input" />
+
+            <div class="export-quick-bar">
+              <button
+                type="button"
+                class="btn-quick-pill"
+                :class="{ active: isExportDefaultSevenDays }"
+                :disabled="isExporting"
+                @click="applyExportSevenDayWindow(resolveDefaultExportBizEnd())"
+              >
+                近7天 (至业务日期)
+              </button>
+              <button
+                v-if="start && end"
+                type="button"
+                class="btn-quick-pill"
+                :class="{ active: exportStart === start && exportEnd === end && !isExportDefaultSevenDays }"
+                :disabled="isExporting"
+                @click="applyExportReportWindow()"
+              >
+                与当前汇报一致
+              </button>
+              <button
+                type="button"
+                class="btn-quick-pill"
+                :disabled="isExporting"
+                @click="applyExportMonthToDate()"
+              >
+                本月至今
+              </button>
+              <button
+                type="button"
+                class="btn-quick-pill"
+                :disabled="isExporting"
+                @click="applyExportPrevFullMonth()"
+              >
+                上月整月
+              </button>
             </div>
+
+            <div class="export-date-grid">
+              <div class="form-field">
+                <label class="field-label">开始日期</label>
+                <input
+                  v-model="exportStart"
+                  type="date"
+                  class="form-input export-input"
+                  :disabled="isExporting"
+                  @input="exportRangeDirty = true"
+                />
+              </div>
+              <div class="form-field">
+                <label class="field-label">结束日期</label>
+                <input
+                  v-model="exportEnd"
+                  type="date"
+                  class="form-input export-input"
+                  :disabled="isExporting"
+                  @input="exportRangeDirty = true"
+                />
+              </div>
+            </div>
+          </section>
+
+          <!-- 区块二：对标口径与文件命名 -->
+          <section class="export-section-card">
+            <div class="export-section-head">
+              <span class="export-section-title">⚙️ 导出选项与命名</span>
+            </div>
+
+            <div class="export-opt-box">
+              <label class="checkbox-label">
+                <input v-model="exportIncludePrev" type="checkbox" class="checkbox-input" :disabled="isExporting" />
+                <span class="checkbox-title">包含上期值 (环比对标数据)</span>
+              </label>
+              <p class="opt-desc">
+                若所选区间为完整自然月（如 3.1~3.31），上期自动对齐上个自然月（2.1~2.28）；非整月则向前等长追溯相同天数。
+              </p>
+            </div>
+
+            <div class="form-field">
+              <label class="field-label">自定义文件名（选填）</label>
+              <input
+                v-model="exportFilename"
+                type="text"
+                class="form-input export-input"
+                :disabled="isExporting"
+                :placeholder="defaultExportFilenamePlaceholder"
+              />
+            </div>
+          </section>
+
+          <!-- 状态 / 校验反馈横幅 -->
+          <div v-if="exportValidationError" class="export-status-banner banner-error">
+            ⚠️ {{ exportValidationError }}
+          </div>
+          <div
+            v-else-if="exportStatus.text"
+            class="export-status-banner"
+            :class="`banner-${exportStatus.type || 'info'}`"
+          >
+            {{ exportStatus.text }}
           </div>
 
-          <!-- 环比对标选项 -->
-          <div class="export-opt-box">
-            <label class="checkbox-label">
-              <input v-model="exportIncludePrev" type="checkbox" class="checkbox-input" />
-              <span class="font-bold">包含上期值 (环比对标数据)</span>
-            </label>
-            <p class="opt-desc">
-              💡 <strong>对标规则：</strong>若当前区间为完整自然月（如 3.1~3.31），上期将自动对齐上一个完整自然月（如 2.1~2.28）；若为非整月，向前等长追溯相同天数。
-            </p>
-          </div>
+          <!-- 区块三：9 个工作表结构（默认紧凑标签矩阵，可展开完整说明） -->
+          <section class="sheets-preview-card">
+            <button
+              type="button"
+              class="sheets-toggle-head"
+              @click="showExportSheetsDetail = !showExportSheetsDetail"
+            >
+              <span class="sheets-toggle-title">📋 导出包含 9 个标准化 Sheet（10 主体 × 43 项指标）</span>
+              <span class="sheets-toggle-action">{{ showExportSheetsDetail ? '收起详情 ▴' : '查看详细说明 ▾' }}</span>
+            </button>
 
-          <!-- 数据架构清单概览卡片 -->
-          <div class="sheets-preview-card">
-            <div class="card-title">📋 导出的报表包含以下 9 个结构化 Sheet：</div>
-            <div class="sheet-item">
-              <span class="sheet-badge">Sheet 1</span>
-              <div>
-                <strong>指标对标全景总表：</strong>
-                <span>10家主体单位 × 37项全口径核心指标（含全厂热效率、工商业售热量、热网补水量、完整收支分项与总成本；期间计划测算优先按动态情景分解模型逐日聚合，含当月累计、月计划与同环比对标）。</span>
+            <div v-if="!showExportSheetsDetail" class="sheets-chips-grid">
+              <div v-for="item in EXPORT_SHEETS_META" :key="item.badge" class="sheet-chip" :title="item.desc">
+                <span class="sheet-badge">{{ item.badge }}</span>
+                <span class="sheet-chip-name">{{ item.title }}</span>
               </div>
             </div>
-            <div class="sheet-item">
-              <span class="sheet-badge">Sheet 2</span>
-              <div>
-                <strong>设备运行与开停机：</strong>
-                <span>各电厂/单位汽机与锅炉状态、开停机时序、点火并汽并网等真实调度操作记录。</span>
+
+            <div v-else class="sheets-detail-list">
+              <div v-for="item in EXPORT_SHEETS_META" :key="item.badge" class="sheet-item">
+                <span class="sheet-badge">{{ item.badge }}</span>
+                <div class="sheet-item-content">
+                  <strong>{{ item.title }}：</strong>
+                  <span>{{ item.desc }}</span>
+                </div>
               </div>
             </div>
-            <div class="sheet-item">
-              <span class="sheet-badge">Sheet 3</span>
-              <div>
-                <strong>电力现货电价走势：</strong>
-                <span>自供暖季 11 月 1 日起至统计结束日的辽宁电力现货 15 分钟/96 点日前、实时、账单实时电价、价差及北海/香海分厂分时上网电量时序流。</span>
-              </div>
-            </div>
-            <div class="sheet-item">
-              <span class="sheet-badge">Sheet 4</span>
-              <div>
-                <strong>调度日志与抢修记录：</strong>
-                <span>调度发令事件、管网抢修/检修工作票、责任单位与工期执行明细。</span>
-              </div>
-            </div>
-            <div class="sheet-item">
-              <span class="sheet-badge">Sheet 5</span>
-              <div>
-                <strong>每日气温明细：</strong>
-                <span>自供暖季 11 月 1 日起至结束日期后7日，每日的本期与去年同期最高、最低、平均气温（℃），含同期日期，按北京时间统计，缺测留空。</span>
-              </div>
-            </div>
-            <div class="sheet-item">
-              <span class="sheet-badge">Sheet 6</span>
-              <div>
-                <strong>当月累计与月计划对标：</strong>
-                <span>按所选期间覆盖月份，汇总各主体 × 37项全口径指标自月初至统计结束日的当月累计完成值，并与月度计划值、时间进度及去年同期累计值逐项对比。</span>
-              </div>
-            </div>
-            <div class="sheet-item">
-              <span class="sheet-badge">Sheet 7</span>
-              <div>
-                <strong>历周精选指标趋势：</strong>
-                <span>自供暖季 11 月 1 日-7 日首周起逐周切片（不足7天合并，并附本期对照）的 10 家主体 30 项生产/收支/成本/单耗/投诉指标与气象（平均气温、累计/日均 HDD20）及同期周数据。</span>
-              </div>
-            </div>
-            <div class="sheet-item">
-              <span class="sheet-badge">Sheet 8</span>
-              <div>
-                <strong>每日分主体指标宽表：</strong>
-                <span>列出本期、同期及上期（若开启）每一天 × 10 家主体的全部 37 项指标及主城区气温与 HDD20 横向宽表。</span>
-              </div>
-            </div>
-            <div class="sheet-item">
-              <span class="sheet-badge">Sheet 9</span>
-              <div>
-                <strong>电力现货电厂分析：</strong>
-                <span>涵盖本期与自 11 月 1 日起两厂结算量价（实时账单与日前测算）、波形相关系数、负电价/低/中/高单价区间上网电量分布及逐日量价趋势。</span>
-              </div>
-            </div>
-          </div>
+          </section>
         </div>
 
-        <div class="modal-footer flex items-center justify-between">
-          <button class="btn-tool" @click="showExportXlsxModal = false">取消</button>
-          <div class="flex items-center gap-2">
+        <div class="modal-footer export-modal-footer">
+          <div class="export-footer-group">
+            <button type="button" class="btn-tool export-btn" :disabled="isExporting" @click="closeExportXlsxModal()">关闭</button>
+            <button v-if="isExporting" type="button" class="btn-tool export-btn btn-abort-export" @click="abortExportXlsx()">
+              ⏹ 取消导出
+            </button>
+          </div>
+          <div class="export-footer-group">
             <button
-              class="btn-primary btn-export-down"
-              :disabled="exportingDownload || exportingSpace || !exportStart || !exportEnd"
+              type="button"
+              class="btn-primary export-btn btn-export-down"
+              :disabled="isExporting || Boolean(exportValidationError)"
               @click="handleExportXlsxDownload"
             >
               <span v-if="exportingDownload" class="spinner"></span>
               {{ exportingDownload ? '正在生成…' : '⬇️ 下载至本地' }}
             </button>
             <button
-              class="btn-success"
-              :disabled="exportingDownload || exportingSpace || !exportStart || !exportEnd"
+              type="button"
+              class="btn-success export-btn"
+              :disabled="isExporting || Boolean(exportValidationError)"
               @click="handleExportXlsxSaveToSpace"
             >
               <span v-if="exportingSpace" class="spinner"></span>
@@ -2261,6 +2318,7 @@ import {
   deletePeriodReportFile,
   renamePeriodReportFile,
   exportPeriodReportXlsx,
+  getDashboardBizDate,
   fetchWorkflowFiles,
   fetchWorkflowFileContent,
   fetchWorkflowFileBlob,
@@ -2467,11 +2525,145 @@ const imageCanvasStyle = computed(() => {
 
 // 导出生产运行数据 (XLSX) 弹窗状态
 const showExportXlsxModal = ref(false)
+const showExportSheetsDetail = ref(false)
 const exportStart = ref('')
 const exportEnd = ref('')
 const exportIncludePrev = ref(true)
+const exportFilename = ref('')
 const exportingDownload = ref(false)
 const exportingSpace = ref(false)
+const exportRangeDirty = ref(false)
+const exportStatus = ref({ type: '', text: '' })
+const systemBizDate = ref('')
+const latestDataDate = ref('')
+let exportAbortController = null
+
+const EXPORT_SHEETS_META = [
+  {
+    badge: 'Sheet 1',
+    title: '指标对标全景总表',
+    desc: '10家主体 × 43项核心指标（含耗油/耗酸/耗碱/耗石灰石粉/耗石灰石/耗氨水量、全厂热效率、工商业售热量、热网补水量、完整收支与总成本；期间计划按情景分解逐日聚合，含当月累计及同环比）。'
+  },
+  {
+    badge: 'Sheet 2',
+    title: '设备运行与开停机',
+    desc: '各电厂/单位汽机与锅炉状态、开停机时序、点火并汽并网等真实调度操作记录。'
+  },
+  {
+    badge: 'Sheet 3',
+    title: '电力现货电价走势',
+    desc: '自供暖季 11 月 1 日起至统计结束日的辽宁电力现货 15 分钟/96 点日前、实时、账单实时电价、价差及北海/香海分厂上网电量。'
+  },
+  {
+    badge: 'Sheet 4',
+    title: '调度日志与抢修记录',
+    desc: '调度发令事件、管网抢修/检修工作票、责任单位与工期执行明细。'
+  },
+  {
+    badge: 'Sheet 5',
+    title: '每日气温明细',
+    desc: '自供暖季 11 月 1 日起至结束日期后 7 日，每日的本期与去年同期最高、最低、平均气温（℃），按北京时间统计，缺测留空。'
+  },
+  {
+    badge: 'Sheet 6',
+    title: '当月累计与月计划对标',
+    desc: '按所选期间覆盖月份汇总各主体 × 43 项指标月初至结束日累计完成值，并与月度计划、时间进度及同期累计对比。'
+  },
+  {
+    badge: 'Sheet 7',
+    title: '历周精选指标趋势',
+    desc: '自 11 月 1 日起按周切片（并附本期对照）的 10 家主体 30 项业务指标与平均气温、累计/日均 HDD20 及同期周数据。'
+  },
+  {
+    badge: 'Sheet 8',
+    title: '每日分主体指标宽表',
+    desc: '本期、同期及上期（若开启）逐日 × 10 家主体的全部 43 项指标及主城区气温、HDD20 横向宽表。'
+  },
+  {
+    badge: 'Sheet 9',
+    title: '电力现货电厂分析',
+    desc: '本期与自 11 月 1 日起两厂结算量价（实时账单与日前测算）、波形相关系数、单价区间上网电量分布及逐日量价趋势。'
+  }
+]
+
+const isExporting = computed(() => exportingDownload.value || exportingSpace.value)
+
+function getBeijingYesterdayIso() {
+  const nowUtcMs = Date.now()
+  const beijingDate = new Date(nowUtcMs + 8 * 3600 * 1000)
+  beijingDate.setUTCDate(beijingDate.getUTCDate() - 1)
+  return beijingDate.toISOString().slice(0, 10)
+}
+
+function shiftIsoDateDays(isoDate, deltaDays) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return ''
+  const d = new Date(`${isoDate}T12:00:00Z`)
+  if (Number.isNaN(d.getTime())) return ''
+  d.setUTCDate(d.getUTCDate() + deltaDays)
+  return d.toISOString().slice(0, 10)
+}
+
+function resolveDefaultExportBizEnd() {
+  return systemBizDate.value || latestDataDate.value || getBeijingYesterdayIso()
+}
+
+function applyExportSevenDayWindow(bizEnd) {
+  if (!bizEnd) return
+  exportStart.value = shiftIsoDateDays(bizEnd, -6) || bizEnd
+  exportEnd.value = bizEnd
+  exportRangeDirty.value = false
+}
+
+function applyExportReportWindow() {
+  if (!start.value || !end.value) return
+  exportStart.value = start.value
+  exportEnd.value = end.value
+  exportRangeDirty.value = true
+}
+
+function applyExportMonthToDate() {
+  const bizEnd = resolveDefaultExportBizEnd()
+  if (!bizEnd) return
+  exportStart.value = `${bizEnd.slice(0, 8)}01`
+  exportEnd.value = bizEnd
+  exportRangeDirty.value = true
+}
+
+function applyExportPrevFullMonth() {
+  const bizEnd = resolveDefaultExportBizEnd()
+  if (!bizEnd) return
+  const d = new Date(`${bizEnd.slice(0, 8)}01T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() - 1)
+  const prevEnd = d.toISOString().slice(0, 10)
+  exportStart.value = `${prevEnd.slice(0, 8)}01`
+  exportEnd.value = prevEnd
+  exportRangeDirty.value = true
+}
+
+const isExportDefaultSevenDays = computed(() => {
+  const bizEnd = resolveDefaultExportBizEnd()
+  return Boolean(bizEnd && exportEnd.value === bizEnd && exportStart.value === shiftIsoDateDays(bizEnd, -6))
+})
+
+const exportDaysCount = computed(() => {
+  if (!exportStart.value || !exportEnd.value || exportStart.value > exportEnd.value) return 0
+  const sMs = Date.parse(`${exportStart.value}T00:00:00Z`)
+  const eMs = Date.parse(`${exportEnd.value}T00:00:00Z`)
+  if (Number.isNaN(sMs) || Number.isNaN(eMs)) return 0
+  return Math.round((eMs - sMs) / 86400000) + 1
+})
+
+const exportValidationError = computed(() => {
+  if (!exportStart.value || !exportEnd.value) return '请选择完整的开始与结束日期'
+  if (exportStart.value > exportEnd.value) return '开始日期不能晚于结束日期'
+  return ''
+})
+
+const defaultExportFilenamePlaceholder = computed(() => {
+  if (!exportStart.value || !exportEnd.value) return '留空自动按起止日期命名 (.xlsx)'
+  const tag = exportIncludePrev.value ? '_生产数据明细(含上期).xlsx' : '_生产数据明细.xlsx'
+  return `留空自动命名：${exportStart.value}_${exportEnd.value}${tag}`
+})
 
 // 视图展示数据
 const reportState = ref(DEFAULT_PERIOD_MOCK)
@@ -2819,57 +3011,113 @@ async function loadFiles() {
   }
 }
 
-// 打开导出 XLSX 数据配置弹窗
+// 打开导出 XLSX 数据配置弹窗：默认选择以业务日期为结尾的 7 天区间
 function openExportXlsxModal() {
-  exportStart.value = start.value || reportState.value?.meta?.start || ''
-  exportEnd.value = end.value || reportState.value?.meta?.end || ''
+  applyExportSevenDayWindow(resolveDefaultExportBizEnd())
   exportIncludePrev.value = includePrev.value
+  exportFilename.value = ''
+  exportStatus.value = { type: '', text: '' }
+  showExportSheetsDetail.value = false
   showExportXlsxModal.value = true
+
+  // 异步校正最新业务日期（若用户未手动改动区间则自动同步）
+  getDashboardBizDate('daily_report_25_26')
+    .then((res) => {
+      const fresh = typeof res?.set_biz_date === 'string' ? res.set_biz_date.trim() : ''
+      if (fresh && /^\d{4}-\d{2}-\d{2}$/.test(fresh)) {
+        systemBizDate.value = fresh
+        if (!exportRangeDirty.value && showExportXlsxModal.value && !isExporting.value) {
+          applyExportSevenDayWindow(fresh)
+        }
+      }
+    })
+    .catch(() => {})
+}
+
+function closeExportXlsxModal() {
+  if (isExporting.value) return
+  showExportXlsxModal.value = false
+}
+
+function abortExportXlsx() {
+  exportAbortController?.abort()
 }
 
 // 导出生产数据并直接下载至本地
 async function handleExportXlsxDownload() {
-  if (!exportStart.value || !exportEnd.value) {
-    alert('请选择起止日期')
+  if (exportValidationError.value) {
+    exportStatus.value = { type: 'error', text: exportValidationError.value }
     return
   }
   exportingDownload.value = true
+  exportStatus.value = { type: 'info', text: '⏳ 正在后台汇总 9 张工作表并生成 XLSX 文件，请稍候…' }
+  exportAbortController = new AbortController()
+  const startedAt = performance.now()
   try {
-    await exportPeriodReportXlsx({
-      start: exportStart.value,
-      end: exportEnd.value,
-      include_prev: exportIncludePrev.value,
-      save_to_space: false
-    })
+    const customName = exportFilename.value.trim() || null
+    const res = await exportPeriodReportXlsx(
+      {
+        start: exportStart.value,
+        end: exportEnd.value,
+        include_prev: exportIncludePrev.value,
+        save_to_space: false,
+        filename: customName
+      },
+      { signal: exportAbortController.signal }
+    )
+    const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1)
+    exportStatus.value = {
+      type: 'success',
+      text: `✅ 已触发本地下载（耗时 ${elapsedSec}s）：${res?.filename || '生产数据明细.xlsx'}`
+    }
   } catch (err) {
-    alert('导出下载 XLSX 失败: ' + err.message)
+    if (err?.name === 'AbortError') {
+      exportStatus.value = { type: 'info', text: '⏹ 已取消本次导出下载请求。' }
+    } else {
+      exportStatus.value = { type: 'error', text: '导出下载 XLSX 失败：' + (err?.message || '未知错误') }
+    }
   } finally {
+    exportAbortController = null
     exportingDownload.value = false
   }
 }
 
 // 导出生产数据并一键保存至材料仓库空间
 async function handleExportXlsxSaveToSpace() {
-  if (!exportStart.value || !exportEnd.value) {
-    alert('请选择起止日期')
+  if (exportValidationError.value) {
+    exportStatus.value = { type: 'error', text: exportValidationError.value }
     return
   }
   exportingSpace.value = true
+  exportStatus.value = { type: 'info', text: '⏳ 正在生成 XLSX 报表并写入材料仓库空间，请稍候…' }
+  exportAbortController = new AbortController()
+  const startedAt = performance.now()
   try {
-    const res = await exportPeriodReportXlsx({
-      start: exportStart.value,
-      end: exportEnd.value,
-      include_prev: exportIncludePrev.value,
-      save_to_space: true
-    })
-    alert(`🎉 生产运行数据明细已成功保存至材料仓库！\n文件名：${res.file.name}\n大小：${res.file.size_formatted}`)
-    if (showFileManagerModal.value) {
-      loadFiles()
+    const customName = exportFilename.value.trim() || null
+    const res = await exportPeriodReportXlsx(
+      {
+        start: exportStart.value,
+        end: exportEnd.value,
+        include_prev: exportIncludePrev.value,
+        save_to_space: true,
+        filename: customName
+      },
+      { signal: exportAbortController.signal }
+    )
+    const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1)
+    loadFiles()
+    exportStatus.value = {
+      type: 'success',
+      text: `🎉 已保存至材料仓库（耗时 ${elapsedSec}s）：${res.file.name}（${res.file.size_formatted}）`
     }
-    showExportXlsxModal.value = false
   } catch (err) {
-    alert('保存 XLSX 至材料仓库失败: ' + err.message)
+    if (err?.name === 'AbortError') {
+      exportStatus.value = { type: 'info', text: '⏹ 已取消本次保存至材料仓库操作。' }
+    } else {
+      exportStatus.value = { type: 'error', text: '保存 XLSX 至材料仓库失败：' + (err?.message || '未知错误') }
+    }
   } finally {
+    exportAbortController = null
     exportingSpace.value = false
   }
 }
@@ -3937,12 +4185,29 @@ onMounted(async () => {
   loadFiles()
 
   try {
-    const meta = await fetchPeriodReport({})
-    if (meta?.latestDate) {
-      end.value = meta.latestDate
-      const d = new Date(`${end.value}T12:00:00Z`)
-      d.setUTCDate(d.getUTCDate() - 8)
-      start.value = d.toISOString().slice(0, 10)
+    const [bizRes, metaRes] = await Promise.allSettled([
+      getDashboardBizDate('daily_report_25_26'),
+      fetchPeriodReport({})
+    ])
+    const bizDateStr =
+      bizRes.status === 'fulfilled' && typeof bizRes.value?.set_biz_date === 'string'
+        ? bizRes.value.set_biz_date.trim()
+        : ''
+    if (bizDateStr && /^\d{4}-\d{2}-\d{2}$/.test(bizDateStr)) {
+      systemBizDate.value = bizDateStr
+    }
+    const metaLatest =
+      metaRes.status === 'fulfilled' && typeof metaRes.value?.latestDate === 'string'
+        ? metaRes.value.latestDate.trim()
+        : ''
+    if (metaLatest && /^\d{4}-\d{2}-\d{2}$/.test(metaLatest)) {
+      latestDataDate.value = metaLatest
+    }
+
+    const anchorEnd = metaLatest || bizDateStr
+    if (anchorEnd) {
+      end.value = anchorEnd
+      start.value = shiftIsoDateDays(anchorEnd, -6) || anchorEnd
     } else {
       start.value = '2026-01-16'
       end.value = '2026-01-24'
@@ -5268,28 +5533,113 @@ kbd {
   max-width: 1050px;
 }
 
-.export-modal-body {
-  padding: 16px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.export-modal-card {
+  max-width: 720px;
+  width: 94vw;
+  max-height: 88vh;
+  padding: 20px 24px;
+  overflow: hidden;
 }
 
-.form-group-row {
+.export-modal-header {
+  flex-shrink: 0;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.export-header-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.export-title-row {
   display: flex;
-  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.export-biz-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+.export-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.export-close-btn:hover:not(:disabled) {
+  background: var(--bg-sub);
+  color: var(--text-main);
+}
+
+.export-close-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.export-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 4px 14px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.export-section-card {
+  background: var(--bg-sub);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.export-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.export-section-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.export-date-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .form-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
 }
 
 .field-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text-main);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .form-input {
@@ -5297,19 +5647,28 @@ kbd {
   background: var(--bg-card);
   color: var(--text-main);
   padding: 8px 12px;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 13px;
   outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
+
+.export-input {
+  width: 100%;
+  height: 38px;
+  box-sizing: border-box;
+}
+
 .form-input:focus {
   border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.12);
 }
 
 .export-opt-box {
-  background: var(--bg-sub);
+  background: var(--bg-card);
   border: 1px solid var(--border-color);
-  border-radius: 6px;
-  padding: 12px 14px;
+  border-radius: 8px;
+  padding: 10px 12px;
 }
 
 .checkbox-label {
@@ -5319,50 +5678,149 @@ kbd {
   font-size: 13px;
   cursor: pointer;
   user-select: none;
+  color: var(--text-main);
 }
+
+.checkbox-title {
+  font-weight: 600;
+}
+
 .checkbox-input {
   width: 16px;
   height: 16px;
   cursor: pointer;
+  accent-color: #0284c7;
 }
 
 .opt-desc {
-  margin: 6px 0 0 24px;
+  margin: 5px 0 0 24px;
   font-size: 11.5px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--text-muted);
 }
 
 .sheets-preview-card {
   background: var(--bg-card);
   border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border-radius: 10px;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
-.sheets-preview-card .card-title {
-  font-size: 12px;
+
+.sheets-toggle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sheets-toggle-title {
+  font-size: 12.5px;
   font-weight: 700;
   color: var(--text-main);
-  margin-bottom: 2px;
 }
+
+.sheets-toggle-action {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #0284c7;
+  white-space: nowrap;
+}
+
+.sheets-chips-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sheet-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg-sub);
+  border: 1px solid var(--border-color);
+  min-width: 0;
+}
+
+.sheet-chip-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheets-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border-color);
+}
+
 .sheet-item {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   font-size: 11.5px;
   line-height: 1.5;
-  color: var(--text-sub);
+  color: var(--text-secondary);
 }
+
+.sheet-item-content {
+  min-width: 0;
+}
+
 .sheet-badge {
   background: #e0f2fe;
   color: #0369a1;
   font-weight: 700;
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 4px;
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.export-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  border-top: 1px solid var(--border-color);
+  padding-top: 14px;
+}
+
+.export-footer-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.export-btn {
+  height: 36px;
+  padding: 0 15px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   white-space: nowrap;
 }
 
@@ -5371,7 +5829,7 @@ kbd {
   color: #fff;
   border: none;
   padding: 8px 14px;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -5380,19 +5838,134 @@ kbd {
   gap: 6px;
   transition: all 0.2s;
 }
-.btn-success:hover {
+.btn-success:hover:not(:disabled) {
   background: #047857;
 }
 .btn-success:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
 .btn-export-down {
   background: #0284c7;
 }
-.btn-export-down:hover {
+.btn-export-down:hover:not(:disabled) {
   background: #0369a1;
+}
+.btn-abort-export {
+  color: #dc2626;
+  border-color: #fecaca;
+}
+.btn-abort-export:hover {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.export-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.btn-quick-pill {
+  padding: 5px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.btn-quick-pill:hover:not(:disabled) {
+  border-color: #0284c7;
+  color: #0284c7;
+}
+.btn-quick-pill.active {
+  background: #e0f2fe;
+  border-color: #0284c7;
+  color: #0369a1;
+  font-weight: 600;
+}
+.btn-quick-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.export-days-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 2px 9px;
+  border-radius: 9999px;
+}
+.export-status-banner {
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  border: 1px solid transparent;
+}
+.export-status-banner.banner-info {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+.export-status-banner.banner-success {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+.export-status-banner.banner-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+.dark-theme .export-biz-badge,
+.dark-theme .sheet-badge,
+.dark-theme .btn-quick-pill.active,
+.dark-theme .export-days-badge {
+  background: rgba(14, 165, 233, 0.2);
+  border-color: #38bdf8;
+  color: #7dd3fc;
+}
+.dark-theme .sheets-toggle-action {
+  color: #38bdf8;
+}
+.dark-theme .export-status-banner.banner-info {
+  background: rgba(37, 99, 235, 0.18);
+  border-color: rgba(96, 165, 250, 0.4);
+  color: #93c5fd;
+}
+.dark-theme .export-status-banner.banner-success {
+  background: rgba(5, 150, 105, 0.18);
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #6ee7b7;
+}
+.dark-theme .export-status-banner.banner-error {
+  background: rgba(220, 38, 38, 0.18);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fca5a5;
+}
+@media (max-width: 640px) {
+  .export-modal-card {
+    padding: 16px;
+    max-height: 92vh;
+  }
+  .export-date-grid {
+    grid-template-columns: 1fr;
+  }
+  .sheets-chips-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .export-modal-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .export-footer-group {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 
 /* ==================== 空间管理中枢深度优化样式 ==================== */

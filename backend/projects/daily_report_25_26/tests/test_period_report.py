@@ -830,6 +830,21 @@ class PeriodReportTests(TestCase):
                     'consumption_network_fill_water': {'value_biz_date': 150.0},
                     'consumption_station_fill_water': {'value_biz_date': 100.0},
                     'consumption_network_water': {'value_biz_date': 60.0},
+                    'consumption_oil': {'value_biz_date': 43.12},
+                    'consumption_acid': {'value_biz_date': 15.30},
+                    'consumption_alkali': {'value_biz_date': 14.20},
+                    'consumption_limestone_powder': {'value_biz_date': 836.96},
+                    'consumption_limestone': {'value_biz_date': 267.57},
+                    'consumption_ammonia_water': {'value_biz_date': 326.18},
+                }
+            if company == 'BeiHai' and s == start and e == end:
+                return {
+                    'consumption_oil': {'value_biz_date': 12.50},
+                    'consumption_acid': {'value_biz_date': 5.10},
+                    'consumption_alkali': {'value_biz_date': 4.80},
+                    'consumption_limestone_powder': {'value_biz_date': 300.00},
+                    'consumption_limestone': {'value_biz_date': 90.00},
+                    'consumption_ammonia_water': {'value_biz_date': 110.00},
                 }
             if company == 'Group' and s == date(2025, 11, 8) and e == date(2025, 11, 14):
                 return {
@@ -839,6 +854,12 @@ class PeriodReportTests(TestCase):
                     'consumption_network_fill_water': {'value_biz_date': 140.0},
                     'consumption_station_fill_water': {'value_biz_date': 90.0},
                     'consumption_network_water': {'value_biz_date': 50.0},
+                    'consumption_oil': {'value_biz_date': 14.67},
+                    'consumption_acid': {'value_biz_date': 9.30},
+                    'consumption_alkali': {'value_biz_date': 7.50},
+                    'consumption_limestone_powder': {'value_biz_date': 883.62},
+                    'consumption_limestone': {'value_biz_date': 106.41},
+                    'consumption_ammonia_water': {'value_biz_date': 235.67},
                 }
             return {}
 
@@ -880,6 +901,24 @@ class PeriodReportTests(TestCase):
                                if r[0] == 'Group' and r[3] == 'rate_overall_efficiency')
             self.assertEqual(ws1.cell(row=eff_row_idx, column=7).number_format, '0.00%')
             self.assertEqual(ws1.cell(row=eff_row_idx, column=16).number_format, '+0.00%;-0.00%;0.00%')
+            # 确认 Sheet 1 包含 6 项新增辅材/燃油耗量指标且覆盖全部 10 家主体
+            aux_expected = {
+                'consumption_oil': ('耗油量', 43.12, 14.67, 12.50),
+                'consumption_acid': ('耗酸量', 15.30, 9.30, 5.10),
+                'consumption_alkali': ('耗碱量', 14.20, 7.50, 4.80),
+                'consumption_limestone_powder': ('耗石灰石粉量', 836.96, 883.62, 300.00),
+                'consumption_limestone': ('耗石灰石量', 267.57, 106.41, 90.00),
+                'consumption_ammonia_water': ('耗氨水量', 326.18, 235.67, 110.00),
+            }
+            for aux_key, (aux_cn, grp_curr, grp_sync, bh_curr) in aux_expected.items():
+                aux_rows = [r for r in rows1 if r[3] == aux_key]
+                self.assertEqual(len(aux_rows), 10)
+                grp_aux = next(r for r in aux_rows if r[0] == 'Group')
+                bh_aux = next(r for r in aux_rows if r[0] == 'BeiHai')
+                self.assertEqual((grp_aux[4], grp_aux[5]), (aux_cn, '吨'))
+                self.assertAlmostEqual(grp_aux[6], grp_curr, places=2)
+                self.assertAlmostEqual(grp_aux[14], grp_sync, places=2)
+                self.assertAlmostEqual(bh_aux[6], bh_curr, places=2)
 
             # 2. 验证 Sheet 7 历周精选指标趋势（第1周 + 第2周(本期)）
             ws7 = wb['历周精选指标趋势']
@@ -930,6 +969,8 @@ class PeriodReportTests(TestCase):
             self.assertEqual(rows8[0][:3], ('2026-11-08', 'Group', '集团全口径汇总'))
             self.assertIn('总成本(万元)', headers8)
             self.assertIn('全厂热效率(%)', headers8)
+            for aux_header in ('耗油量(吨)', '耗酸量(吨)', '耗碱量(吨)', '耗石灰石粉量(吨)', '耗石灰石量(吨)', '耗氨水量(吨)'):
+                self.assertIn(aux_header, headers8)
 
     def test_period_plan_dynamic_decomposition_and_rate_fallback(self):
         """验证跨月期间计划测算：优先聚合情景分解模型日计划；缺全月气温时降级按比例折算单耗而非全月相加。"""

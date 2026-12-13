@@ -1,3 +1,7 @@
+## 2026-12-13 优化生产运行汇报「导出数据 (XLSX)」默认 7 天业务日期区间与导出交互 (`PeriodReportView.vue`, `api.js`)
+- **`src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：接入 `getDashboardBizDate('daily_report_25_26')` 获取全局 `set_biz_date`，在 `onMounted` 初始化及每次点击「导出数据 (XLSX)」打开弹窗（`openExportXlsxModal()`）时均默认选中以业务日期为结尾的 7 天区间（如 `12.6–12.12`，并异步刷新最新 `set_biz_date`）；重构 `.export-modal-card` 原生 CSS 排版（修复原失效 Tailwind 类导致的底部按钮错位/高低不一、`export-modal-body` 未设内部滚动溢出及 `--text-sub` 缺失问题），分组呈现「统计日期区间（双列等宽）」「导出选项与自定义文件名」与「9 个标准化 Sheet（默认 3×3 紧凑标签矩阵，支持 `showExportSheetsDetail` 展开详述）」，底部统一 `36px` 按钮组并集成快捷周期胶囊、日期实时校验、`AbortController` 取消导出与非阻塞耗时提示。
+- **`src/projects/daily_report_25_26/services/api.js`**：`exportPeriodReportXlsx()` 在自定义 `filename` 未带 `.xlsx` 后缀时自动补全 `.xlsx`（`npm --prefix frontend run build` 1120 modules，30.26s 通过）。
+
 ## 2026-12-09 精简指标竞赛「参评单位总数」KPI 卡片移除副文案 (`HeatingCompetitionView.vue`)
 - **`src/projects/monthly_data_show/pages/HeatingCompetitionView.vue`**：移除 `tab=calculation` 与 `tab=overview` 中 `.calc-kpi-card.kpi-units` 下方的 `热电厂 2 家 · 供热/分厂 5 家` 副文案，保持卡片简洁（`npm --prefix frontend run build` 1120 modules，20.26s 通过）。
 

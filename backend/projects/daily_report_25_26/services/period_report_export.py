@@ -8,7 +8,7 @@
 3. 严格排除非白名单及用户指定剔除的 9 项指标、瞬时工况与服务中心级细分；
 4. 智能追溯同期值与上期值（支持整月自然月对标与非整月向前等长对标）；
 5. 整合调度主设备运行状态、自供暖季 11 月 1 日起的电力现货 15 分钟 96 点电价与北海/香海分时上网电量走势及调度日志/抢修记录；
-6. 生成标准 7 个 Sheet 的 XLSX 报表（含当月累计与月度计划对标、每日气温明细及自 11 月 1 日起历周精选指标趋势），支持直接下载与一键保存至【材料仓库】供 Agent 深度分析。
+6. 生成标准 9 个 Sheet 的 XLSX 报表（含 43 项全口径指标、当月累计与月度计划对标、每日气温明细、历周精选指标趋势、每日宽表及电力现货电厂分析），支持直接下载与一键保存至【材料仓库】供 Agent 深度分析。
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import openpyxl
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles import Alignment, Border, Font, NamedStyle, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -78,7 +78,7 @@ CONSOLIDATED_ZERO_KEYS = {
 }
 PERCENT_VALUE_KEYS = {"rate_overall_efficiency"}
 
-# 保留指标白名单（严格排除剔除项，指标名称忠实对齐系统定义，共 37 项）
+# 保留指标白名单（严格排除剔除项，指标名称忠实对齐系统定义，共 43 项）
 # 格式: (类别, 字段键, 中文名称, 单位, 是否计算计划分解测算值, 小数位数)
 METRICS_WHITELIST: List[Tuple[str, str, str, str, bool, int]] = [
     # 生产产销与耗用核心指标（均支持月计划值与期间计划分解测算）
@@ -90,11 +90,17 @@ METRICS_WHITELIST: List[Tuple[str, str, str, str, bool, int]] = [
     ("生产指标", "amount_industrial_commercial_heat_sales", "工商业售热量", "GJ", False, 2),
     ("生产指标", "consumption_std_coal", "标煤耗量", "吨", True, 2),
     ("生产指标", "consumption_amount_raw_coal", "原煤耗量", "吨", True, 2),
+    ("生产指标", "consumption_oil", "耗油量", "吨", True, 2),
     ("生产指标", "consumption_water", "耗水量", "吨", True, 2),
     ("生产指标", "consumption_total_network_fill_water", "热网补水量", "吨", False, 2),
     ("生产指标", "consumption_purchased_power", "耗电量", "万kWh", True, 2),
     ("生产指标", "consumption_outer_purchased_heat", "外购热量", "GJ", True, 2),
     ("生产指标", "consumption_station_heat", "站内耗热量", "GJ", True, 2),
+    ("生产指标", "consumption_acid", "耗酸量", "吨", True, 2),
+    ("生产指标", "consumption_alkali", "耗碱量", "吨", True, 2),
+    ("生产指标", "consumption_limestone_powder", "耗石灰石粉量", "吨", True, 2),
+    ("生产指标", "consumption_limestone", "耗石灰石量", "吨", True, 2),
+    ("生产指标", "consumption_ammonia_water", "耗氨水量", "吨", True, 2),
 
     # 经营指标（合并口径下内售热收入与内购热成本按内部抵消置 0，确保全口径收支利润守恒）
     ("经营指标", "eco_direct_income", "直接收入", "万元", False, 2),
@@ -226,50 +232,117 @@ def _calc_diff_and_rate(curr: Optional[float], base: Optional[float]) -> Tuple[O
     return diff, rate
 
 
-def _apply_styles_to_sheet(ws, title_text: str, header_row_idx: int = 2) -> None:
-    """为工作表统一应用工程级美观样式与冻结首行/表头。"""
-    # 颜色与字体定义
+_ALIGN_CENTER = Alignment(horizontal="center", vertical="center")
+_ALIGN_LEFT = Alignment(horizontal="left", vertical="center")
+_ALIGN_RIGHT = Alignment(horizontal="right", vertical="center")
+_ALIGN_LEFT_WRAP = Alignment(horizontal="left", vertical="center", wrap_text=True)
+
+
+class _StyleRegistry:
+    """按样式维度缓存并复用 NamedStyle，避免 openpyxl 逐格设置样式带来的重复哈希开销。"""
+
+    def __init__(
+        self,
+        wb: openpyxl.Workbook,
+        *,
+        data_font: Font,
+        bold_data_font: Font,
+        data_border: Border,
+        alt_fill: PatternFill,
+        summary_fill: PatternFill,
+    ) -> None:
+        self._wb = wb
+        self._fonts = {False: data_font, True: bold_data_font}
+        self._border = data_border
+        self._fills = {
+            "none": PatternFill(fill_type=None),
+            "alt": alt_fill,
+            "summary": summary_fill,
+        }
+        self._aligns = {
+            "center": _ALIGN_CENTER,
+            "left": _ALIGN_LEFT,
+            "right": _ALIGN_RIGHT,
+            "left_wrap": _ALIGN_LEFT_WRAP,
+        }
+        self._cache: Dict[Tuple[bool, str, str, str], str] = {}
+
+    def get(
+        self,
+        *,
+        bold: bool = False,
+        fill_kind: str = "none",
+        align: str = "right",
+        num_fmt: str = "General",
+    ) -> str:
+        key = (bold, fill_kind, align, num_fmt)
+        name = self._cache.get(key)
+        if name is None:
+            name = f"pr_s_{len(self._cache)}"
+            ns = NamedStyle(
+                name=name,
+                font=self._fonts[bold],
+                border=self._border,
+                fill=self._fills[fill_kind],
+                alignment=self._aligns[align],
+            )
+            if num_fmt != "General":
+                ns.number_format = num_fmt
+            self._wb.add_named_style(ns)
+            self._cache[key] = name
+        return name
+
+
+def _apply_styles_to_sheet(ws, title_text: str, header_row_idx: int = 2, enable_autofilter: bool = True) -> None:
+    """为工作表统一应用工程级美观样式、筛选器、列宽自适应与冻结首行/表头。"""
     header_fill = PatternFill(start_color="1F4E79", end_color="1F4E79", fill_type="solid")
     header_font = Font(name="Microsoft YaHei", size=10, bold=True, color="FFFFFF")
     title_font = Font(name="Microsoft YaHei", size=13, bold=True, color="1F4E79")
-    sub_font = Font(name="Microsoft YaHei", size=9, italic=True, color="595959")
-    
+    header_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
     thin_border_side = Side(border_style="thin", color="D9D9D9")
     cell_border = Border(left=thin_border_side, right=thin_border_side, top=thin_border_side, bottom=thin_border_side)
-    
-    # 标题行（若第 1 行为大标题）
+
     if header_row_idx > 1:
         ws.row_dimensions[1].height = 28
         cell_a1 = ws.cell(row=1, column=1)
         cell_a1.font = title_font
         cell_a1.alignment = Alignment(vertical="center")
 
-    # 表头行高度与样式
     ws.row_dimensions[header_row_idx].height = 24
     max_col = ws.max_column
     for col_idx in range(1, max_col + 1):
         cell = ws.cell(row=header_row_idx, column=col_idx)
         cell.fill = header_fill
         cell.font = header_font
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.alignment = header_align
         cell.border = cell_border
 
-    # 冻结表头下方
     ws.freeze_panes = ws.cell(row=header_row_idx + 1, column=1)
+    if enable_autofilter and max_col >= 1 and ws.max_row >= header_row_idx:
+        ws.auto_filter.ref = f"A{header_row_idx}:{get_column_letter(max_col)}{ws.max_row}"
 
-    # 自动列宽自适应
-    for col in ws.columns:
-        col_letter = get_column_letter(col[0].column)
+    # 列宽自适应（大表采样首尾行避免上万行全表测宽耗时，并限制单列最大宽度防止长文本撑爆）
+    max_row = ws.max_row
+    if max_row - header_row_idx > 400:
+        sample_rows = list(range(header_row_idx, min(max_row + 1, header_row_idx + 200))) + list(
+            range(max(header_row_idx + 200, max_row - 49), max_row + 1)
+        )
+    else:
+        sample_rows = list(range(header_row_idx, max_row + 1))
+
+    for col_idx in range(1, max_col + 1):
+        col_letter = get_column_letter(col_idx)
         max_len = 0
-        for cell in col:
-            if cell.row < header_row_idx:
+        for r_idx in sample_rows:
+            val = ws.cell(row=r_idx, column=col_idx).value
+            if val is None:
                 continue
-            val_str = str(cell.value or "")
-            # 中文字符长度折算
+            val_str = str(val)
             cell_len = sum(2 if ord(c) > 127 else 1 for c in val_str)
             if cell_len > max_len:
                 max_len = cell_len
-        ws.column_dimensions[col_letter].width = max(max_len + 3, 12)
+        ws.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 60)
 
 
 def compute_period_and_month_plans(
@@ -611,8 +684,11 @@ def compute_monthly_cumulative_data(
     m_cutoff: date = month_info["month_cutoff"]
     curr_vals, peer_vals = _query_subjects_metrics(engine, keys, m_start, m_cutoff, include_peer=True)
 
-    # 复用单月口径提取该月度计划值（含主城区与集团层级自动聚合）
-    single_month_plans, _ = compute_period_and_month_plans(db, m_start, m_cutoff)
+    # 复用单月口径提取该月度计划值（含主城区与集团层级自动聚合，Sheet 6 仅需月度计划无需期间动态分解）
+    try:
+        single_month_plans, _ = compute_period_and_month_plans(db, m_start, m_cutoff, include_period=False)
+    except TypeError:
+        single_month_plans, _ = compute_period_and_month_plans(db, m_start, m_cutoff)
     mtd_weather = compute_period_weather(
         db, m_start, m_cutoff, get_peer_date(m_start), get_peer_date(m_cutoff),
         m_start, m_cutoff, False
@@ -666,39 +742,47 @@ def _style_metric_row(
     data_border: Border,
     alt_fill: PatternFill,
     summary_fill: PatternFill,
+    style_reg: Optional[_StyleRegistry] = None,
 ) -> None:
     """统一应用指标对比明细行的字体、底纹、边框、对齐与数字格式。"""
-    align_center = Alignment(horizontal="center", vertical="center")
-    align_left = Alignment(horizontal="left", vertical="center")
-    align_right = Alignment(horizontal="right", vertical="center")
+    fill_kind = "summary" if is_summary else ("alt" if row_idx % 2 == 1 else "none")
+    dec_fmt = "#,##0" if decimals == 0 else f"#,##0.{'0' * decimals}"
 
     for col_i in range(1, col_count + 1):
         cell = ws.cell(row=row_idx, column=col_i)
-        cell.font = bold_data_font if is_summary else data_font
-        cell.border = data_border
-        if is_summary:
-            cell.fill = summary_fill
-        elif row_idx % 2 == 1:
-            cell.fill = alt_fill
-
         if col_i in center_cols:
-            cell.alignment = align_center
+            align = "center"
+            num_fmt = "General"
         elif col_i in left_cols:
-            cell.alignment = align_left
+            align = "left"
+            num_fmt = "General"
         else:
-            cell.alignment = align_right
+            align = "right"
             if cell.value is None:
-                continue
-            if col_i in signed_percent_cols:
-                cell.number_format = "+0.0%;-0.0%;0.0%"
+                num_fmt = "General"
+            elif col_i in signed_percent_cols:
+                num_fmt = "+0.0%;-0.0%;0.0%"
             elif col_i in percent_cols:
-                cell.number_format = "0.0%"
+                num_fmt = "0.0%"
             elif is_percent_metric:
-                cell.number_format = "+0.00%;-0.00%;0.00%" if col_i in diff_cols else "0.00%"
+                num_fmt = "+0.00%;-0.00%;0.00%" if col_i in diff_cols else "0.00%"
             elif col_i in int_cols:
-                cell.number_format = "#,##0"
+                num_fmt = "#,##0"
             else:
-                cell.number_format = "#,##0" if decimals == 0 else f"#,##0.{'0' * decimals}"
+                num_fmt = dec_fmt
+
+        if style_reg is not None:
+            cell.style = style_reg.get(bold=is_summary, fill_kind=fill_kind, align=align, num_fmt=num_fmt)
+        else:
+            cell.font = bold_data_font if is_summary else data_font
+            cell.border = data_border
+            if is_summary:
+                cell.fill = summary_fill
+            elif row_idx % 2 == 1:
+                cell.fill = alt_fill
+            cell.alignment = _ALIGN_CENTER if align == "center" else (_ALIGN_LEFT if align == "left" else _ALIGN_RIGHT)
+            if num_fmt != "General":
+                cell.number_format = num_fmt
 
 
 def _write_daily_wide_sheet(
@@ -719,6 +803,7 @@ def _write_daily_wide_sheet(
     data_border: Border,
     alt_fill: PatternFill,
     summary_fill: PatternFill,
+    style_reg: Optional[_StyleRegistry] = None,
 ) -> None:
     """生成 Sheet 8：本期、同期、上期每日 × 全 10 家主体全量指标宽表。"""
     ws8 = wb.create_sheet(title="每日分主体指标宽表")
@@ -742,9 +827,6 @@ def _write_daily_wide_sheet(
     if has_prev and prev_start and prev_end:
         side_specs.append(("上期", prev_start, prev_end))
 
-    align_center = Alignment(horizontal="center", vertical="center")
-    align_left = Alignment(horizontal="left", vertical="center")
-    align_right = Alignment(horizontal="right", vertical="center")
     metric_formats = [
         "0.00%" if k in PERCENT_VALUE_KEYS else ("#,##0" if dec == 0 else f"#,##0.{'0' * dec}")
         for _, k, _, _, _, dec in METRICS_WHITELIST
@@ -770,6 +852,7 @@ def _write_daily_wide_sheet(
             for comp_code, comp_cn in SUBJECTS:
                 is_summary = comp_code in ("Group", "ZhuChengQu")
                 is_group = comp_code == "Group"
+                fill_kind = "summary" if is_summary else ("alt" if row_idx8 % 2 == 1 else "none")
                 row_data8: List[Any] = [
                     cur_day.isoformat(),
                     comp_code,
@@ -781,26 +864,35 @@ def _write_daily_wide_sheet(
                 ] + [day_vals.get((comp_code, k)) for k in keys]
 
                 ws8.append(row_data8)
-                for col_i in range(1, len(row_data8) + 1):
+                for col_i, val in enumerate(row_data8, start=1):
                     cell = ws8.cell(row=row_idx8, column=col_i)
-                    cell.font = bold_data_font if is_summary else data_font
-                    cell.border = data_border
-                    if is_summary:
-                        cell.fill = summary_fill
-                    elif row_idx8 % 2 == 1:
-                        cell.fill = alt_fill
-
                     if col_i in (1, 2):
-                        cell.alignment = align_center
+                        align = "center"
+                        num_fmt = "General"
                     elif col_i == 3:
-                        cell.alignment = align_left
+                        align = "left"
+                        num_fmt = "General"
                     else:
-                        cell.alignment = align_right
-                        if cell.value is not None:
-                            if col_i <= 7:
-                                cell.number_format = "0.00"
-                            else:
-                                cell.number_format = metric_formats[col_i - 8]
+                        align = "right"
+                        if val is None:
+                            num_fmt = "General"
+                        elif col_i <= 7:
+                            num_fmt = "0.00"
+                        else:
+                            num_fmt = metric_formats[col_i - 8]
+
+                    if style_reg is not None:
+                        cell.style = style_reg.get(bold=is_summary, fill_kind=fill_kind, align=align, num_fmt=num_fmt)
+                    else:
+                        cell.font = bold_data_font if is_summary else data_font
+                        cell.border = data_border
+                        if is_summary:
+                            cell.fill = summary_fill
+                        elif row_idx8 % 2 == 1:
+                            cell.fill = alt_fill
+                        cell.alignment = _ALIGN_CENTER if align == "center" else (_ALIGN_LEFT if align == "left" else _ALIGN_RIGHT)
+                        if num_fmt != "General":
+                            cell.number_format = num_fmt
                 row_idx8 += 1
 
             cur_day += timedelta(days=1)
@@ -820,6 +912,7 @@ def _write_spot_plant_analysis_sheet(
     data_border: Border,
     alt_fill: PatternFill,
     summary_fill: PatternFill,
+    style_reg: Optional[_StyleRegistry] = None,
 ) -> None:
     """生成 Sheet 9：电力现货电厂数据分析（两厂结算汇总与波形相关性 + 单价区间分布 + 自 11 月 1 日逐日趋势）。"""
     ws9 = wb.create_sheet(title="电力现货电厂分析")
@@ -902,17 +995,24 @@ def _write_spot_plant_analysis_sheet(
         ]
         for ci, val in enumerate(mkt_row, start=1):
             cell = ws9.cell(row=cur_row, column=ci, value=val)
-            cell.font = bold_data_font
-            cell.fill = summary_fill
-            cell.border = data_border
-            cell.alignment = align_center if ci <= 2 else align_right
-            if val is not None and ci > 2:
-                if ci in (3, 4, 5, 13, 15):
-                    cell.number_format = "#,##0"
-                elif ci in (14, 16):
-                    cell.number_format = "0.0%"
-                else:
-                    cell.number_format = "#,##0.00"
+            align = "center" if ci <= 2 else "right"
+            if val is None or ci <= 2:
+                num_fmt = "General"
+            elif ci in (3, 4, 5, 13, 15):
+                num_fmt = "#,##0"
+            elif ci in (14, 16):
+                num_fmt = "0.0%"
+            else:
+                num_fmt = "#,##0.00"
+            if style_reg is not None:
+                cell.style = style_reg.get(bold=True, fill_kind="summary", align=align, num_fmt=num_fmt)
+            else:
+                cell.font = bold_data_font
+                cell.fill = summary_fill
+                cell.border = data_border
+                cell.alignment = align_center if ci <= 2 else align_right
+                if num_fmt != "General":
+                    cell.number_format = num_fmt
         cur_row += 1
 
         # 北海热电厂 & 香海热电厂行
@@ -927,24 +1027,32 @@ def _write_spot_plant_analysis_sheet(
                 p["avg_da_spot_price"], p["avg_da_price_diff"],
                 p["corr_da_intraday"], p["corr_da_global"], p["corr_rt_intraday"], p["corr_rt_global"],
             ]
+            fill_kind = "alt" if cur_row % 2 == 1 else "none"
             for ci, val in enumerate(p_row, start=1):
                 cell = ws9.cell(row=cur_row, column=ci, value=val)
-                cell.font = data_font
-                if cur_row % 2 == 1:
-                    cell.fill = alt_fill
-                cell.border = data_border
-                cell.alignment = align_center if ci <= 2 else align_right
-                if val is not None and ci > 2:
-                    if ci in (3, 4, 5):
-                        cell.number_format = "#,##0"
-                    elif ci == 22:
-                        cell.number_format = "+0.00%;-0.00%;0.00%"
-                    elif ci in (18, 19, 20, 23, 24, 25):
-                        cell.number_format = "#,##0"
-                    elif ci >= 28:
-                        cell.number_format = "+0.00;-0.00;0.00"
-                    else:
-                        cell.number_format = "#,##0.00"
+                align = "center" if ci <= 2 else "right"
+                if val is None or ci <= 2:
+                    num_fmt = "General"
+                elif ci in (3, 4, 5):
+                    num_fmt = "#,##0"
+                elif ci == 22:
+                    num_fmt = "+0.00%;-0.00%;0.00%"
+                elif ci in (18, 19, 20, 23, 24, 25):
+                    num_fmt = "#,##0"
+                elif ci >= 28:
+                    num_fmt = "+0.00;-0.00;0.00"
+                else:
+                    num_fmt = "#,##0.00"
+                if style_reg is not None:
+                    cell.style = style_reg.get(bold=False, fill_kind=fill_kind, align=align, num_fmt=num_fmt)
+                else:
+                    cell.font = data_font
+                    if cur_row % 2 == 1:
+                        cell.fill = alt_fill
+                    cell.border = data_border
+                    cell.alignment = align_center if ci <= 2 else align_right
+                    if num_fmt != "General":
+                        cell.number_format = num_fmt
             cur_row += 1
 
     # -------------------------------------------------------------------------
@@ -973,22 +1081,30 @@ def _write_spot_plant_analysis_sheet(
                         w_name, basis_cn, plant_cn, item["label"], item["name"],
                         item["sales"], item["sales_ratio"], item["point_count"], item["point_ratio"], item["avg_price"],
                     ]
+                    fill_kind = "summary" if is_total_plant else ("alt" if cur_row % 2 == 1 else "none")
                     for ci, val in enumerate(d_row, start=1):
                         cell = ws9.cell(row=cur_row, column=ci, value=val)
-                        cell.font = bold_data_font if is_total_plant else data_font
-                        cell.border = data_border
-                        if is_total_plant:
-                            cell.fill = summary_fill
-                        elif cur_row % 2 == 1:
-                            cell.fill = alt_fill
-                        cell.alignment = align_center if ci <= 5 else align_right
-                        if val is not None and ci > 5:
-                            if ci in (7, 9):
-                                cell.number_format = "0.0%"
-                            elif ci == 8:
-                                cell.number_format = "#,##0"
-                            else:
-                                cell.number_format = "#,##0.00"
+                        align = "center" if ci <= 5 else "right"
+                        if val is None or ci <= 5:
+                            num_fmt = "General"
+                        elif ci in (7, 9):
+                            num_fmt = "0.0%"
+                        elif ci == 8:
+                            num_fmt = "#,##0"
+                        else:
+                            num_fmt = "#,##0.00"
+                        if style_reg is not None:
+                            cell.style = style_reg.get(bold=is_total_plant, fill_kind=fill_kind, align=align, num_fmt=num_fmt)
+                        else:
+                            cell.font = bold_data_font if is_total_plant else data_font
+                            cell.border = data_border
+                            if is_total_plant:
+                                cell.fill = summary_fill
+                            elif cur_row % 2 == 1:
+                                cell.fill = alt_fill
+                            cell.alignment = align_center if ci <= 5 else align_right
+                            if num_fmt != "General":
+                                cell.number_format = num_fmt
                     cur_row += 1
 
     # -------------------------------------------------------------------------
@@ -1021,18 +1137,26 @@ def _write_spot_plant_analysis_sheet(
             xh["sales"], xh["spot_fee"], xh["contract_fee"], xh["revenue_fee"], xh["avg_spot_price"],
             d_item["total_sales"],
         ]
+        fill_kind = "alt" if cur_row % 2 == 1 else "none"
         for ci, val in enumerate(daily_row, start=1):
             cell = ws9.cell(row=cur_row, column=ci, value=val)
-            cell.font = data_font
-            cell.border = data_border
-            if cur_row % 2 == 1:
-                cell.fill = alt_fill
-            cell.alignment = align_center if ci <= 2 else align_right
-            if val is not None and ci > 2:
-                if ci in (10, 11, 13, 14, 15, 18, 19, 20):
-                    cell.number_format = "#,##0"
-                else:
-                    cell.number_format = "#,##0.00"
+            align = "center" if ci <= 2 else "right"
+            if val is None or ci <= 2:
+                num_fmt = "General"
+            elif ci in (10, 11, 13, 14, 15, 18, 19, 20):
+                num_fmt = "#,##0"
+            else:
+                num_fmt = "#,##0.00"
+            if style_reg is not None:
+                cell.style = style_reg.get(bold=False, fill_kind=fill_kind, align=align, num_fmt=num_fmt)
+            else:
+                cell.font = data_font
+                cell.border = data_border
+                if cur_row % 2 == 1:
+                    cell.fill = alt_fill
+                cell.alignment = align_center if ci <= 2 else align_right
+                if num_fmt != "General":
+                    cell.number_format = num_fmt
         cur_row += 1
 
     # 统一主标题与列宽自适应
@@ -1052,7 +1176,7 @@ def _write_spot_plant_analysis_sheet(
             cell_len = sum(2 if ord(ch) > 127 else 1 for ch in val_str)
             if cell_len > max_len:
                 max_len = cell_len
-        ws9.column_dimensions[col_letter].width = max(max_len + 3, 13)
+        ws9.column_dimensions[col_letter].width = min(max(max_len + 3, 13), 60)
 
 
 def generate_period_report_xlsx(
@@ -1085,6 +1209,14 @@ def generate_period_report_xlsx(
     data_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
     alt_fill = PatternFill(start_color="F9FAFB", end_color="F9FAFB", fill_type="solid")
     summary_fill = PatternFill(start_color="F0F4F8", end_color="F0F4F8", fill_type="solid")
+    style_reg = _StyleRegistry(
+        wb,
+        data_font=data_font,
+        bold_data_font=bold_data_font,
+        data_border=data_border,
+        alt_fill=alt_fill,
+        summary_fill=summary_fill,
+    )
 
     # 3. 提取业务数据（预加载供暖季至今及同期底表，极速批量计算本期、同期、上期与当月累计）
     engine = HeatingAnalysisEngine(db)
@@ -1212,6 +1344,7 @@ def generate_period_report_xlsx(
                 data_border=data_border,
                 alt_fill=alt_fill,
                 summary_fill=summary_fill,
+                style_reg=style_reg,
             )
             row_idx += 1
 
@@ -1243,17 +1376,9 @@ def generate_period_report_xlsx(
         ws1.append(w_data)
         for col_i in range(1, len(w_data) + 1):
             cell = ws1.cell(row=row_idx, column=col_i)
-            cell.font = bold_data_font
-            cell.border = data_border
-            cell.fill = summary_fill
-            if col_i in (1, 3, 4, 6):
-                cell.alignment = Alignment(horizontal="center", vertical="center")
-            elif col_i in (2, 5):
-                cell.alignment = Alignment(horizontal="left", vertical="center")
-            else:
-                cell.alignment = Alignment(horizontal="right", vertical="center")
-                if cell.value is not None and isinstance(cell.value, (int, float)):
-                    cell.number_format = "0.0"
+            align = "center" if col_i in (1, 3, 4, 6) else ("left" if col_i in (2, 5) else "right")
+            num_fmt = "0.0" if (align == "right" and cell.value is not None and isinstance(cell.value, (int, float))) else "General"
+            cell.style = style_reg.get(bold=True, fill_kind="summary", align=align, num_fmt=num_fmt)
         row_idx += 1
 
     _apply_styles_to_sheet(ws1, "指标对标全景总表", header_row_idx=2)
@@ -1310,13 +1435,11 @@ def generate_period_report_xlsx(
 
                 r_data = [b_date_str, unit, f_type, b_type, std_name, raw_name, st, src, "-", op_notes]
                 ws2.append(r_data)
+                fill_kind = "alt" if row_idx2 % 2 == 1 else "none"
                 for col_i in range(1, len(r_data) + 1):
                     cell = ws2.cell(row=row_idx2, column=col_i)
-                    cell.font = data_font
-                    cell.border = data_border
-                    if row_idx2 % 2 == 1:
-                        cell.fill = alt_fill
-                    cell.alignment = Alignment(horizontal="center" if col_i in (1, 3, 4, 7, 8, 9) else "left", vertical="center")
+                    align = "center" if col_i in (1, 3, 4, 7, 8, 9) else ("left_wrap" if col_i == 10 else "left")
+                    cell.style = style_reg.get(bold=False, fill_kind=fill_kind, align=align)
                 row_idx2 += 1
         else:
             # 当日无设备明细但有操作记录时的保底
@@ -1325,6 +1448,11 @@ def generate_period_report_xlsx(
                     continue
                 r_data = [b_date_str, ev.get("responsible_org") or "调度中心", "调度事项", "-", "-", "-", "正常", "log", ev.get("time") or "", ev.get("raw_description") or ""]
                 ws2.append(r_data)
+                fill_kind = "alt" if row_idx2 % 2 == 1 else "none"
+                for col_i in range(1, len(r_data) + 1):
+                    cell = ws2.cell(row=row_idx2, column=col_i)
+                    align = "center" if col_i in (1, 3, 4, 7, 8, 9) else ("left_wrap" if col_i == 10 else "left")
+                    cell.style = style_reg.get(bold=False, fill_kind=fill_kind, align=align)
                 row_idx2 += 1
 
     _apply_styles_to_sheet(ws2, "设备运行与开停机", header_row_idx=2)
@@ -1369,8 +1497,6 @@ def generate_period_report_xlsx(
     spot_rows = db.execute(spot_sql, {"start": spot_start.isoformat(), "end": end.isoformat()}).mappings().all()
     norm_spot_rows = [normalize_spot_row(dict(s_row)) for s_row in spot_rows]
 
-    align_center3 = Alignment(horizontal="center", vertical="center")
-    align_right3 = Alignment(horizontal="right", vertical="center")
     row_idx3 = 3
     for ns_row in norm_spot_rows:
         r_data = [
@@ -1386,18 +1512,12 @@ def generate_period_report_xlsx(
             ns_row["total_display_sales"],
         ]
         ws3.append(r_data)
-        for col_i in range(1, len(r_data) + 1):
+        fill_kind = "alt" if row_idx3 % 2 == 1 else "none"
+        for col_i, val in enumerate(r_data, start=1):
             cell = ws3.cell(row=row_idx3, column=col_i)
-            cell.font = data_font
-            cell.border = data_border
-            if row_idx3 % 2 == 1:
-                cell.fill = alt_fill
-            if col_i in (1, 2, 3):
-                cell.alignment = align_center3
-            else:
-                cell.alignment = align_right3
-                if cell.value is not None:
-                    cell.number_format = "#,##0.00"
+            align = "center" if col_i <= 3 else "right"
+            num_fmt = "#,##0.00" if (col_i > 3 and val is not None) else "General"
+            cell.style = style_reg.get(bold=False, fill_kind=fill_kind, align=align, num_fmt=num_fmt)
         row_idx3 += 1
 
     _apply_styles_to_sheet(ws3, "电力现货电价走势", header_row_idx=2)
@@ -1427,13 +1547,11 @@ def generate_period_report_xlsx(
 
             r_data = [b_date_str, tm, org, ev_type, pipe_or_dev, desc, time_range]
             ws4.append(r_data)
+            fill_kind = "alt" if row_idx4 % 2 == 1 else "none"
             for col_i in range(1, len(r_data) + 1):
                 cell = ws4.cell(row=row_idx4, column=col_i)
-                cell.font = data_font
-                cell.border = data_border
-                if row_idx4 % 2 == 1:
-                    cell.fill = alt_fill
-                cell.alignment = Alignment(horizontal="center" if col_i in (1, 2, 4) else "left", vertical="center")
+                align = "center" if col_i in (1, 2, 4) else ("left_wrap" if col_i == 6 else "left")
+                cell.style = style_reg.get(bold=False, fill_kind=fill_kind, align=align)
             row_idx4 += 1
 
     _apply_styles_to_sheet(ws4, "调度日志与抢修记录", header_row_idx=2)
@@ -1465,7 +1583,6 @@ def generate_period_report_xlsx(
         row["date"]: row
         for row in temperature_engine.compute_temperature_data(weather_peer_start, weather_peer_end)
     }
-    align_center5 = Alignment(horizontal="center", vertical="center")
     for offset in range(weather_total_days):
         day = weather_start + timedelta(days=offset)
         weather = daily_weather.get(day, {})
@@ -1474,13 +1591,11 @@ def generate_period_report_xlsx(
         peer_weather = peer_daily_weather.get(peer_day, {})
         ws5.append([day, weather.get("max_temp"), weather.get("min_temp"), weather.get("aver_temp"),
                     peer_day, peer_weather.get("max_temp"), peer_weather.get("min_temp"), peer_weather.get("aver_temp")])
-        for cell in ws5[ws5.max_row]:
-            cell.font = data_font
-            cell.border = data_border
-            cell.alignment = align_center5
-            cell.number_format = "yyyy-mm-dd" if cell.column in (1, 5) else "0.00"
-            if cell.row % 2 == 1:
-                cell.fill = alt_fill
+        row_i5 = ws5.max_row
+        fill_kind = "alt" if row_i5 % 2 == 1 else "none"
+        for cell in ws5[row_i5]:
+            num_fmt = "yyyy-mm-dd" if cell.column in (1, 5) else "0.00"
+            cell.style = style_reg.get(bold=False, fill_kind=fill_kind, align="center", num_fmt=num_fmt)
     _apply_styles_to_sheet(ws5, "每日气温明细", header_row_idx=2)
 
     # =========================================================================
@@ -1558,6 +1673,7 @@ def generate_period_report_xlsx(
                     data_border=data_border,
                     alt_fill=alt_fill,
                     summary_fill=summary_fill,
+                    style_reg=style_reg,
                 )
                 row_idx6 += 1
 
@@ -1593,6 +1709,7 @@ def generate_period_report_xlsx(
                 data_border=data_border,
                 alt_fill=alt_fill,
                 summary_fill=summary_fill,
+                style_reg=style_reg,
             )
             row_idx6 += 1
 
@@ -1688,6 +1805,7 @@ def generate_period_report_xlsx(
                 data_border=data_border,
                 alt_fill=alt_fill,
                 summary_fill=summary_fill,
+                style_reg=style_reg,
             )
             row_idx7 += 1
 
@@ -1719,6 +1837,7 @@ def generate_period_report_xlsx(
                     data_border=data_border,
                     alt_fill=alt_fill,
                     summary_fill=summary_fill,
+                    style_reg=style_reg,
                 )
                 row_idx7 += 1
 
@@ -1750,6 +1869,7 @@ def generate_period_report_xlsx(
         data_border=data_border,
         alt_fill=alt_fill,
         summary_fill=summary_fill,
+        style_reg=style_reg,
     )
 
     # =========================================================================
@@ -1766,6 +1886,7 @@ def generate_period_report_xlsx(
         data_border=data_border,
         alt_fill=alt_fill,
         summary_fill=summary_fill,
+        style_reg=style_reg,
     )
 
     # 保存至内存流

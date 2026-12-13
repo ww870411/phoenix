@@ -1,3 +1,9 @@
+## 2026-12-13 生产运行导出新增 6 项辅材燃油耗量指标并基于 NamedStyle 提速导出 (`period_report_export.py`, `period_report.py`, `test_period_report.py`)
+- **`projects/daily_report_25_26/services/period_report_export.py` & `api/period_report.py`**：
+  - `METRICS_WHITELIST` 由 37 项扩充至 **43 项**，在「生产指标」下新增 `consumption_oil`（耗油量）、`consumption_acid`（耗酸量）、`consumption_alkali`（耗碱量）、`consumption_limestone_powder`（耗石灰石粉量）、`consumption_limestone`（耗石灰石量）、`consumption_ammonia_water`（耗氨水量），单位 `吨`，支持计划对比与 10 家全口径汇总（覆盖 Sheet 1、Sheet 6、Sheet 8）。
+  - 新增 `_StyleRegistry` 基于 `openpyxl.styles.NamedStyle` 缓存复用字体/边框/底纹/对齐/数字格式；`compute_monthly_cumulative_data()` 传入 `include_period=False` 跳过 Sheet 6 冗余情景分解；`_apply_styles_to_sheet()` 启用 `auto_filter`、大表首尾采样测宽与最大列宽上限 `60`（实库 7 天导出由 23.77s 降至 4.34s）。
+- **`projects/daily_report_25_26/tests/test_period_report.py`**：扩展 `test_export_new_metrics_and_weekly_trend_sheet` 校验 6 项新增耗量指标输出（`19 passed`，另 2 项既有工作流目录环境测试因本地归档名差异失败）。
+
 ## 2026-12-09 指标竞赛 Excel 导出支持按 `include_yoy_actual` 开关动态加入「同期完成值」列 (`workspace.py`, `competition_export_service.py`, `test_competition_export.py`)
 - **`projects/monthly_data_show/api/workspace.py`**：`ExportCompetitionExcelRequest` 新增 `include_yoy_actual: bool = False`。
 - **`projects/monthly_data_show/services/competition_export_service.py`**：`generate_competition_excel()` 与 `_build_detail_sheet()` 支持在 `include_yoy_actual=True` 时于《计算过程明细》F 列（实际完成值）右侧插入 G 列「同期完成值」（无数据项输出 `-`，投诉率保留 4 位小数格式），并以 `col_offset` 动态顺延后续列、`indicator_coord_map` 与单位小计汇总公式列（`J -> K`），确保《指标得分矩阵》跨表联动公式准确无误。

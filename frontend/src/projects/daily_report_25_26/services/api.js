@@ -403,7 +403,7 @@ export async function exportPeriodReportXlsx({ start, end, include_prev = true, 
     const downloadUrl = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = downloadUrl
-    let outFilename = filename
+    let outFilename = filename ? (filename.toLowerCase().endsWith('.xlsx') ? filename : `${filename}.xlsx`) : ''
     if (!outFilename) {
       const disposition = response.headers.get('content-disposition') || ''
       const match = disposition.match(/filename\*=utf-8''([^;]+)/i) || disposition.match(/filename="?([^";]+)"?/i)

@@ -1,5 +1,23 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-13 优化生产运行汇报「导出数据 (XLSX)」默认日期、新增 6 项辅材燃油耗量指标与导出性能 (`PeriodReportView.vue`, `api.js`, `period_report_export.py`, `period_report.py`, `test_period_report.py`)
+- **缘由**：
+  1. 原页面及导出弹窗默认取 `latestDate` 回溯 8 天（9 天区间）且未接入全局业务日期 `set_biz_date`，点击「导出数据 (XLSX)」时未能默认选中以业务日期为结尾的 7 天区间（如 `12.6–12.12`）；
+  2. 《指标对标全景总表》（及同源 `METRICS_WHITELIST` 工作表）缺少各口径「耗油量」「耗酸量」「耗碱量」「耗石灰石粉量」「耗石灰石量」「耗氨水量」6 项指标；
+  3. 原导出因 `openpyxl` 逐单元格重复赋值字体/边框/底纹/对齐引发大量样式哈希、列宽遍历数万行及 Sheet 6 重复触发动态情景分解，实测 7 天实库导出耗时约 23.77s，且弹窗缺少快捷区间、自定义文件名、取消请求与非阻塞提示。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/PeriodReportView.vue` & `services/api.js`：
+    1. 接入 `getDashboardBizDate('daily_report_25_26')` 获取 `set_biz_date`（`systemBizDate`），`onMounted` 初始及 `openExportXlsxModal()` 均改为按最新业务日期回溯 6 天形成精确 7 天区间（如 `2026-12-12` → `2026-12-06 ~ 2026-12-12`），打开弹窗时并异步刷新最新 `set_biz_date`。
+    2. 重构导出弹窗（`.export-modal-card`）结构与原生 CSS 排版：修复原弹窗使用项目未引入的 Tailwind 工具类（`.flex/.justify-between/.gap-2`）导致底部按钮错位与高度不一致、`.export-modal-body` 缺少内部滚动导致长列表溢出及 `--text-sub` 未定义变量的问题；将弹窗拆分为「📅 统计日期区间（双列等宽网格）」「⚙️ 导出选项与命名」「📋 9 个标准化 Sheet（默认 3×3 紧凑标签矩阵，支持展开详细说明 `showExportSheetsDetail`）」三大分组卡片，底部按钮统一 `36px` 高度（含 `AbortController` 中断导出、非阻塞耗时提示与响应式适配）；`api.js` 自动补全 `.xlsx` 后缀。
+  - `backend/projects/daily_report_25_26/services/period_report_export.py` & `api/period_report.py`：
+    1. `METRICS_WHITELIST` 扩充至 **43 项**，在「生产指标」下新增 `consumption_oil`（耗油量）、`consumption_acid`（耗酸量）、`consumption_alkali`（耗碱量）、`consumption_limestone_powder`（耗石灰石粉量）、`consumption_limestone`（耗石灰石量）、`consumption_ammonia_water`（耗氨水量）（单位 `吨`，支持计划对比与 10 家全口径汇总，同步作用于 Sheet 1、Sheet 6、Sheet 8）。
+    2. 新增 `_StyleRegistry` 基于 `NamedStyle` 缓存复用组合样式（覆盖 Sheet 1–9），`compute_monthly_cumulative_data()` 调用 `compute_period_and_month_plans(..., include_period=False)` 跳过 Sheet 6 冗余的逐日情景分解计算，`_apply_styles_to_sheet()` 对超 400 行工作表采用首尾采样测宽、限制最大列宽为 60 并开启 `auto_filter`（Sheet 2/4 调度描述列启用自动换行并补齐无设备保底行样式）。
+  - `backend/projects/daily_report_25_26/tests/test_period_report.py`：扩展 `test_export_new_metrics_and_weekly_trend_sheet`，校验 6 项新增耗量指标覆盖 Sheet 1 全部 10 家主体与 Sheet 8 宽表表头。
+- **验证**：
+  - 实库 benchmark（`2026-12-06 ~ 2026-12-12`，`include_prev=True`）：导出耗时由 **23.77s** 降至 **4.34s**，6 项新指标在 `Group` 等口径本期/计划/当月累计/同期数据正常输出；
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_period_report.py -k "not test_display_config_and_space_transfer and not test_workflow_management_endpoints" -v`：**19 passed**（另外 2 项工作流目录本地归档名差异测试为既有环境项）；
+  - `npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 29.30s**（0 错误）。
+
 ## 2026-12-09 精简竞赛「参评单位总数」KPI 卡片去除“热电厂 2 家 · 供热/分厂 5 家”副文案 (`HeatingCompetitionView.vue`)
 - **缘由**：按用户需求，移除指标评分测算台（及结果总览对应卡片组）中「参评单位总数」卡片下方多余的 `热电厂 2 家 · 供热/分厂 5 家` 副文案。
 - **改动点**：
