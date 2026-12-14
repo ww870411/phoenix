@@ -3010,11 +3010,16 @@ async def query_sheet(
             # DB 查询
             session = SessionLocal()
             try:
+                from backend.services.heating_metrics.unit_scope import NORTH_THREE_SET, resolve_scope_policy
+                target_coal_date = _parse_date_value(biz_date)
+                skip_coal_north_three = resolve_scope_policy(PROJECT_KEY).should_skip_entry_and_workflow(target_coal_date)
                 q = session.query(CoalInventoryData).filter(
                     CoalInventoryData.date == _parse_date_value(biz_date)
                 )
                 if company:
                     q = q.filter(CoalInventoryData.company == company)
+                if skip_coal_north_three:
+                    q = q.filter(CoalInventoryData.company.notin_(tuple(NORTH_THREE_SET)))
                 rows_db: List[CoalInventoryData] = q.all()
 
                 # 组装 (公司, 煤种) → 行缓冲
@@ -3071,6 +3076,11 @@ async def query_sheet(
 
                 # 若无任何查询结果，则返回模板行而非空数组；否则严格按模板行顺序回填
                 rows_raw = _extract_list(tpl_payload, ROW_KEYS) or []
+                if skip_coal_north_three:
+                    rows_raw = [
+                        r for r in rows_raw
+                        if not _is_north_three_coal_row(r, dict_bundle.get("company_dict", {}))
+                    ]
                 if row_map:
                     ordered_rows: List[List[Any]] = []
                     for tmpl_row in rows_raw:

@@ -1,10 +1,10 @@
 {
-  "last_attempt_time": "2026-12-14 14:00:07",
+  "last_attempt_time": "2026-12-14 16:00:11",
   "last_attempt_status": "SUCCESS",
-  "last_attempt_trigger": "定时自动 (14:00)",
+  "last_attempt_trigger": "定时自动 (16:00)",
   "last_attempt_message": "气温获取并入库成功：共拉取 240 小时，写入 240 条、覆盖 240 条（日期范围：2026-12-11 ~ 2026-12-20）。",
-  "last_success_time": "2026-12-14 14:00:07",
-  "last_success_trigger": "定时自动 (14:00)",
+  "last_success_time": "2026-12-14 16:00:11",
+  "last_success_trigger": "定时自动 (16:00)",
   "last_success_message": "气温获取并入库成功：共拉取 240 小时，写入 240 条、覆盖 240 条（日期范围：2026-12-11 ~ 2026-12-20）。",
   "last_success_summary": {
     "total_hours": 240,
@@ -30,9 +30,37 @@
   "last_failure_message": "气温获取或入库失败：请求 Open-Meteo 失败: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1011)",
   "executed_slots_date": "2026-12-14",
   "executed_slots_today": {
-    "14:00": "2026-12-14 14:00:06"
+    "14:00": "2026-12-14 14:00:06",
+    "16:00": "2026-12-14 16:00:08"
   },
   "history": [
+    {
+      "time": "2026-12-14 16:00:11",
+      "status": "SUCCESS",
+      "trigger": "auto",
+      "trigger_label": "定时自动 (16:00)",
+      "scheduled_slot": "16:00",
+      "message": "气温获取并入库成功：共拉取 240 小时，写入 240 条、覆盖 240 条（日期范围：2026-12-11 ~ 2026-12-20）。",
+      "summary": {
+        "total_hours": 240,
+        "inserted": 240,
+        "replaced": 240,
+        "start": "2026-12-11T00:00:00+08:00",
+        "end": "2026-12-20T23:00:00+08:00",
+        "dates": [
+          "2026-12-11",
+          "2026-12-12",
+          "2026-12-13",
+          "2026-12-14",
+          "2026-12-15",
+          "2026-12-16",
+          "2026-12-17",
+          "2026-12-18",
+          "2026-12-19",
+          "2026-12-20"
+        ]
+      }
+    },
     {
       "time": "2026-12-14 14:00:07",
       "status": "SUCCESS",
@@ -747,33 +775,6 @@
       "scheduled_slot": "10:00",
       "message": "气温获取或入库失败：请求 Open-Meteo 失败: _ssl.c:994: The handshake operation timed out",
       "summary": null
-    },
-    {
-      "time": "2026-11-23 16:00:15",
-      "status": "SUCCESS",
-      "trigger": "auto",
-      "trigger_label": "定时自动 (16:00)",
-      "scheduled_slot": "16:00",
-      "message": "气温获取并入库成功：共拉取 240 小时，写入 240 条、覆盖 240 条（日期范围：2026-11-20 ~ 2026-11-29）。",
-      "summary": {
-        "total_hours": 240,
-        "inserted": 240,
-        "replaced": 240,
-        "start": "2026-11-20T00:00:00+08:00",
-        "end": "2026-11-29T23:00:00+08:00",
-        "dates": [
-          "2026-11-20",
-          "2026-11-21",
-          "2026-11-22",
-          "2026-11-23",
-          "2026-11-24",
-          "2026-11-25",
-          "2026-11-26",
-          "2026-11-27",
-          "2026-11-28",
-          "2026-11-29"
-        ]
-      }
     }
   ]
 }

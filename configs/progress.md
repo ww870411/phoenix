@@ -23,9 +23,13 @@
     - 新增 `backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py`（6 项单测）；更新 `test_daily_brief.py`、`test_daily_brief_drivers.py`、`test_dynamic_plan_actuals.py` 适配防漏报解除；修复 `analysis_engine.py` 中 `compute_beihai_sub_analysis` 缓存片段残留与 `monthly_coal_progress.py` 供暖季前 `expected == 0` 边界。
   - **2026-12-14 补充修正（可比模式数据看板「投诉量分项」移除北部三家）**：
     - `backend/services/dashboard_expression.py`：`_strip_north_three_from_dashboard()` 原精确匹配 `"6.当日省市平台服务投诉量"` 未能命中配置文件中的 `"6.当日省市平台投诉量"`；现改为按板块编号前缀（`2/4/5/6/7/11`）及关键词匹配，确保可比模式下 Section 6（`当日省市平台投诉量` / `当日净投诉量` 本期及同期）一并移除北部三家单位；同步在 `test_unit_scope_modes.py` 中补充 `6.当日省市平台投诉量` 真实键名用例。
+  - **2026-12-14 补充修正（停报/可比模式「售电公司 12.煤炭库存表」镜像查询过滤北部三家）**：
+    - `backend/projects/daily_report_25_26/api/legacy_full.py`：`query_sheet()` 处理 `crosstab` 煤炭库存模板时原直接返回全量 6 家模板行与库内记录，导致前端打开 `Coal_inventory_Sheet` 先请求 `/template` 再执行 `/query` 镜像回填时把已过滤为 3 家的网格重新覆盖回 6 家；现同步接入 `resolve_scope_policy(PROJECT_KEY).should_skip_entry_and_workflow(target_coal_date)`，当 `biz_date >= T`（停报或可比模式）时过滤 `CoalInventoryData` 与模板行中的北部三家，同时保留 `< T` 历史日期完整 6 家查阅。
+    - `frontend/src/projects/daily_report_25_26/pages/DataEntryView.vue`：初始加载调用 `getTemplate()` 时采用 `preserveDate ? bizDate.value : undefined` 传参（初始阶段由后端权威 `current_biz_date` 判定，手动切换日期时传入目标 `bizDate.value`）。
+    - `backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py`：`test_workflow_coal_sheet_and_display_filtering` 补充 `get_sheet_template` 与 `query_sheet` 在 `>= T`（3 家）及 `< T`（6 家）的对照断言。
 - **验证**：
-  - `python -m pytest backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py -vv`：**6 passed**（专项覆盖三态模式、Section 6 真实键名剥离、分母原则、煤耗计划与填报审批截断）；
-  - `npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 23.62s**（0 错误）。
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py -vv`：**6 passed**（专项覆盖三态模式、Section 6 真实键名剥离、煤炭库存表模板与镜像查询过滤、分母原则、煤耗计划与填报审批截断）；
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**✓ 1120 modules transformed，built in 26.95s**（0 错误）。
 
 ## 2026-12-13 优化生产运行汇报「导出数据 (XLSX)」默认日期、新增 6 项辅材燃油耗量指标与导出性能 (`PeriodReportView.vue`, `api.js`, `period_report_export.py`, `period_report.py`, `test_period_report.py`)
 - **缘由**：

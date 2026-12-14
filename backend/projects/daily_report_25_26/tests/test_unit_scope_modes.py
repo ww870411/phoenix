@@ -373,3 +373,49 @@ def test_workflow_coal_sheet_and_display_filtering():
     assert len(rendered['columns']) == 4
     assert all('金州热电' not in col for col in rendered['columns'])
     assert rendered['数据'] == [['发电量', '万kWh', 10.0, 30.0]]
+
+    # 校验煤炭库存表模板与镜像查询在 >=T 仅保留3家、切回 <T 时保留全部6家
+    coal_tpl = {
+        '单位标识': 'ShouDian',
+        '表名': '12.煤炭库存表',
+        '类型': 'crosstab',
+        '列名': ['单位', '煤种', '计量单位', '在途煤炭', '港口存煤', '厂内存煤', '备注'],
+        '数据': [
+            ['北海热电厂', '烟煤', '吨', '', '', '', ''],
+            ['香海热电厂', '烟煤', '吨', '', '', '', ''],
+            ['金州热电', '烟煤', '吨', '', '', '', ''],
+            ['北方热电', '烟煤', '吨', '', '', '', ''],
+            ['金普热电', '烟煤', '吨', '', '', '', ''],
+            ['庄河环海', '烟煤', '吨', '', '', '', ''],
+        ],
+        '单位字典': {'BeiHai': '北海热电厂', 'XiangHai': '香海热电厂', 'JinZhou': '金州热电', 'BeiFang': '北方热电', 'JinPu': '金普热电', 'ZhuangHe': '庄河环海'},
+    }
+    with patch.object(legacy_full, '_locate_sheet_payload', return_value=(coal_tpl, None, False)), \
+         patch('backend.services.heating_metrics.unit_scope.resolve_scope_policy', return_value=stop_policy):
+        resp_after = legacy_full.get_sheet_template(sheet_key='Coal_inventory_Sheet', config=None, biz_date=date(2026, 12, 16))
+        resp_before = legacy_full.get_sheet_template(sheet_key='Coal_inventory_Sheet', config=None, biz_date=date(2026, 12, 15))
+        import asyncio, json as _json
+        after_rows = _json.loads(resp_after.body)['rows']
+        before_rows = _json.loads(resp_before.body)['rows']
+        assert [r[0] for r in after_rows] == ['北海热电厂', '香海热电厂', '庄河环海']
+        assert len(before_rows) == 6
+
+        # 镜像查询 query_sheet 同样应在 >=T 过滤北部三家，避免回填阶段覆盖回 6 家
+        def _run_coal_query(q_date_str):
+            fake_sess = MagicMock()
+            fake_q = fake_sess.query.return_value
+            fake_q.filter.return_value = fake_q
+            fake_q.all.return_value = []
+            async def _fake_json():
+                return {'project_key': 'daily_report_25_26', 'sheet_key': 'Coal_inventory_Sheet', 'biz_date': q_date_str}
+            fake_req = MagicMock()
+            fake_req.json = _fake_json
+            fake_req.url.path = '/data_entry/sheets/Coal_inventory_Sheet/query'
+            fake_req.url.query = ''
+            with patch.object(legacy_full, 'SessionLocal', return_value=fake_sess):
+                return asyncio.run(legacy_full.query_sheet(request=fake_req, sheet_key='Coal_inventory_Sheet', config=None))
+
+        q_after = _json.loads(_run_coal_query('2026-12-16').body)['rows']
+        q_before = _json.loads(_run_coal_query('2026-12-15').body)['rows']
+        assert [r[0] for r in q_after] == ['北海热电厂', '香海热电厂', '庄河环海']
+        assert len(q_before) == 6

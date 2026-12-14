@@ -2107,7 +2107,7 @@ async function loadTemplate(targetKey = null, { preserveDate = false } = {}) {
   isLoadingTemplate.value = true;
   try {
     linkageMap.value = new Map();
-    const rawTemplate = await getTemplate(projectKey, currentKey, { config: pageConfig.value, bizDate: bizDate.value });
+    const rawTemplate = await getTemplate(projectKey, currentKey, { config: pageConfig.value, bizDate: preserveDate ? bizDate.value : undefined });
     if (!isCurrent()) return false;
     if (!rawTemplate || rawTemplate.ok === false || !Array.isArray(rawTemplate.columns) || !rawTemplate.columns.length || !Array.isArray(rawTemplate.rows)) {
       throw new Error(rawTemplate?.message || '报表模板不完整');
