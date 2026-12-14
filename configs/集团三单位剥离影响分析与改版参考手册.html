@@ -1,0 +1,1030 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>生产日报平台改版影响说明书（业务友好版）</title>
+  <style>
+    :root {
+      --ink: #1e293b;
+      --ink-muted: #475569;
+      --ink-light: #64748b;
+      --border: #cbd5e1;
+      --border-soft: #e2e8f0;
+      --bg-desk: #eaedf2;
+      --bg-paper: #ffffff;
+      --blue: #1d4ed8;
+      --blue-bg: #eff6ff;
+      --blue-border: #bfdbfe;
+      --red: #b91c1c;
+      --red-bg: #fef2f2;
+      --red-border: #fca5a5;
+      --amber: #b45309;
+      --amber-bg: #fffbeb;
+      --amber-border: #fcd34d;
+      --green: #15803d;
+      --green-bg: #f0fdf4;
+      --green-border: #86efac;
+      --purple: #6d28d9;
+      --purple-bg: #f5f3ff;
+      --purple-border: #c4b5fd;
+      --sans: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+      --serif: "Source Han Serif SC", "Noto Serif SC", "SimSun", Georgia, serif;
+      --mono: "Cascadia Mono", "Consolas", monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-desk);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 9.8pt;
+      line-height: 1.65;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    /* 顶部屏幕操作栏（打印自动隐藏） */
+    .screen-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 24px;
+      background: #1e293b;
+      color: #f8fafc;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
+    }
+    .toolbar-title {
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+    .toolbar-sub {
+      font-size: 11.5px;
+      color: #cbd5e1;
+      margin-left: 10px;
+    }
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .toolbar-btn {
+      appearance: none;
+      border: 1px solid #475569;
+      background: #334155;
+      color: #ffffff;
+      padding: 6px 14px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .toolbar-btn:hover { background: #475569; }
+    .toolbar-btn.primary {
+      background: #2563eb;
+      border-color: #3b82f6;
+    }
+    .toolbar-btn.primary:hover { background: #1d4ed8; }
+
+    /* A4 纸张容器 */
+    .book-wrapper {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 0 40px;
+      gap: 18px;
+    }
+    .a4-page {
+      width: 210mm;
+      min-height: 297mm;
+      padding: 13mm 15mm 14mm 15mm;
+      background: var(--bg-paper);
+      box-shadow: 0 6px 24px rgba(15, 23, 42, 0.13);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* 页眉页脚 */
+    .running-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 1.5px solid #334155;
+      padding-bottom: 4px;
+      margin-bottom: 11px;
+      font-size: 8.2pt;
+      color: var(--ink-light);
+    }
+    .running-header .chapter-tag {
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .running-footer {
+      margin-top: auto;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-soft);
+      display: flex;
+      justify-content: space-between;
+      font-size: 7.8pt;
+      color: var(--ink-light);
+    }
+
+    /* 封面报头 */
+    .masthead {
+      border: 1.5px solid #cbd5e1;
+      border-top: 6px solid var(--blue);
+      border-radius: 4px;
+      padding: 14px 16px;
+      background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+      margin-bottom: 12px;
+    }
+    .masthead-kicker {
+      font-size: 8.2pt;
+      font-weight: 700;
+      color: var(--blue);
+      letter-spacing: 0.8px;
+      margin-bottom: 4px;
+    }
+    .masthead-title {
+      font-family: var(--serif);
+      font-size: 17.5pt;
+      font-weight: 800;
+      color: #0f172a;
+      margin: 0 0 6px 0;
+      line-height: 1.28;
+    }
+    .masthead-lead {
+      font-size: 9.5pt;
+      color: var(--ink-muted);
+      margin: 0 0 8px 0;
+    }
+    .masthead-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 18px;
+      padding-top: 7px;
+      border-top: 1px dashed var(--border);
+      font-size: 8.3pt;
+      color: var(--ink-muted);
+    }
+
+    /* 章节标题 */
+    .chapter-heading {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin: 0 0 10px 0;
+      padding-bottom: 5px;
+      border-bottom: 2px solid #1e293b;
+    }
+    .chapter-pill {
+      padding: 2px 9px;
+      border-radius: 4px;
+      font-size: 8.5pt;
+      font-weight: 700;
+      color: #ffffff;
+      background: #1e293b;
+    }
+    .chapter-pill.red { background: var(--red); }
+    .chapter-pill.amber { background: var(--amber); }
+    .chapter-pill.green { background: var(--green); }
+    .chapter-pill.purple { background: var(--purple); }
+    .chapter-title {
+      font-family: var(--serif);
+      font-size: 12.8pt;
+      font-weight: 700;
+      color: #0f172a;
+      margin: 0;
+    }
+
+    /* 摘要数字卡片 */
+    .summary-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .summary-box {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      background: #ffffff;
+    }
+    .summary-box.red { border-top: 4px solid var(--red); background: #fffafa; }
+    .summary-box.amber { border-top: 4px solid var(--amber); background: #fffdf5; }
+    .summary-box.green { border-top: 4px solid var(--green); background: #f8fef9; }
+    .summary-big {
+      font-size: 12.5pt;
+      font-weight: 800;
+      color: #0f172a;
+      margin-bottom: 2px;
+    }
+    .summary-desc {
+      font-size: 8.3pt;
+      color: var(--ink-muted);
+      line-height: 1.45;
+    }
+
+    /* 专题小块 */
+    .topic-card {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      margin-bottom: 11px;
+      background: #ffffff;
+      break-inside: avoid;
+      overflow: hidden;
+    }
+    .topic-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 12px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .topic-head-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .tag {
+      font-size: 7.8pt;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+    .tag-red { background: var(--red-bg); color: var(--red); border: 1px solid var(--red-border); }
+    .tag-amber { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber-border); }
+    .tag-green { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-border); }
+    .tag-blue { background: var(--blue-bg); color: var(--blue); border: 1px solid var(--blue-border); }
+    .tag-purple { background: var(--purple-bg); color: var(--purple); border: 1px solid var(--purple-border); }
+
+    .topic-title {
+      font-size: 10.8pt;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .topic-url-row {
+      padding: 5px 12px;
+      background: #f1f5f9;
+      border-bottom: 1px solid var(--border-soft);
+      font-size: 8.3pt;
+      color: var(--ink-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      align-items: center;
+    }
+    .url-box {
+      font-family: var(--mono);
+      font-size: 7.9pt;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 1px 6px;
+      color: #0f172a;
+      word-break: break-all;
+    }
+
+    /* 主文 + 右侧教参批注 */
+    .topic-body {
+      display: grid;
+      grid-template-columns: 1.42fr 1fr;
+    }
+    .topic-main {
+      padding: 9px 12px;
+      border-right: 1px dashed var(--border);
+    }
+    .topic-notes {
+      padding: 9px 11px;
+      background: #fafbfc;
+    }
+
+    .sub-head {
+      font-size: 8.8pt;
+      font-weight: 700;
+      color: #0f172a;
+      margin: 0 0 4px 0;
+    }
+    .topic-main p, .topic-notes p {
+      margin: 0 0 6px 0;
+      font-size: 9pt;
+    }
+    .topic-main ul {
+      margin: 2px 0 6px 0;
+      padding-left: 17px;
+      font-size: 8.9pt;
+    }
+    .topic-main li {
+      margin-bottom: 3px;
+    }
+
+    /* 直观画面模拟框 */
+    .mockup-box {
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+      background: #f8fafc;
+      padding: 6px 9px;
+      margin: 5px 0 4px;
+      font-size: 8.4pt;
+    }
+    .mockup-title {
+      font-size: 7.8pt;
+      font-weight: 700;
+      color: var(--ink-light);
+      margin-bottom: 3px;
+    }
+
+    /* 教参批注框 */
+    .note-box {
+      border-left: 3.5px solid var(--blue);
+      background: var(--blue-bg);
+      padding: 6px 9px;
+      border-radius: 0 4px 4px 0;
+      margin-bottom: 7px;
+      font-size: 8.5pt;
+    }
+    .note-box:last-child { margin-bottom: 0; }
+    .note-box.red { border-left-color: var(--red); background: var(--red-bg); }
+    .note-box.amber { border-left-color: var(--amber); background: var(--amber-bg); }
+    .note-box.green { border-left-color: var(--green); background: var(--green-bg); }
+    .note-box.purple { border-left-color: var(--purple); background: var(--purple-bg); }
+    .note-title {
+      font-weight: 700;
+      font-size: 8.6pt;
+      margin-bottom: 2px;
+      color: #0f172a;
+    }
+    .note-box.red .note-title { color: var(--red); }
+    .note-box.amber .note-title { color: var(--amber); }
+    .note-box.green .note-title { color: var(--green); }
+    .note-box.purple .note-title { color: var(--purple); }
+
+    /* 表格 */
+    table.ref-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 8.5pt;
+      margin: 6px 0 9px;
+    }
+    table.ref-table th, table.ref-table td {
+      border: 1px solid var(--border);
+      padding: 5px 7px;
+      text-align: left;
+      vertical-align: top;
+    }
+    table.ref-table th {
+      background: #f1f5f9;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    table.ref-table tr:nth-child(even) td {
+      background: #fafafa;
+    }
+
+    .example-math {
+      border: 1px solid var(--purple-border);
+      background: #faf8ff;
+      border-radius: 6px;
+      padding: 9px 12px;
+      margin: 7px 0;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 6px;
+    }
+    .col-card {
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 8px 10px;
+      background: #ffffff;
+      break-inside: avoid;
+    }
+
+    .hide-notes .topic-notes { display: none; }
+    .hide-notes .topic-body { grid-template-columns: 1fr; }
+    .hide-notes .topic-main { border-right: none; }
+
+    @page {
+      size: A4 portrait;
+      margin: 11mm 12mm 12mm 12mm;
+    }
+    @media print {
+      html, body { background: #ffffff !important; }
+      .screen-toolbar { display: none !important; }
+      .book-wrapper { padding: 0; gap: 0; display: block; }
+      .a4-page {
+        width: auto;
+        min-height: 0;
+        padding: 0;
+        box-shadow: none;
+        margin: 0;
+        page-break-after: always;
+        break-after: page;
+      }
+      .a4-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+      .topic-card, .col-card, .note-box, .example-math, table.ref-table tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="screen-toolbar">
+    <div>
+      <span class="toolbar-title">📘 生产日报平台改版影响说明书（A4 可打印 · 业务友好版）</span>
+      <span class="toolbar-sub">金州、北方、金普三家单位停报后，各页面到底会怎么样？</span>
+    </div>
+    <div class="toolbar-actions">
+      <button type="button" class="toolbar-btn" id="toggleBtn" onclick="toggleNotes()">隐藏右侧批注</button>
+      <button type="button" class="toolbar-btn primary" onclick="window.print()">🖨️ 打印 / 导出 A4 PDF</button>
+    </div>
+  </div>
+
+  <div class="book-wrapper" id="bookWrapper">
+
+    <!-- ==================== 第 1 页：一句话看懂全局影响 ==================== -->
+    <section class="a4-page">
+      <div class="running-header">
+        <span class="chapter-tag">第 1 章 · 全局影响一张表看懂</span>
+        <span>2026-2027 供暖期生产日报</span>
+      </div>
+
+      <div class="masthead">
+        <div class="masthead-kicker">改版评估参考手册 · 给项目负责人与业务决策者</div>
+        <h1 class="masthead-title">金州、北方、金普三家停报后，系统各页面会有什么反应？</h1>
+        <p class="masthead-lead">
+          假设明天起，<strong>金州热电、北方热电、金普热电</strong>因股权出售不再填报日报（数据库里的历史数据完全保留，不做删除）。
+          本手册用通俗方式逐一梳理：哪些页面会“卡住或变空白”，哪些页面表面正常但“算出来的数是错的”，以及最难的“同比口径”该怎么处理。
+        </p>
+        <div class="masthead-meta">
+          <span><strong>平台入口：</strong><code>http://localhost:5173/projects/daily_report_25_26/pages</code></span>
+          <span><strong>编制日期：</strong>2026-12-14</span>
+          <span><strong>保留单位：</strong>主城区3家（北海、香海、供热）+ 庄河环海 + 研究院 + 售电公司</span>
+        </div>
+      </div>
+
+      <div class="summary-strip">
+        <div class="summary-box red">
+          <div class="summary-big">🔴 4 个地方会直接断掉</div>
+          <div class="summary-desc">简报、标煤进度条、计划模型曲线会因为“检查不齐”而变成空白，首页审批也会卡在 6/9。</div>
+        </div>
+        <div class="summary-box amber">
+          <div class="summary-big">🟡 4 个地方会悄悄算错</div>
+          <div class="summary-desc">不报错，但系统会自动给这 3 家“白算暖收入和利润”，还会用 8 家的面积拉低全集团单耗。</div>
+        </div>
+        <div class="summary-box green">
+          <div class="summary-big">🟢 3 个板块完全安全</div>
+          <div class="summary-desc">主城区联合评价、电力现货市场、主城区调度信息，基本不涉及这 3 家，照常运行。</div>
+        </div>
+      </div>
+
+      <h2 class="chapter-heading">
+        <span class="chapter-pill">速查表</span>
+        <span class="chapter-title">受影响的功能页面与对应网址（URL）总览</span>
+      </h2>
+
+      <!-- 简明图解 -->
+      <div style="border:1px solid var(--border); border-radius:6px; padding:8px 10px; background:#fafcff; margin-bottom:8px;">
+        <svg viewBox="0 0 720 112" width="100%" height="98" xmlns="http://www.w3.org/2000/svg" style="display:block;">
+          <rect x="4" y="6" width="222" height="100" rx="6" fill="#eff6ff" stroke="#93c5fd" />
+          <text x="16" y="25" font-size="10.5" font-weight="bold" fill="#1d4ed8">留存集团核心（5 家 + 售电）</text>
+          <text x="16" y="45" font-size="9.5" fill="#1e293b">• 主城区：北海、香海、供热公司</text>
+          <text x="16" y="63" font-size="9.5" fill="#1e293b">• 其他：庄河环海、研究院</text>
+          <text x="16" y="81" font-size="9.5" fill="#475569">• 专项：售电公司（仅填煤炭库存）</text>
+          <text x="16" y="97" font-size="8.5" fill="#15803d">→ 主城区内部结构完全不受影响</text>
+
+          <rect x="242" y="6" width="196" height="100" rx="6" fill="#fef2f2" stroke="#fca5a5" stroke-dasharray="4 2" />
+          <text x="254" y="25" font-size="10.5" font-weight="bold" fill="#b91c1c">即将退出停报（3 家）</text>
+          <text x="254" y="46" font-size="9.8" fill="#7f1d1d" font-weight="bold">金州热电 · 北方热电 · 金普热电</text>
+          <text x="254" y="66" font-size="9" fill="#1e293b">1. 11月~今天的数据：保留在库里</text>
+          <text x="254" y="82" font-size="9" fill="#1e293b">2. 明天起：不再每天填报新数据</text>
+          <text x="254" y="98" font-size="8.5" fill="#b91c1c">→ 系统仍以为它们是集团成员</text>
+
+          <path d="M443 56 L462 56" stroke="#b91c1c" stroke-width="2.5" marker-end="url(#arr2)" />
+          <defs>
+            <marker id="arr2" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+              <path d="M0,0 L0,6 L7,3 z" fill="#b91c1c" />
+            </marker>
+          </defs>
+
+          <rect x="466" y="6" width="250" height="100" rx="6" fill="#fffbeb" stroke="#fcd34d" />
+          <text x="478" y="25" font-size="10.5" font-weight="bold" fill="#92400e">由此引发的 3 大矛盾</text>
+          <text x="478" y="45" font-size="9.2" fill="#1e293b">① 防漏报检查会“误以为它们漏报”，</text>
+          <text x="490" y="59" font-size="9.2" fill="#1e293b">直接把全集团数据拦成空白</text>
+          <text x="478" y="77" font-size="9.2" fill="#1e293b">② 看板不检查漏报，但会错算假利润</text>
+          <text x="478" y="95" font-size="9.2" fill="#1e293b">③ 明天 5 家去比去年 8 家，同比断崖</text>
+        </svg>
+      </div>
+
+      <table class="ref-table">
+        <thead>
+          <tr>
+            <th style="width:9%;">紧急度</th>
+            <th style="width:20%;">平台页面名称</th>
+            <th style="width:33%;">对应网址（接在 <code>http://localhost:5173</code> 后）</th>
+            <th style="width:38%;">停报后打开页面会看到什么？</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="tag tag-red">会变空</span></td>
+            <td><strong>每日简报</strong></td>
+            <td><code>/projects/daily_report_25_26/pages/daily_brief</code></td>
+            <td>集团全口径指标大面积显示 <code>—</code>（无数据），变动原因写不出来，挂出“3家未报”提示。</td>
+          </tr>
+          <tr>
+            <td><span class="tag tag-red">会失效</span></td>
+            <td><strong>标煤计划执行进度</strong></td>
+            <td>嵌在数据看板、每日简报、运行汇报中</td>
+            <td>“集团全口径”的完成率和剩余可用煤量变成空白，只显示“实际未齐备”。</td>
+          </tr>
+          <tr>
+            <td><span class="tag tag-red">会断线</span></td>
+            <td><strong>计划情景分解模型</strong></td>
+            <td><code>/projects/daily_report_25_26/pages/dynamic_plan</code></td>
+            <td>集团实际走势图在停报日直接断线；如果按月看，整个 12 月的集团柱子都会消失。</td>
+          </tr>
+          <tr>
+            <td><span class="tag tag-red">会卡住</span></td>
+            <td><strong>项目首页 &amp; 填报入口</strong></td>
+            <td><code>/projects/daily_report_25_26/pages</code><br><code>/projects/daily_report_25_26/pages/data_entry/sheets</code></td>
+            <td>首页审批进度永远卡在 <code>6/9</code>；填报列表里这 3 家永远标红“待填报”。</td>
+          </tr>
+          <tr>
+            <td><span class="tag tag-amber">会算错</span></td>
+            <td><strong>数据看板</strong></td>
+            <td><code>/projects/daily_report_25_26/pages/dashboard/dashboard</code></td>
+            <td>表面正常不报错，但每天会给这 3 家<strong>自动算出假暖收入和假利润</strong>，且拉低集团单耗。</td>
+          </tr>
+          <tr>
+            <td><span class="tag tag-amber">会算错</span></td>
+            <td><strong>全口径数据展示表</strong></td>
+            <td><code>/projects/daily_report_25_26/pages/data_show/display/Group_sum_show_Sheet</code></td>
+            <td>同上：3 家的煤耗/投诉是 0，但利润有假数；集团同比看起来大幅下跌。</td>
+          </tr>
+          <tr>
+            <td><span class="tag tag-amber">说错话</span></td>
+            <td><strong>生产运行汇报</strong></td>
+            <td><code>/projects/daily_report_25_26/pages/period_report</code></td>
+            <td>自动生成的汇报文字会错把“停报”当成“产量暴跌 100%”，末尾标煤表集团完成率空白。</td>
+          </tr>
+          <tr>
+            <td><span class="tag tag-amber">缺一半</span></td>
+            <td><strong>煤炭库存表（售电）</strong></td>
+            <td><code>/projects/daily_report_25_26/pages/data_entry/sheets/Coal_inventory_Sheet</code></td>
+            <td>可以正常提交剩下的 3 家，但系统总提示售电公司“只填了一半”。</td>
+          </tr>
+          <tr>
+            <td><span class="tag tag-green">不受影响</span></td>
+            <td><strong>联合评价 / 现货 / 调度</strong></td>
+            <td><code>/pages/joint_evaluation</code> 等（详见第 4 章）</td>
+            <td>只看主城区或北海香海，与这 3 家基本无关，可放心正常使用。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="running-footer">
+        <span>业务友好版 · 第 1 页</span>
+        <span>说明：本手册不改动现有程序，仅做改版前的沙盘推演</span>
+      </div>
+    </section>
+
+    <!-- ==================== 第 2 页：红色预警（简报 & 标煤进度） ==================== -->
+    <section class="a4-page">
+      <div class="running-header">
+        <span class="chapter-tag">第 2 章 · 一停报就会“变空白或卡住”的模块</span>
+        <span>专题 1 ~ 2</span>
+      </div>
+
+      <h2 class="chapter-heading">
+        <span class="chapter-pill red">红色预警</span>
+        <span class="chapter-title">有“防漏报检查”的页面，缺一天就会拦住集团数据</span>
+      </h2>
+
+      <!-- 专题 1 -->
+      <article class="topic-card">
+        <div class="topic-head">
+          <div class="topic-head-left">
+            <span class="tag tag-red">专题 1 · 整块变空白</span>
+            <span class="topic-title">每日简报（每日生产状况内参）</span>
+          </div>
+        </div>
+        <div class="topic-url-row">
+          <strong>对应网址：</strong>
+          <span class="url-box">http://localhost:5173/projects/daily_report_25_26/pages/daily_brief</span>
+        </div>
+        <div class="topic-body">
+          <div class="topic-main">
+            <div class="sub-head">👀 停报后打开页面会怎样？</div>
+            <ul>
+              <li><strong>集团全口径关键数字全变横杠 <code>—</code></strong>：页面顶部的当日摘要，以及集团的利润、煤耗、单耗、投诉等卡片，当日数字都会变成空白。</li>
+              <li><strong>走势图与连续趋势中断</strong>：本来会写“连续 5 天高于同期”，停报当天趋势链直接断开。</li>
+              <li><strong>“成本与收入变动原因”写不出来</strong>：简报会自动分析为什么今天利润多了或少了，一旦这 3 家没数，集团变动原因板块就会放弃计算。</li>
+              <li><strong>提示区报错</strong>：下方其他单位卡片中，金州、北方、金普会挂出“未填报或为空”的缺项提醒。</li>
+            </ul>
+            <div class="mockup-box">
+              <div class="mockup-title">📺 简报页面可能出现的真实尴尬画面</div>
+              集团全口径 · 可比煤价边际利润：<strong>— 万元</strong>（同比 —）<br/>
+              缺失原因提示：<em>“金州热电、北方热电、金普热电：缺少经营原始数据”</em>
+            </div>
+          </div>
+          <div class="topic-notes">
+            <div class="note-box red">
+              <div class="note-title">📖 为什么会这样？（大白话原理解析）</div>
+              <p>做简报时，程序里有一道<strong>“宁缺勿假”的防漏报门锁</strong>：只要这个供暖季你曾经报过数，系统就认定你是“在岗单位”。</p>
+              <p>只要少了一家没交卷，系统为了防止把“没交卷”误算成“0消耗”去汇报领导，就会直接锁死全集团的结果，宁可显示横杠也不乱报。</p>
+            </div>
+            <div class="note-box purple">
+              <div class="note-title">💡 怎么解决？</div>
+              <p>必须告诉系统“从哪一天起，这 3 家已经正式退群了”，让防漏报门锁从那天开始只检查剩下的 5 家。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 专题 2 -->
+      <article class="topic-card">
+        <div class="topic-head">
+          <div class="topic-head-left">
+            <span class="tag tag-red">专题 2 · 进度条失效</span>
+            <span class="topic-title">月度与供暖期标煤计划执行进度</span>
+          </div>
+        </div>
+        <div class="topic-url-row">
+          <strong>出现位置：</strong>
+          <span>① 数据看板里的“标煤计划进度”卡片</span>
+          <span>② 每日简报底部附表</span>
+          <span>③ 生产运行汇报最后一页</span>
+        </div>
+        <div class="topic-body">
+          <div class="topic-main">
+            <div class="sub-head">👀 停报后打开页面会怎样？</div>
+            <ul>
+              <li><strong>全集团标煤完成率直接消失</strong>：就算北海、香海、供热、庄河每天都准时填报煤耗，只要金州、北方、金普有 1 天没报，“集团全口径”这一行的<strong>完成百分比</strong>和<strong>本月每天还能烧多少吨煤</strong>，全部变成空白。</li>
+              <li><strong>状态栏提示“实际未齐备”</strong>：因为系统在等那 3 家的每天煤耗凑齐。</li>
+              <li><strong>还藏着一个计划数对不上的问题</strong>：就算强行把 3 家的实际烧煤量去掉，如果 12 月份、1 月份数据库里录的<strong>“集团月度标煤总计划”</strong>当初是按 8 家合起来编的，就会出现<strong>“5 家烧的煤 ÷ 8 家的计划额度”</strong>，完成率一定会偏低。</li>
+            </ul>
+            <div class="mockup-box">
+              <div class="mockup-title">📺 标煤进度表画面示意</div>
+              集团全口径 ｜ 月计划：XX 吨 ｜ 实际：— ｜ 完成率：<strong>—（实际未齐备）</strong>
+            </div>
+          </div>
+          <div class="topic-notes">
+            <div class="note-box amber">
+              <div class="note-title">⚠️ 业务上最容易忽视的连带问题</div>
+              <p>之前系统里的“研究院”因为不烧煤，我们专门让它跳过标煤考核；但金州、北方、金普是<strong>有煤耗指标的老主力</strong>。</p>
+              <p>如果它们退出后不再填报，<strong>12 月及以后几个月的“集团标煤月计划目标”本身要不要把它们那部分扣掉？</strong>这是需要业务/计划部门同步拍板的。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <div class="running-footer">
+        <span>业务友好版 · 第 2 页</span>
+        <span>总结：有“防漏报”的页面，哪怕只有一家不填，全集团都会被拦下来</span>
+      </div>
+    </section>
+
+    <!-- ==================== 第 3 页：红色预警（动态计划 & 填报审批） ==================== -->
+    <section class="a4-page">
+      <div class="running-header">
+        <span class="chapter-tag">第 2 章 · 一停报就会“变空白或卡住”的模块（续）</span>
+        <span>专题 3 ~ 4</span>
+      </div>
+
+      <!-- 专题 3 -->
+      <article class="topic-card">
+        <div class="topic-head">
+          <div class="topic-head-left">
+            <span class="tag tag-red">专题 3 · 整月柱子消失</span>
+            <span class="topic-title">计划情景分解模型（实际值对比图表）</span>
+          </div>
+        </div>
+        <div class="topic-url-row">
+          <strong>对应网址：</strong>
+          <span class="url-box">http://localhost:5173/projects/daily_report_25_26/pages/dynamic_plan</span>
+        </div>
+        <div class="topic-body">
+          <div class="topic-main">
+            <div class="sub-head">👀 停报后打开页面会怎样？</div>
+            <ul>
+              <li><strong>看“每天”走势图时</strong>：12 月前面几天还有集团实际曲线，到停报那天起，曲线突然断掉、后面全空。</li>
+              <li><strong>看“每个月”汇总柱状图时（影响更大！）</strong>：这个页面按“一整个月每天都必须报齐”来算月度实际值。哪怕 12 月 1 号到 15 号全报齐了，只要 16 号开始这 3 家停报，<strong>整个 12 月的集团实际柱子会直接消失变成空白</strong>！</li>
+              <li><strong>单位下拉框</strong>：下拉菜单里依然还会显示金州热电、北方热电、金普热电。</li>
+            </ul>
+          </div>
+          <div class="topic-notes">
+            <div class="note-box red">
+              <div class="note-title">📖 大白话解析：什么是“按月连坐”？</div>
+              <p>这个图表用的是和“每日简报”同一套防漏报检查。算 12 月月累计时，只要 12 月有<strong>哪怕 1 天</strong>少了一家，系统就认为整个 12 月的数凑不齐，干脆整月不画柱子。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 专题 4 -->
+      <article class="topic-card">
+        <div class="topic-head">
+          <div class="topic-head-left">
+            <span class="tag tag-red">专题 4 · 审批永远缺 3 家</span>
+            <span class="topic-title">项目首页“审批进度” &amp; 每日数据填报入口</span>
+          </div>
+        </div>
+        <div class="topic-url-row">
+          <strong>首页入口：</strong><span class="url-box">/projects/daily_report_25_26/pages</span>
+          <strong>填报列表：</strong><span class="url-box">/projects/daily_report_25_26/pages/data_entry/sheets</span>
+          <strong>审批列表：</strong><span class="url-box">/projects/daily_report_25_26/pages/data_approval/sheets</span>
+        </div>
+        <div class="topic-body">
+          <div class="topic-main">
+            <div class="sub-head">👀 停报后打开页面会怎样？</div>
+            <ul>
+              <li><strong>首页审批进度永远卡在 <code>已审批 6/9</code></strong>：每天打开项目首页，审批表里都会自动列出这 3 家，状态一直挂着黄色的“待审批”。</li>
+              <li><strong>确认过的好消息：不会卡死“发布日报”按钮</strong>。即使只有 6/9 通过审批，管理员依然能点击“发布日报”。</li>
+              <li><strong>填报页面卡片永远标红“待填报”</strong>：值班或汇总人员点进填报列表，每天都会看到这 3 家显示 <code>0/xx 项</code> 未填，容易误以为有人漏报。</li>
+              <li><strong>这 3 家原账号仍可登录</strong>：如果不停用它们的账号，对方理论上还能登录进来填数或改动过去已提交的数据。</li>
+            </ul>
+          </div>
+          <div class="topic-notes">
+            <div class="note-box amber">
+              <div class="note-title">💡 为什么不能直接从系统里把这 3 张表删掉？</div>
+              <p>系统填报列表和审批名单目前是绑在一起的。如果图省事直接把这 3 张填报表删掉，确实能马上变成 <code>6/6</code>，但以后你想点进填报页<strong>回头查看 12 月上旬它们填过的老表格</strong>时，系统就会打不开。</p>
+              <p><strong>正确做法：</strong>让界面“按日期隐藏”新日入口，同时停用这 3 家填报账号或改为只读。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <div class="running-footer">
+        <span>业务友好版 · 第 3 页</span>
+        <span>小提示：发布日报的按钮不会被 6/9 卡住，但页面上每天都会看着很别扭</span>
+      </div>
+    </section>
+
+    <!-- ==================== 第 4 页：黄色暗坑（不报错但悄悄算错） ==================== -->
+    <section class="a4-page">
+      <div class="running-header">
+        <span class="chapter-tag">第 3 章 · 表面不报错，但“悄悄算出假数”的页面</span>
+        <span>专题 5 ~ 7</span>
+      </div>
+
+      <h2 class="chapter-heading">
+        <span class="chapter-pill amber">黄色暗坑</span>
+        <span class="chapter-title">最危险的情况：页面看似正常，其实数字已经算歪了</span>
+      </h2>
+
+      <!-- 专题 5 -->
+      <article class="topic-card">
+        <div class="topic-head">
+          <div class="topic-head-left">
+            <span class="tag tag-amber">专题 5 · 最隐蔽的两个假数陷阱</span>
+            <span class="topic-name topic-title">数据看板 &amp; 全口径数据展示表</span>
+          </div>
+        </div>
+        <div class="topic-url-row">
+          <strong>数据看板：</strong><span class="url-box">/projects/daily_report_25_26/pages/dashboard/dashboard</span>
+          <strong>全口径表：</strong><span class="url-box">/projects/daily_report_25_26/pages/data_show/display/Group_sum_show_Sheet</span>
+        </div>
+        <div class="topic-body">
+          <div class="topic-main">
+            <div class="sub-head">👀 为什么说“不报错”反而更可怕？</div>
+            <p>看板和展示表<strong>没有</strong>防漏报拦截，停报后页面也能正常打开、点缓存也能顺利生成。但是它会默默算出 <strong>2 个完全错误的结果</strong>：</p>
+            <ul>
+              <li><strong>陷阱 ① 白给这 3 家每天算“假暖收入”和“假利润”！</strong>
+                <br>系统算“暖收入”的公式是：<code>常量表里的整季供暖总收入 ÷ 156天</code>，<strong>根本不看今天有没有填表！</strong>
+                <br>于是停报那天：金州、北方、金普的<strong>煤成本、电成本、水成本因为没填表变成了 0，但暖收入依然每天自动进账几十万</strong>！结果系统算出这 3 家当天“净赚大笔正利润”，还直接加进了全集团总利润里！
+              </li>
+              <li><strong>陷阱 ② 全集团单耗与万平米投诉率被“分母虚胖”拉低！</strong>
+                <br>算全集团“供暖热单耗、标煤单耗、万平米投诉量”时，分子只有 5 家在烧煤/产热/接投诉，但分母取的是常量表里 <strong>8 家合起来的供暖收费面积</strong>。分子少了 3 家、分母没少，算出来的集团单耗会莫名其妙地“突然变节能了”。
+              </li>
+              <li><strong>直观对比歪曲</strong>：看板上这 3 家的柱子会掉成 0（但边际利润柱子却是正的），集团全口径同比全部大幅负偏。</li>
+            </ul>
+          </div>
+          <div class="topic-notes">
+            <div class="note-box red">
+              <div class="note-title">⚠️ 千万别直接去常量页面把 3 家的面积和收入改成 0！</div>
+              <p>你可能会想：“那我去常量页面（<code>/pages/constant_data/sheets</code>）把这 3 家的收费面积和供暖总收入清零不就行了？”</p>
+              <p><strong>千万别这么做！</strong>因为常量表是管<strong>整个 26-27 供暖季</strong>的。你一旦改成了 0，明天去查<strong>11月或12月上旬</strong>的历史日报时，历史那几天的暖收入和单耗也会全部跟着变错！</p>
+            </div>
+            <div class="note-box purple">
+              <div class="note-title">💡 正确处理办法</div>
+              <p>必须由程序根据“退出生效日期”做判断：<strong>生效日之前</strong>依然用原常量算历史；<strong>生效日及之后</strong>不再给它们自动分摊暖收入、也不把它们的面积加进集团分母。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 专题 6 -->
+      <article class="topic-card">
+        <div class="topic-head">
+          <div class="topic-head-left">
+            <span class="tag tag-amber">专题 6 · 汇报结论闹笑话</span>
+            <span class="topic-title">生产运行汇报（自选周期生成材料）</span>
+          </div>
+        </div>
+        <div class="topic-url-row">
+          <strong>对应网址：</strong><span class="url-box">http://localhost:5173/projects/daily_report_25_26/pages/period_report</span>
+        </div>
+        <div class="topic-body">
+          <div class="topic-main">
+            <ul>
+              <li><strong>文字分析会写出误导人的结论</strong>：这个页面会自动写文字报告，规律是“挑出同比增减幅度最大的单位点名”。停报后这 3 家变成了 0，报告里就会严肃地写出一句：<em>“可比单位中，金州热电标煤耗量同比减少 100%”</em>。</li>
+              <li><strong>末尾标煤进度表集团栏空白</strong>：同样受到专题 2 的影响，集团完成率变空。</li>
+            </ul>
+          </div>
+          <div class="topic-notes">
+            <div class="note-box amber">
+              <div class="note-title">📖 教参批注</div>
+              <p>如果未来需要拉跨 12 月的汇报材料（比如 12 月全月总结），必须先明确这 3 家在文字汇报里到底还写不写。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 专题 7 -->
+      <article class="topic-card">
+        <div class="topic-head">
+          <div class="topic-head-left">
+            <span class="tag tag-amber">专题 7 · 填报进度显示不全</span>
+            <span class="topic-title">煤炭库存表（售电公司填报） &amp; 热网补水哑铃图</span>
+          </div>
+        </div>
+        <div class="topic-url-row">
+          <strong>煤炭库存：</strong><span class="url-box">/pages/data_entry/sheets/Coal_inventory_Sheet</span>
+          <strong>哑铃图：</strong><span class="url-box">/pages/dashboard/dashboard</span>（内嵌）
+        </div>
+        <div class="topic-body">
+          <div class="topic-main">
+            <ul>
+              <li><strong>售电公司填煤炭库存</strong>：表中目前列了 6 家用煤厂（含金州、北方、金普）。停报后售电公司把那 3 家留空<strong>仍能正常点提交</strong>，但填报入口会提示“填报率约 50%（部分填报）”；若操作员误填成 <code>0</code> 则会写入 0 吨库存。</li>
+              <li><strong>补水哑铃图</strong>：图上会继续画着金州、北方、金普三个“本期=0”的点，同时右上角全网补水合计也是“5家对比去年8家”。</li>
+            </ul>
+          </div>
+          <div class="topic-notes">
+            <div class="note-box">
+              <div class="note-title">💡 实操小提醒</div>
+              <p>近期在正式改版前，如果售电公司填煤炭库存表，请务必提醒他们：<strong>金州、北方、金普那几行直接留空不要填 0</strong>。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <div class="running-footer">
+        <span>业务友好版 · 第 4 页</span>
+        <span>避坑核心：千万不要直接把 3 家的常量表数字清零，会误伤历史月份数据</span>
+      </div>
+    </section>
+
+    <!-- ==================== 第 5 页：绿色安全区 + 核心抉择与怎么解决 ==================== -->
+    <section class="a4-page">
+      <div class="running-header">
+        <span class="chapter-tag">第 4 章 &amp; 第 5 章 · 安全区与“可比性 vs 真实值”决策指南</span>
+        <span>业务口径定夺参考</span>
+      </div>
+
+      <h2 class="chapter-heading">
+        <span class="chapter-pill green">第 4 章</span>
+        <span class="chapter-title">好消息：以下功能页面基本不受影响</span>
+      </h2>
+
+      <table class="ref-table">
+        <thead>
+          <tr>
+            <th style="width:24%;">功能页面</th>
+            <th style="width:38%;">对应网址</th>
+            <th style="width:38%;">为什么不影响？</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>主城区供热联合评价模型</strong></td>
+            <td><code>/projects/daily_report_25_26/pages/joint_evaluation</code></td>
+            <td>只看主城区（北海、香海、供热公司），完全不包含这 3 家。</td>
+          </tr>
+          <tr>
+            <td><strong>电力现货市场数据</strong></td>
+            <td><code>/projects/daily_report_25_26/pages/spot_electricity</code></td>
+            <td>只统计北海电厂和香海电厂的上网电量与电价。</td>
+          </tr>
+          <tr>
+            <td><strong>生产调度信息</strong></td>
+            <td><code>/projects/daily_report_25_26/pages/dispatch_info</code></td>
+            <td>自动识别上传的调度文件；文件里不写这 3 家就不抓，不报错。</td>
+          </tr>
+          <tr>
+            <td><strong>数据查询与分析 / 修正记录</strong></td>
+            <td><code>/pages/data_analysis/data-analysis</code><br><code>/pages/data_corrections</code></td>
+            <td>各自单厂的历史数据都能正常查出来；只有查“集团全口径”时受上述第 3 章的暖收入和面积分母影响。</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2 class="chapter-heading" style="margin-top: 8px;">
+        <span class="chapter-pill purple">第 5 章</span>
+        <span class="chapter-title">核心难题拆解：“可比性”和“真实历史值”一定要二选一吗？</span>
+      </h2>
+
+      <p style="margin: 0 0 6px 0;">
+        你刚才提到的纠结非常精准，也是企业股权剥离时领导最常问的问题。我们用一个简单的<strong>模拟算账例子</strong>来直观对比：
+      </p>
+
+      <div class="example-math">
+        <div class="sub-head" style="color: var(--purple); margin-bottom: 4px;">🧮 举个通俗例子：假设 12 月 16 日起 3 家正式剥离</div>
+        <p style="font-size: 8.8pt; margin: 0 0 6px 0;">
+          假设：留存的 5 家单位去年每日供暖收入 <strong>700 万</strong>、今年也是 <strong>700 万</strong>（其实经营持平）；
+          出售的那 3 家去年每日收入 <strong>300 万</strong>（去年全集团实际共 1000 万）。12 月 16 日剥离后，看报表时有两种完全不同的算法：
+        </p>
+        <table class="ref-table" style="margin: 0;">
+          <thead>
+            <tr>
+              <th style="width:20%;">算法选择</th>
+              <th style="width:16%;">今年今日(5家)</th>
+              <th style="width:18%;">去年同期怎么算？</th>
+              <th style="width:18%;">算出来的同比</th>
+              <th style="width:28%;">给领导看的效果与解释口径</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>选项一：<br>同口径可比</strong><br><span class="tag tag-purple">看经营变化</span></td>
+              <td><strong>700 万</strong></td>
+              <td>也扣掉那 3 家<br>按 <strong>700 万</strong> 算</td>
+              <td><strong>持平（0%）</strong></td>
+              <td>能真实看出留存这 5 家比去年好还是差；但去年同期数会和去年发过的老日报对不上。</td>
+            </tr>
+            <tr>
+              <td><strong>选项二：<br>按历史真实值</strong><br><span class="tag tag-blue">看集团盘子</span></td>
+              <td><strong>700 万</strong></td>
+              <td>保留真实历史<br>按 <strong>1000 万</strong> 算</td>
+              <td><strong>暴跌 -30%</strong></td>
+              <td>账面完全忠于去年实际发生数（去年真收了 1000 万）；但今年天天同比大跌，看不出经营趋势。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="two-col">
+        <div class="col-card">
+          <div class="sub-head">🤔 供暖期累计（11月1日至今）也一样</div>
+          <p style="font-size: 8.6pt; margin: 0;">
+            11月1日到 12月15日这一个半月，那 3 家真金白银烧煤、收费了：<br/>
+            • 如果选<strong>同口径可比</strong>：会把 11月~12月15日这 3 家的累计也从集团曲线里一起摘干净，整季曲线平滑可比；<br/>
+            • 如果选<strong>真实历史流水</strong>：11月~12月15日它们做出的贡献依然留在集团累计里，12月16日以后不再往上加。
+          </p>
+        </div>
+        <div class="col-card" style="border-color: var(--purple-border); background: #fcfaff;">
+          <div class="sub-head" style="color: var(--purple);">💡 最好的工程解法：不用赌，做成一个切换开关！</div>
+          <p style="font-size: 8.6pt; margin: 0;">
+            <strong>数据库里的原始数据一分不删。</strong><br/>
+            我们在后台设置两个开关即可：<br/>
+            1. <strong>先保底止血（必做）</strong>：定好停报日期，让那 3 家不再参与每日审批、不再白算假暖收入、不再拉低单耗分母、不再卡住简报和标煤进度条。<br/>
+            2. <strong>口径做成可切换（一劳永逸）</strong>：后台保留“<strong>可比口径</strong> / <strong>真实历史口径</strong>”两种模式选项，今天先按一种跑，等领导最后定稿，切换一下配置就能立刻出另一套结果对账！
+          </p>
+        </div>
+      </div>
+
+      <div class="note-box green" style="margin-top: 8px;">
+        <div class="note-title">📌 下一步建议：只需要你先确认 3 个小问题，我们就可以准备最小改动方案</div>
+        <p style="margin: 0; font-size: 8.7pt;">
+          ① 这 3 家大概<strong>从哪一天开始</strong>正式不再填报？
+          ② 它们的原登录账号是<strong>直接停用</strong>，还是改成<strong>只看不改</strong>？
+          ③ 如果一时还定不下，程序里默认先按<strong>“同口径可比（同期也去掉这3家）”</strong>还是<strong>“按历史真实值”</strong>来展示？
+        </p>
+      </div>
+
+      <div class="running-footer">
+        <span>业务友好版 · 第 5 页（完）</span>
+        <span>文件保存路径：configs/集团三单位剥离影响分析与改版参考手册.html</span>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    function toggleNotes() {
+      const wrapper = document.getElementById('bookWrapper')
+      const btn = document.getElementById('toggleBtn')
+      const hidden = wrapper.classList.toggle('hide-notes')
+      btn.textContent = hidden ? '显示右侧批注' : '隐藏右侧批注'
+    }
+  </script>
+</body>
+</html>
