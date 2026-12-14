@@ -27,6 +27,7 @@ from sqlalchemy import func
 from backend.db.database_daily_report_25_26 import DailyBasicData, SessionLocal
 from backend.services.dashboard_expression import load_default_push_date
 from backend.services.heating_metrics.season_utils import get_season_windows, parse_date
+from backend.services.heating_metrics.unit_scope import NORTH_THREE_SET, resolve_scope_policy
 
 # 六大业务主体配置
 WATER_ENTITIES = [
@@ -92,33 +93,40 @@ def get_network_water_dumbbell(
 
     biz_date = parse_date(target_date_str)
     windows = get_season_windows(biz_date)
+    policy = resolve_scope_policy(project_key)
+    visible_entities = [
+        e for e in WATER_ENTITIES
+        if not (policy.hide_north_three_in_display and policy.is_north_three(e["company"]))
+    ]
 
     session = SessionLocal()
     try:
-        all_sheets = [e["sheet"] for e in WATER_ENTITIES]
-        all_items = list({itm for e in WATER_ENTITIES for itm in e["items"]})
+        all_sheets = [e["sheet"] for e in visible_entities]
+        all_items = list({itm for e in visible_entities for itm in e["items"]})
 
         def _query_period_sum(start_d: datetime.date, end_d: datetime.date) -> Dict[str, float]:
-            rows = (
-                session.query(
-                    DailyBasicData.company,
-                    DailyBasicData.sheet_name,
-                    DailyBasicData.item,
-                    func.sum(DailyBasicData.value),
-                )
-                .filter(
-                    DailyBasicData.date >= start_d,
-                    DailyBasicData.date <= end_d,
-                    DailyBasicData.sheet_name.in_(all_sheets),
-                    DailyBasicData.item.in_(all_items),
-                )
-                .group_by(
-                    DailyBasicData.company,
-                    DailyBasicData.sheet_name,
-                    DailyBasicData.item,
-                )
-                .all()
+            query = session.query(
+                DailyBasicData.company,
+                DailyBasicData.sheet_name,
+                DailyBasicData.item,
+                func.sum(DailyBasicData.value),
+            ).filter(
+                DailyBasicData.date >= start_d,
+                DailyBasicData.date <= end_d,
+                DailyBasicData.sheet_name.in_(all_sheets),
+                DailyBasicData.item.in_(all_items),
             )
+            if policy.is_comparable:
+                query = query.filter(DailyBasicData.company.notin_(tuple(NORTH_THREE_SET)))
+            elif policy.is_stop_report and policy.cutoff_date:
+                query = query.filter(
+                    ~((DailyBasicData.company.in_(tuple(NORTH_THREE_SET))) & (DailyBasicData.date >= policy.cutoff_date))
+                )
+            rows = query.group_by(
+                DailyBasicData.company,
+                DailyBasicData.sheet_name,
+                DailyBasicData.item,
+            ).all()
 
             mapping: Dict[tuple, float] = {}
             for comp, sheet, itm, val in rows:
@@ -128,7 +136,7 @@ def get_network_water_dumbbell(
                     mapping[(comp, sheet, itm)] = 0.0
 
             result: Dict[str, float] = {}
-            for ent in WATER_ENTITIES:
+            for ent in visible_entities:
                 total = sum(mapping.get((ent["company"], ent["sheet"], itm), 0.0) for itm in ent["items"])
                 result[ent["key"]] = round(total, 1)
             return result
@@ -153,7 +161,7 @@ def get_network_water_dumbbell(
             label: str,
         ) -> Dict[str, Any]:
             items: List[Dict[str, Any]] = []
-            for ent in WATER_ENTITIES:
+            for ent in visible_entities:
                 c = curr_map.get(ent["key"], 0.0)
                 p = peer_map.get(ent["key"], 0.0)
                 diff = round(c - p, 1)

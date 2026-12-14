@@ -28,11 +28,14 @@ class DailyBriefDriversTest(unittest.TestCase):
         self.assertAlmostEqual(driver["quantity_effect"] + driver["price_effect"], -6)
         self.assertAlmostEqual(story["percent"], -100)
 
-    def test_missing_quantity_does_not_become_zero(self):
+    def test_missing_quantity_no_longer_blocks_driver_decomposition(self):
         self.raw.pop(0)
         result = self.build()
-        self.assertFalse(result["stories"])
-        self.assertIn("可计量辅材成本", result["incomplete"])
+        self.assertEqual(result["incomplete"], [])
+        self.assertEqual(len(result["stories"]), 1)
+        driver = result["stories"][0]["drivers"][0]
+        self.assertEqual(driver["current"], 0.0)
+        self.assertAlmostEqual(driver["delta"], -6.0)
 
     def test_unreconciled_total_is_not_explained(self):
         self.rows[("Group", "eco_measurable_auxiliary_materials")]["value_peer_date"] = 9

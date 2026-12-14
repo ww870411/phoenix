@@ -36,6 +36,15 @@ from .daily_engine import (
     GROUP_COMPANIES,
     SPECIAL_STATION_HEAT_PLANTS,
 )
+from .unit_scope import (
+    ALL_GROUP_COMPANIES,
+    NORTH_THREE_CN,
+    NORTH_THREE_COMPANIES,
+    NORTH_THREE_SET,
+    RETAINED_GROUP_COMPANIES,
+    UnitScopePolicy,
+    resolve_scope_policy,
+)
 
 
 def _to_float(val: Any) -> Optional[float]:
@@ -54,15 +63,19 @@ def _to_float(val: Any) -> Optional[float]:
 class HeatingAnalysisEngine:
     """供热多维数据分析计算引擎。"""
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session, *, north_three_scope: Optional[str] = None):
         self.session = session
-        self._daily_engine = DailyDashboardEngine(session)
+        self._north_three_scope = north_three_scope
+        self._daily_engine = DailyDashboardEngine(session, north_three_scope=north_three_scope)
         self._const_period_cache: Dict[str, Dict[Tuple[str, str], float]] = {}
         self._company_all_cache: Dict[Tuple[Any, ...], List[Dict[str, Any]]] = {}
         self._preloaded_daily: Dict[Tuple[date, str, str], float] = {}
         self._preloaded_meta: Dict[Tuple[str, str], Tuple[str, str, str]] = {}
         self._preloaded_ranges: List[Tuple[date, date]] = []
         self._skip_complaint_counters: bool = False
+
+    def _get_policy(self) -> UnitScopePolicy:
+        return resolve_scope_policy(north_three_scope=self._north_three_scope)
 
     def preload_daily_range(
         self,
@@ -154,6 +167,7 @@ class HeatingAnalysisEngine:
         拉取底表 daily_basic_data 在指定业务区间与同期区间的合计值。
         键为 (company, item)，值为 {'company_cn': ..., 'item_cn': ..., 'unit': ..., 'biz': float, 'peer': float}。
         """
+        policy = self._get_policy()
         if self._is_range_preloaded(biz_start, biz_end) and self._is_range_preloaded(peer_start, peer_end):
             comp_filter = set(companies) if companies else None
             base_dict: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -162,14 +176,21 @@ class HeatingAnalysisEngine:
             for (c, item), (c_cn, item_cn, unit) in self._preloaded_meta.items():
                 if comp_filter is not None and c not in comp_filter:
                     continue
+                if policy.is_comparable and c in NORTH_THREE_SET:
+                    continue
                 if item in counter_items:
-                    v_biz = self._preloaded_daily.get((biz_end, c, item), 0.0) if biz_start <= biz_end else 0.0
+                    v_biz = (
+                        0.0
+                        if (biz_start > biz_end or policy.should_mask_raw_row(c, biz_end))
+                        else self._preloaded_daily.get((biz_end, c, item), 0.0)
+                    )
                     v_peer = self._preloaded_daily.get((peer_end, c, item), 0.0) if peer_start <= peer_end else 0.0
                 else:
                     v_biz = 0.0
                     cur = biz_start
                     while cur <= biz_end:
-                        v_biz += self._preloaded_daily.get((cur, c, item), 0.0)
+                        if not policy.should_mask_raw_row(c, cur):
+                            v_biz += self._preloaded_daily.get((cur, c, item), 0.0)
                         cur += timedelta(days=1)
                     v_peer = 0.0
                     cur = peer_start
@@ -186,7 +207,11 @@ class HeatingAnalysisEngine:
 
             if not self._skip_complaint_counters:
                 from .season_utils import get_season_windows
-                counters = self._daily_engine.get_complaint_counter_values(get_season_windows(counter_anchor or biz_end), base_dict.keys())
+                counters = self._daily_engine.get_complaint_counter_values(
+                    get_season_windows(counter_anchor or biz_end),
+                    base_dict.keys(),
+                    policy=policy,
+                )
                 for key, (biz_value, peer_value) in counters.items():
                     if key in base_dict:
                         base_dict[key]["biz"] = biz_value if biz_start <= biz_end else 0.0
@@ -205,6 +230,13 @@ class HeatingAnalysisEngine:
         if companies:
             comp_clause = "AND d.company IN :companies"
             params["companies"] = tuple(companies)
+        if policy.is_comparable:
+            comp_clause += " AND d.company NOT IN ('JinZhou', 'BeiFang', 'JinPu')"
+
+        biz_cutoff_clause = ""
+        if policy.is_stop_report and policy.cutoff_date is not None:
+            biz_cutoff_clause = "AND NOT (d.company IN ('JinZhou', 'BeiFang', 'JinPu') AND d.date >= :north_three_cutoff)"
+            params["north_three_cutoff"] = policy.cutoff_date
 
         sql = text(f"""
             SELECT
@@ -214,8 +246,9 @@ class HeatingAnalysisEngine:
                 MAX(d.item_cn) AS item_cn,
                 MAX(d.unit) AS unit,
                 COALESCE(SUM(d.value) FILTER (
-                    WHERE (d.item IN ('sum_month_total_net_complaints', 'sum_season_total_net_complaints') AND d.date = :biz_end)
-                       OR (d.item NOT IN ('sum_month_total_net_complaints', 'sum_season_total_net_complaints') AND d.date BETWEEN :biz_start AND :biz_end)
+                    WHERE ((d.item IN ('sum_month_total_net_complaints', 'sum_season_total_net_complaints') AND d.date = :biz_end)
+                       OR (d.item NOT IN ('sum_month_total_net_complaints', 'sum_season_total_net_complaints') AND d.date BETWEEN :biz_start AND :biz_end))
+                      {biz_cutoff_clause}
                 ), 0) AS val_biz,
                 COALESCE(SUM(d.value) FILTER (
                     WHERE (d.item IN ('sum_month_total_net_complaints', 'sum_season_total_net_complaints') AND d.date = :peer_end)
@@ -231,6 +264,8 @@ class HeatingAnalysisEngine:
         base_dict: Dict[Tuple[str, str], Dict[str, Any]] = {}
         for r in rows:
             c = str(r[0])
+            if policy.is_comparable and c in NORTH_THREE_SET:
+                continue
             c_cn = str(r[1] or c)
             item = str(r[2])
             item_cn = str(r[3] or item)
@@ -247,10 +282,15 @@ class HeatingAnalysisEngine:
         # 累计计数器与日报口径一致；区间查询不能带入统计起点之前的累计。
         if not self._skip_complaint_counters:
             from .season_utils import get_season_windows
-            counters = self._daily_engine.get_complaint_counter_values(get_season_windows(counter_anchor or biz_end), base_dict.keys())
+            counters = self._daily_engine.get_complaint_counter_values(
+                get_season_windows(counter_anchor or biz_end),
+                base_dict.keys(),
+                policy=policy,
+            )
             for key, (biz_value, peer_value) in counters.items():
-                base_dict[key]["biz"] = biz_value if biz_start <= biz_end else 0.0
-                base_dict[key]["peer"] = peer_value if peer_start <= peer_end else 0.0
+                if key in base_dict:
+                    base_dict[key]["biz"] = biz_value if biz_start <= biz_end else 0.0
+                    base_dict[key]["peer"] = peer_value if peer_start <= peer_end else 0.0
         return base_dict
 
     def fetch_base_beihai_sub(
@@ -343,8 +383,20 @@ class HeatingAnalysisEngine:
 
         biz_period = get_season_period(requested_end)
         peer_period = get_season_period(get_peer_date(requested_end))
+        policy = self._get_policy()
 
-        cache_key = (biz_start, biz_end, peer_start, peer_end, aggregate, clip_to_season, requested_end)
+        cache_key = (
+            biz_start,
+            biz_end,
+            peer_start,
+            peer_end,
+            aggregate,
+            clip_to_season,
+            requested_end,
+            policy.effective_mode,
+            policy.cutoff_date,
+            policy.stop_denom_mode,
+        )
         if cache_key in self._company_all_cache:
             cached = self._company_all_cache[cache_key]
             if target_company:
@@ -359,10 +411,18 @@ class HeatingAnalysisEngine:
 
         companies: Set[str] = {k[0] for k in base_dict.keys()}
         company_names: Dict[str, str] = {k[0]: v["company_cn"] for k, v in base_dict.items() if v["company_cn"]}
+        if policy.is_stop_report:
+            for nc in NORTH_THREE_COMPANIES:
+                if not target_company or target_company == nc:
+                    companies.add(nc)
+                    company_names.setdefault(nc, NORTH_THREE_CN[nc])
+        elif policy.is_comparable:
+            companies -= NORTH_THREE_SET
 
         company_raw: Dict[str, Dict[str, Tuple[float, float]]] = {c: {} for c in companies}
         for (c, item), data in base_dict.items():
-            company_raw[c][item] = (data["biz"], data["peer"])
+            if c in companies:
+                company_raw[c][item] = (data["biz"], data["peer"])
 
         results: List[Dict[str, Any]] = []
 
@@ -498,11 +558,18 @@ class HeatingAnalysisEngine:
                 "value_biz_date": inc_hi_b, "value_peer_date": inc_hi_p,
             })
 
-            # 3. 暖收入按各自供暖期设定区间分摊，单日越界也为0。
+            # 3. 暖收入按各自供暖期设定区间分摊，停报模式下 >= T 不再分摊。
             sh_b = cb.get("eco_season_heating_income", 0.0)
             sh_p = cp.get("eco_season_heating_income", 0.0)
-            inc_heat_b = sh_b * heating_fraction_biz
-            inc_heat_p = sh_p * heating_fraction_peer
+            clipped_biz = policy.clip_heating_income_window(c, biz_start, biz_end, is_peer=False)
+            comp_frac_biz = (
+                get_heating_income_fraction(clipped_biz[0], clipped_biz[1], biz_period)
+                if clipped_biz is not None
+                else 0.0
+            )
+            comp_frac_peer = 0.0 if (policy.is_comparable and c in NORTH_THREE_SET) else heating_fraction_peer
+            inc_heat_b = sh_b * comp_frac_biz
+            inc_heat_p = sh_p * comp_frac_peer
             results.append({
                 "company": c, "company_cn": c_cn,
                 "item": "eco_heating_supply_income", "item_cn": "其中：暖收入", "unit": "万元",
@@ -734,16 +801,30 @@ class HeatingAnalysisEngine:
             )
 
         # 常量面积汇总
+        policy = self._get_policy()
         zc_area_biz = sum(const_biz.get((c, "amount_heating_fee_area"), 0.0) for c in ZHUCHENGQU_COMPANIES)
         zc_area_peer = sum(const_peer.get((c, "amount_heating_fee_area"), 0.0) for c in ZHUCHENGQU_COMPANIES)
 
-        grp_area_biz = sum(const_biz.get((c, "amount_heating_fee_area"), 0.0) for c in GROUP_COMPANIES)
-        grp_area_peer = sum(const_peer.get((c, "amount_heating_fee_area"), 0.0) for c in GROUP_COMPANIES)
+        area_8_biz = sum(const_biz.get((c, "amount_heating_fee_area"), 0.0) for c in ALL_GROUP_COMPANIES)
+        area_5_biz = sum(const_biz.get((c, "amount_heating_fee_area"), 0.0) for c in RETAINED_GROUP_COMPANIES)
+        area_8_peer = sum(const_peer.get((c, "amount_heating_fee_area"), 0.0) for c in ALL_GROUP_COMPANIES)
+        area_5_peer = sum(const_peer.get((c, "amount_heating_fee_area"), 0.0) for c in RETAINED_GROUP_COMPANIES)
+
+        eff_biz_start, eff_biz_end = biz_start, biz_end
+        eff_peer_start, eff_peer_end = peer_start, peer_end
+        if clip_to_season and (biz_start != biz_end or aggregate):
+            from .season_utils import clip_statistical_range
+            eff_biz_start, eff_biz_end = clip_statistical_range(biz_start, biz_end, biz_period)
+            eff_peer_start, eff_peer_end = clip_statistical_range(peer_start, peer_end, peer_period)
+
+        grp_area_biz = policy.group_area_for_window(area_8_biz, area_5_biz, eff_biz_start, eff_biz_end, is_peer=False)
+        grp_area_peer = policy.group_area_for_window(area_8_peer, area_5_peer, eff_peer_start, eff_peer_end, is_peer=True)
 
         yjy_area_biz = const_biz.get(("YanJiuYuan", "amount_heating_fee_area"), 0.0)
         yjy_area_peer = const_peer.get(("YanJiuYuan", "amount_heating_fee_area"), 0.0)
-        grp_area_net_biz = grp_area_biz - yjy_area_biz
-        grp_area_net_peer = grp_area_peer - yjy_area_peer
+        grp_area_net_biz = max(0.0, grp_area_biz - yjy_area_biz)
+        grp_area_net_peer = max(0.0, grp_area_peer - yjy_area_peer)
+        grp_companies = RETAINED_GROUP_COMPANIES if policy.is_comparable else GROUP_COMPANIES
 
         rate_or_special_items = {
             "amount_daily_net_complaints_per_10k_m2",
@@ -902,14 +983,14 @@ class HeatingAnalysisEngine:
         # 全集团 (Group)
         # ==========================================
         if target_group in (None, "Group"):
-            grp_items = {k[1] for k in comp_metrics.keys() if k[0] in GROUP_COMPANIES}
+            grp_items = {k[1] for k in comp_metrics.keys() if k[0] in grp_companies}
 
             # 1. 基础量 / 金额直接加总
             for item in grp_items:
                 if item in rate_or_special_items:
                     continue
-                sb, sp = _sum_items(GROUP_COMPANIES, item)
-                sample = next((comp_metrics[(c, item)] for c in GROUP_COMPANIES if (c, item) in comp_metrics), None)
+                sb, sp = _sum_items(grp_companies, item)
+                sample = next((comp_metrics[(c, item)] for c in grp_companies if (c, item) in comp_metrics), None)
                 item_cn = sample[2] if sample else item
                 unit = sample[3] if sample else ""
                 results.append({
@@ -922,7 +1003,7 @@ class HeatingAnalysisEngine:
             # 2. 原煤与标煤汇总 (张屯口径)
             raw_zt_b, raw_zt_p = 0.0, 0.0
             std_zt_b, std_zt_p = 0.0, 0.0
-            for c in GROUP_COMPANIES:
+            for c in grp_companies:
                 if c == "ZhuangHe":
                     r_raw = comp_metrics.get((c, "consumption_amount_raw_coal_zhangtun"), (0.0, 0.0))
                     r_std = comp_metrics.get((c, "consumption_std_coal_zhangtun"), (0.0, 0.0))
@@ -948,10 +1029,10 @@ class HeatingAnalysisEngine:
             })
 
             # 3. 集团直接收入 (售电 + 暖 + 售高温水 + 售汽，不含内售热)
-            p_b, p_p = _sum_items(GROUP_COMPANIES, "eco_power_supply_income")
-            h_b, h_p = _sum_items(GROUP_COMPANIES, "eco_heating_supply_income")
-            hw_b, hw_p = _sum_items(GROUP_COMPANIES, "eco_hot_water_supply_income")
-            st_b, st_p = _sum_items(GROUP_COMPANIES, "eco_steam_supply_income")
+            p_b, p_p = _sum_items(grp_companies, "eco_power_supply_income")
+            h_b, h_p = _sum_items(grp_companies, "eco_heating_supply_income")
+            hw_b, hw_p = _sum_items(grp_companies, "eco_hot_water_supply_income")
+            st_b, st_p = _sum_items(grp_companies, "eco_steam_supply_income")
             grp_dir_b = p_b + h_b + hw_b + st_b
             grp_dir_p = p_p + h_p + hw_p + st_p
             results.append({
@@ -962,9 +1043,9 @@ class HeatingAnalysisEngine:
             })
 
             # 4. 集团边际利润 (对冲抵消)
-            mp_b, mp_p = _sum_items(GROUP_COMPANIES, "eco_marginal_profit")
-            ihc_b, ihc_p = _sum_items(GROUP_COMPANIES, "eco_inner_purchased_heat_cost")
-            ihs_b, ihs_p = _sum_items(GROUP_COMPANIES, "eco_inner_heat_supply_income")
+            mp_b, mp_p = _sum_items(grp_companies, "eco_marginal_profit")
+            ihc_b, ihc_p = _sum_items(grp_companies, "eco_inner_purchased_heat_cost")
+            ihs_b, ihs_p = _sum_items(grp_companies, "eco_inner_heat_supply_income")
             grp_mp_b = mp_b + ihc_b - ihs_b
             grp_mp_p = mp_p + ihc_p - ihs_p
             results.append({
@@ -975,7 +1056,7 @@ class HeatingAnalysisEngine:
             })
 
             # 5. 集团可比煤价边际利润 (对冲抵消)
-            cmp_b, cmp_p = _sum_items(GROUP_COMPANIES, "eco_comparable_marginal_profit")
+            cmp_b, cmp_p = _sum_items(grp_companies, "eco_comparable_marginal_profit")
             grp_cmp_b = cmp_b + ihc_b - ihs_b
             grp_cmp_p = cmp_p + ihc_p - ihs_p
             results.append({
@@ -986,11 +1067,11 @@ class HeatingAnalysisEngine:
             })
 
             # 6. 全厂热效率
-            hs_b, hs_p = _sum_items(GROUP_COMPANIES, "amount_heat_supply")
-            ps_b, ps_p = _sum_items(GROUP_COMPANIES, "amount_power_sales")
-            oh_b, oh_p = _sum_items(GROUP_COMPANIES, "consumption_outer_purchased_heat")
-            sc_b, sc_p = _sum_items(GROUP_COMPANIES, "consumption_std_coal")
-            oil_b, oil_p = _sum_items(GROUP_COMPANIES, "consumption_oil")
+            hs_b, hs_p = _sum_items(grp_companies, "amount_heat_supply")
+            ps_b, ps_p = _sum_items(grp_companies, "amount_power_sales")
+            oh_b, oh_p = _sum_items(grp_companies, "consumption_outer_purchased_heat")
+            sc_b, sc_p = _sum_items(grp_companies, "consumption_std_coal")
+            oil_b, oil_p = _sum_items(grp_companies, "consumption_oil")
 
             grp_eff_num_b = hs_b + 36.0 * ps_b - oh_b
             grp_eff_den_b = 29.308 * (sc_b + 1.4571 * oil_b)
@@ -1008,7 +1089,7 @@ class HeatingAnalysisEngine:
             })
 
             # 7. 单耗与万㎡投诉比率 (集团电耗剔除研究院)
-            nc_grp_b, nc_grp_p = _sum_items(GROUP_COMPANIES, "amount_daily_net_complaints")
+            nc_grp_b, nc_grp_p = _sum_items(grp_companies, "amount_daily_net_complaints")
             results.append({
                 "company": "Group", "company_cn": "集团全口径",
                 "item": "amount_daily_net_complaints_per_10k_m2", "item_cn": "万平方米省市净投诉量", "unit": "件/万㎡",
@@ -1025,7 +1106,7 @@ class HeatingAnalysisEngine:
                 "value_peer_date": (sc_p / grp_area_peer) if grp_area_peer else None,
             })
 
-            sth_b, sth_p = _sum_items(GROUP_COMPANIES, "consumption_station_heat")
+            sth_b, sth_p = _sum_items(grp_companies, "consumption_station_heat")
             results.append({
                 "company": "Group", "company_cn": "集团全口径",
                 "item": "rate_heat_per_10k_m2", "item_cn": "供暖热单耗", "unit": "GJ/万㎡",
@@ -1034,7 +1115,7 @@ class HeatingAnalysisEngine:
                 "value_peer_date": (sth_p / grp_area_peer) if grp_area_peer else None,
             })
 
-            spp_b, spp_p = _sum_items(GROUP_COMPANIES, "consumption_station_purchased_power")
+            spp_b, spp_p = _sum_items(grp_companies, "consumption_station_purchased_power")
             yjy_sp_b, yjy_sp_p = comp_metrics.get(("YanJiuYuan", "consumption_station_purchased_power"), (0.0, 0.0))[0:2]
             spp_net_b = spp_b - yjy_sp_b
             spp_net_p = spp_p - yjy_sp_p
@@ -1046,9 +1127,9 @@ class HeatingAnalysisEngine:
                 "value_peer_date": (spp_net_p * 10000.0 / grp_area_net_peer) if grp_area_net_peer else None,
             })
 
-            w1_b, w1_p = _sum_items(GROUP_COMPANIES, "consumption_network_fill_water")
-            w2_b, w2_p = _sum_items(GROUP_COMPANIES, "consumption_station_fill_water")
-            w3_b, w3_p = _sum_items(GROUP_COMPANIES, "consumption_network_water")
+            w1_b, w1_p = _sum_items(grp_companies, "consumption_network_fill_water")
+            w2_b, w2_p = _sum_items(grp_companies, "consumption_station_fill_water")
+            w3_b, w3_p = _sum_items(grp_companies, "consumption_network_water")
             w_grp_b = w1_b + w2_b + w3_b
             w_grp_p = w1_p + w2_p + w3_p
             results.append({
@@ -1087,13 +1168,6 @@ class HeatingAnalysisEngine:
 
         biz_period = get_season_period(requested_end)
         peer_period = get_season_period(get_peer_date(requested_end))
-
-        cache_key = (biz_start, biz_end, peer_start, peer_end, aggregate, clip_to_season, requested_end)
-        if cache_key in self._company_all_cache:
-            cached = self._company_all_cache[cache_key]
-            if target_company:
-                return [r for r in cached if r.get("company") == target_company]
-            return list(cached)
 
         heating_fraction_biz = get_heating_income_fraction(biz_start, biz_end, biz_period)
         heating_fraction_peer = get_heating_income_fraction(peer_start, peer_end, peer_period)

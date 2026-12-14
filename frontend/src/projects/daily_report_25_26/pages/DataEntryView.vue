@@ -2107,7 +2107,7 @@ async function loadTemplate(targetKey = null, { preserveDate = false } = {}) {
   isLoadingTemplate.value = true;
   try {
     linkageMap.value = new Map();
-    const rawTemplate = await getTemplate(projectKey, currentKey, { config: pageConfig.value });
+    const rawTemplate = await getTemplate(projectKey, currentKey, { config: pageConfig.value, bizDate: bizDate.value });
     if (!isCurrent()) return false;
     if (!rawTemplate || rawTemplate.ok === false || !Array.isArray(rawTemplate.columns) || !rawTemplate.columns.length || !Array.isArray(rawTemplate.rows)) {
       throw new Error(rawTemplate?.message || '报表模板不完整');
@@ -3148,7 +3148,7 @@ async function applyEfficiencyDataToSheets(sheetsData) {
       let cached = sheetCache.get(sheetKey)
       if (!cached) {
         try {
-          const rawTpl = await getTemplate(projectKey, sheetKey, { config: pageConfig.value })
+          const rawTpl = await getTemplate(projectKey, sheetKey, { config: pageConfig.value, bizDate: bizDate.value })
           if (rawTpl && Array.isArray(rawTpl.rows)) {
             // 处理列头日期占位符（生成权威日期列头，如 2026-11-05 与 2025-11-05）
             const baseCols = Array.isArray(rawTpl.columns) ? [...rawTpl.columns] : []

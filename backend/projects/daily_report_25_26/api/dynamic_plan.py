@@ -204,7 +204,13 @@ def _format_month_label(p: str) -> str:
 )
 def get_dynamic_plan_meta():
     """返回单位清单、数据库已有的周期列表与指标分类配置"""
+    from backend.services.heating_metrics.unit_scope import resolve_scope_policy
     from backend.services.workflow_status import workflow_status_manager
+    policy = resolve_scope_policy(PROJECT_KEY)
+    visible_units = [
+        entry for entry in STANDARD_UNITS
+        if not (policy.hide_north_three_in_display and policy.is_north_three(entry["company"]))
+    ]
     published = workflow_status_manager.list_published_dates(PROJECT_KEY)
     with SessionLocal() as session:
         # 获取 26-27 供暖期的可用周期
@@ -234,7 +240,7 @@ def get_dynamic_plan_meta():
 
     return {
         "ok": True,
-        "units": STANDARD_UNITS,
+        "units": visible_units,
         "available_periods": periods,
         "available_months": months,
         "latest_published_date": published[0] if published else None,
@@ -316,7 +322,10 @@ def get_dynamic_plan_data(
         ).mappings().all()
 
         # 3. 若当前属于汇总口径（Group 或 ZhuChengQu），向上聚合下属实体单位的指标
+        from backend.services.heating_metrics.unit_scope import resolve_scope_policy
+        policy = resolve_scope_policy(PROJECT_KEY)
         rollup_rows = []
+        retained_rollup_rows = []
         if company_code in ROLLUP_HIERARCHY:
             sub_units = ROLLUP_HIERARCHY[company_code]
             stmt_rollup = text(
@@ -339,12 +348,34 @@ def get_dynamic_plan_data(
                     "ptype": ptype_str,
                 },
             ).mappings().all()
+            if company_code == "Group" and not policy.is_normal:
+                retained_subs = [u for u in sub_units if not policy.is_north_three(u)]
+                if retained_subs:
+                    retained_rollup_rows = session.execute(
+                        stmt_rollup,
+                        {
+                            "subs": tuple(retained_subs),
+                            "start_p": start_period,
+                            "end_p": end_period,
+                            "ptype": ptype_str,
+                        },
+                    ).mappings().all()
 
-    # 4. 构建指标矩阵（汇总口径已有直报值则以直报权威值为准，未直报项由下属单位向上聚合求和补齐）
-    direct_items = {(r["item"], _format_month_label(r["period"])) for r in direct_rows}
+    # 4. 构建指标矩阵（汇总口径已有直报值则以直报权威值为准；当集团口径需按留存5家加总时忽略Group直报总值）
+    def _use_retained_for_period(raw_period: Any) -> bool:
+        if company_code != "Group":
+            return False
+        p_dt = raw_period if isinstance(raw_period, date) else date.fromisoformat(str(raw_period)[:10])
+        return policy.should_use_retained_coal_plan_sum(p_dt)
+
+    direct_rows_effective = [
+        r for r in direct_rows
+        if not (_use_retained_for_period(r["period"]) and "单耗" not in (r["item_cn"] or r["item"]))
+    ]
+    direct_items = {(r["item"], _format_month_label(r["period"])) for r in direct_rows_effective}
     grouped: Dict[str, Dict[str, Any]] = {}
 
-    for r in direct_rows:
+    for r in direct_rows_effective:
         item_key = r["item"]
         if item_key not in grouped:
             cat_key, cat_label = METRIC_CATEGORY_MAP.get(item_key, ("other", "其他指标"))
@@ -361,24 +392,26 @@ def get_dynamic_plan_data(
         val = float(r["value"]) if r["value"] is not None else 0.0
         grouped[item_key]["values"][m_label] = val
 
+    retained_map = {(r["item"], _format_month_label(r["period"])): r for r in retained_rollup_rows}
     for r in rollup_rows:
         item_key = r["item"]
-        if (item_key, _format_month_label(r["period"])) in direct_items:
+        m_label = _format_month_label(r["period"])
+        if (item_key, m_label) in direct_items:
             # 汇总口径已有经核准的直报值（已做内部关联抵消），保留直报值
             continue
+        source_row = retained_map.get((item_key, m_label), r) if _use_retained_for_period(r["period"]) else r
         if item_key not in grouped:
             cat_key, cat_label = METRIC_CATEGORY_MAP.get(item_key, ("other", "其他指标"))
             grouped[item_key] = {
                 "item": item_key,
-                "item_cn": r["item_cn"] or item_key,
-                "unit": r["unit"] or "",
+                "item_cn": source_row["item_cn"] or item_key,
+                "unit": source_row["unit"] or "",
                 "category": cat_key,
                 "category_label": cat_label,
                 "is_rollup": True,
                 "values": {},
             }
-        m_label = _format_month_label(r["period"])
-        val = float(r["value"]) if r["value"] is not None else 0.0
+        val = float(source_row["value"]) if source_row["value"] is not None else 0.0
         grouped[item_key]["values"][m_label] = val
 
     # 4. 计算指标汇总、均值、峰值及百分比结构

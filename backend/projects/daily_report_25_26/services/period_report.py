@@ -4,6 +4,7 @@ from calendar import monthrange
 
 from backend.services.heating_metrics.analysis_engine import HeatingAnalysisEngine
 from backend.services.heating_metrics.season_utils import get_peer_date, get_season_period
+from backend.services.heating_metrics.unit_scope import NORTH_THREE_SET, resolve_scope_policy
 from .daily_brief import COMPANIES, describe_change, comparison, number
 from .monthly_coal_progress import get_monthly_coal_progress
 
@@ -91,13 +92,14 @@ def compute_period_weather(db, start, end, peer_start, peer_end, prev_start, pre
         }
 
 
-def compute_period_plans(db, start, end):
+def compute_period_plans(db, start, end, scope_policy=None):
     """从月度计划底表按周期天数合理折算本期计划值，单耗指标按目标均值。"""
     if db is None:
         return {}
     try:
         from decimal import Decimal
         from sqlalchemy import text
+        policy = scope_policy or resolve_scope_policy()
         cursor = start.replace(day=1)
         plan_dict = {}
         while cursor <= end:
@@ -105,6 +107,8 @@ def compute_period_plans(db, start, end):
             month_days = monthrange(cursor.year, cursor.month)[1]
             period_days = (cutoff - max(start, cursor)).days + 1
             ratio = Decimal(period_days) / Decimal(month_days)
+            use_retained_sum = policy.should_use_retained_coal_plan_sum(cursor)
+            month_map = {}
 
             rows = db.execute(text("""
                 SELECT company, item, value, unit FROM paln_and_real_month_data
@@ -113,13 +117,28 @@ def compute_period_plans(db, start, end):
 
             for r in rows:
                 c, it = r['company'], r['item']
+                if policy.hide_north_three_in_display and policy.is_north_three(c):
+                    continue
+                if c == 'Group' and use_retained_sum and 'rate_' not in it:
+                    continue
                 val = r['value']
                 if val is not None:
+                    month_map[(c, it)] = float(val)
                     if 'rate_' in it:
                         plan_dict[(c, it)] = float(val)
                     else:
                         prorated = float(Decimal(str(val)) * ratio)
                         plan_dict[(c, it)] = plan_dict.get((c, it), 0.0) + prorated
+
+            if use_retained_sum:
+                retained_members = [c for c in ['BeiHai', 'XiangHai', 'GongRe', 'ZhuangHe', 'YanJiuYuan'] if not policy.is_north_three(c)]
+                items_in_month = {it for (_, it) in month_map if 'rate_' not in it}
+                for it in items_in_month:
+                    if ('Group', it) not in month_map:
+                        sub_vals = [month_map.get((m, it)) for m in retained_members if month_map.get((m, it)) is not None]
+                        if sub_vals:
+                            prorated = float(Decimal(str(sum(sub_vals))) * ratio)
+                            plan_dict[('Group', it)] = plan_dict.get(('Group', it), 0.0) + prorated
 
             cursor = cutoff.replace(day=1) + timedelta(days=32)
             cursor = cursor.replace(day=1)
@@ -138,14 +157,18 @@ def validate_period(start, end):
         raise ValueError('请选择同一供暖年度内的日期；跨供暖年度请分别生成')
 
 
-def metric_story(label, rows, unit, include_prev):
+def metric_story(label, rows, unit, include_prev, stopped_units=None):
     """先整体、再主要增减单位；不从同步变化推断因果。"""
+    stopped_set = set(stopped_units or ())
     group = rows[0]
     result = [describe_change(f'集团{label}', group['curr'], group['sync'], unit, 2)]
     if include_prev and group['curr'] is not None and group['prev'] is not None:
         result.append(describe_change(f'较上期对照，集团{label}', group['curr'], group['prev'], unit, 2).replace('同比', '较上期'))
-    # 主城区及五家单位互不交叉；不把集团与主城区作为新增实体重复求贡献。
-    comparable = [r for r in rows[1:] if r['curr'] is not None and r['sync'] is not None]
+    # 主城区及留存单位互不交叉；全期停报单位不作为主要波动领涨/领跌单位。
+    comparable = [
+        r for r in rows[1:]
+        if r.get('company') not in stopped_set and r['curr'] is not None and r['sync'] is not None
+    ]
     if comparable:
         leader = max(comparable, key=lambda r: abs(r['curr'] - r['sync']))
         if round(leader['curr'] - leader['sync'], 2):
@@ -157,6 +180,9 @@ def metric_story(label, rows, unit, include_prev):
 
 def build_period_report(db, start, end, include_prev=True):
     validate_period(start, end)
+    policy = resolve_scope_policy()
+    active_subjects = [c for c in SUBJECTS if not (policy.hide_north_three_in_display and policy.is_north_three(c))]
+    stopped_units = NORTH_THREE_SET if (policy.is_stop_report and policy.cutoff_date and start >= policy.cutoff_date) else set()
     days = days_between(start, end)
     prev_end = start - timedelta(days=1)
     prev_start = prev_end - timedelta(days=len(days) - 1)
@@ -169,7 +195,7 @@ def build_period_report(db, start, end, include_prev=True):
     keys = [m[1] for m in METRICS]
     values = {}
     for side, begin, finish in windows:
-        for company in SUBJECTS:
+        for company in active_subjects:
             calculated = engine.compute_analysis_rows(company, keys, begin, finish, aggregate=True, clip_to_season=False)
             for key in keys:
                 values[side, company, key] = report_value(calculated.get(key, {}).get('value_biz_date'))
@@ -185,12 +211,12 @@ def build_period_report(db, start, end, include_prev=True):
     peer_start_date = min(peer_days)
     peer_end_date = max(peer_days)
     weather = compute_period_weather(db, start, end, peer_start_date, peer_end_date, prev_start, prev_end, prev_valid)
-    period_plans = compute_period_plans(db, start, end)
+    period_plans = compute_period_plans(db, start, end, scope_policy=policy)
 
     pages = []
     for chapter, key, label, unit in METRICS:
         rows = []
-        for company in SUBJECTS:
+        for company in active_subjects:
             row = {'name': COMPANIES[company], 'company': company,
                    'curr': values.get(('curr', company, key)),
                    'plan': round(period_plans.get((company, key)), 2) if period_plans.get((company, key)) is not None else None,
@@ -200,19 +226,20 @@ def build_period_report(db, start, end, include_prev=True):
             row['missing'] = {}
             rows.append(row)
         pages.append({'chapter': chapter, 'key': key, 'title': label, 'unit': unit,
-                      'paragraphs': metric_story(label, rows, unit, prev_valid), 'rows': rows})
+                      'paragraphs': metric_story(label, rows, unit, prev_valid, stopped_units=stopped_units), 'rows': rows})
     # 跨月逐月展示正式标煤计划；截止日之前的月累计不与所选周期混淆。
     cursor = start.replace(day=1)
-    units = [{'company': c, 'company_cn': COMPANIES[c]} for c in COMPANIES]
-    hierarchy = {'Group': ['BeiHai', 'XiangHai', 'GongRe', 'JinZhou', 'BeiFang', 'JinPu', 'ZhuangHe', 'YanJiuYuan'],
+    units = [{'company': c, 'company_cn': COMPANIES[c]} for c in COMPANIES if not (policy.hide_north_three_in_display and policy.is_north_three(c))]
+    hierarchy = {'Group': [c for c in ['BeiHai', 'XiangHai', 'GongRe', 'JinZhou', 'BeiFang', 'JinPu', 'ZhuangHe', 'YanJiuYuan']
+                           if not (policy.hide_north_three_in_display and policy.is_north_three(c))],
                  'ZhuChengQu': ['BeiHai', 'XiangHai', 'GongRe']}
     while cursor <= end:
         cutoff = min(end, cursor.replace(day=monthrange(cursor.year, cursor.month)[1]))
-        plan = get_monthly_coal_progress(db, cutoff.isoformat(), units, hierarchy)
+        plan = get_monthly_coal_progress(db, cutoff.isoformat(), units, hierarchy, scope_policy=policy)
         remaining_days = monthrange(cutoff.year, cutoff.month)[1] - cutoff.day
         rows = []
         for item in plan['items']:
-            if item['company'] not in SUBJECTS:
+            if item['company'] not in active_subjects:
                 continue
             rows.append({'name': item['company_cn'], 'unit': '吨', 'plan': report_value(item['plan_value']), 'curr': report_value(item['actual_value']),
                          'percent': item['completion_percent'],

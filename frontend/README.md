@@ -1,3 +1,8 @@
+## 2026-12-14 新增「北部三家口径模式」全局配置页签及「数据查询与分析」局部口径联动 (`GlobalManagementView.vue`, `DataAnalysisView.vue`, `DataEntryView.vue`, `MonthlyCoalProgressCard.vue`, `api.js`)
+- **`src/projects/daily_report_25_26/pages/GlobalManagementView.vue` & `services/api.js`**：新增 `unit_scope` 独立标签页及「北部三家口径模式」概览卡片，接入 `getUnitScopeConfig()` / `saveUnitScopeConfig()` 管理「正常模式 / 停报模式 / 可比模式」、截断业务日期 `T` 与跨 `T` 分母计算原则；`getTemplate()` 支持透传 `bizDate`。
+- **`src/projects/daily_report_25_26/pages/DataAnalysisView.vue`**：在全局设为停报或可比模式时，在单位多选区上方展示「含北部三家单位」/「不含北部三家单位」局部单选切换（默认分别继承 `include` / `exclude`），切换至「不含」时实时隐藏并从 `selectedUnits` 剔除北部三家；批查、环比与智能报告请求统一携带 `north_three_scope`。
+- **`src/projects/daily_report_25_26/pages/DataEntryView.vue` & `components/MonthlyCoalProgressCard.vue`**：加载模板透传当前选定 `bizDate` 以兼容 `< T` 历史煤库全量查阅与 `>= T` 留存 3 家填报；可比模式同步过滤完成率卡片中的北部三家行（`npm --prefix frontend run build` 1120 modules，23.62s 通过）。
+
 ## 2026-12-13 优化生产运行汇报「导出数据 (XLSX)」默认 7 天业务日期区间与导出交互 (`PeriodReportView.vue`, `api.js`)
 - **`src/projects/daily_report_25_26/pages/PeriodReportView.vue`**：接入 `getDashboardBizDate('daily_report_25_26')` 获取全局 `set_biz_date`，在 `onMounted` 初始化及每次点击「导出数据 (XLSX)」打开弹窗（`openExportXlsxModal()`）时均默认选中以业务日期为结尾的 7 天区间（如 `12.6–12.12`，并异步刷新最新 `set_biz_date`）；重构 `.export-modal-card` 原生 CSS 排版（修复原失效 Tailwind 类导致的底部按钮错位/高低不一、`export-modal-body` 未设内部滚动溢出及 `--text-sub` 缺失问题），分组呈现「统计日期区间（双列等宽）」「导出选项与自定义文件名」与「9 个标准化 Sheet（默认 3×3 紧凑标签矩阵，支持 `showExportSheetsDetail` 展开详述）」，底部统一 `36px` 按钮组并集成快捷周期胶囊、日期实时校验、`AbortController` 取消导出与非阻塞耗时提示。
 - **`src/projects/daily_report_25_26/services/api.js`**：`exportPeriodReportXlsx()` 在自定义 `filename` 未带 `.xlsx` 后缀时自动补全 `.xlsx`（`npm --prefix frontend run build` 1120 modules，30.26s 通过）。

@@ -44,6 +44,10 @@
             <span class="meta-label">基准业务日期</span>
             <strong class="meta-value highlight-num">{{ currentBizDate || '加载中…' }}</strong>
           </div>
+          <div class="meta-card">
+            <span class="meta-label">北部三家口径模式</span>
+            <strong class="meta-value">{{ unitScopeSummaryText }}</strong>
+          </div>
         </div>
       </section>
 
@@ -60,6 +64,7 @@
               <option value="submissions">📋 业务操作记录</option>
               <option value="algorithms">🧮 生产指标与算法体系</option>
               <option value="season_params">⚙️ 供暖期与时间参数</option>
+              <option value="unit_scope">🏭 集团口径与停报模式</option>
               <option value="kdocs_complaint">📋 12345投诉底表(金山文档)</option>
               <option value="weather_mgmt">⛅ 导入气温数据管理</option>
               <option value="spot_elec_sync">⚡ 电力现货数据获取</option>
@@ -94,6 +99,14 @@
           >
             <span class="tab-icon" aria-hidden="true">⚙️</span>
             <span class="tab-label">供暖期与时间参数</span>
+          </button>
+          <button
+            type="button"
+            :class="['sidebar-tab-btn', { active: activeTab === 'unit_scope' }]"
+            @click="selectTab('unit_scope', $event)"
+          >
+            <span class="tab-icon" aria-hidden="true">🏭</span>
+            <span class="tab-label">集团口径与停报模式</span>
           </button>
           <button
             type="button"
@@ -894,6 +907,112 @@
           </div>
 
           <!-- ========================================== -->
+          <!-- Tab: 🏭 集团口径与停报模式（北部三家单位开关） -->
+          <!-- ========================================== -->
+          <div v-if="activeTab === 'unit_scope'" class="pane-content-wrapper">
+            <section class="card elevated section-card">
+              <div class="card-header-row">
+                <div>
+                  <div class="card-header-with-tag">
+                    <span class="card-header">🏭 集团口径与停报模式控制（北部三家单位）</span>
+                    <span class="header-pill is-primary">{{ unitScopeSummaryText }}</span>
+                  </div>
+                  <p class="sub block-sub">
+                    控制<strong>金州热电、北方热电、金普热电</strong>的集团口径运行模式。所有模式均<strong>不修改数据库原始记录</strong>，可随时安全切换。
+                  </p>
+                </div>
+                <div class="section-actions">
+                  <button
+                    class="btn primary execute-sandbox-btn"
+                    type="button"
+                    :disabled="savingUnitScope"
+                    @click="saveUnitScope"
+                  >
+                    {{ savingUnitScope ? '💾 正在保存…' : '💾 保存口径设置' }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="unitScopeTip" :class="['page-tip', unitScopeTip.type]">
+                {{ unitScopeTip.text }}
+              </div>
+
+              <div class="form-group-panel">
+                <div class="unit-scope-mode-grid">
+                  <label
+                    class="unit-scope-option-card"
+                    :class="{ active: unitScopeForm.mode === 'normal' }"
+                  >
+                    <input v-model="unitScopeForm.mode" type="radio" value="normal" />
+                    <div class="unit-scope-option-body">
+                      <div class="unit-scope-option-title">🟢 正常模式</div>
+                      <p class="unit-scope-option-desc">维持 8 家实体单位全部参与每日填报、审批、看板、简报及全口径汇总。</p>
+                    </div>
+                  </label>
+
+                  <label
+                    class="unit-scope-option-card"
+                    :class="{ active: unitScopeForm.mode === 'stop_report' }"
+                  >
+                    <input v-model="unitScopeForm.mode" type="radio" value="stop_report" />
+                    <div class="unit-scope-option-body">
+                      <div class="unit-scope-option-title">🟡 停报模式（自 T 日起停报）</div>
+                      <p class="unit-scope-option-desc">各处保留三家单位名称。&lt; T 按真实历史展示；≥ T 起自动截断，三家本期值按 0 计（即使误填也不计入、不再算暖收入），去年同期保留 8 家。</p>
+                    </div>
+                  </label>
+
+                  <label
+                    class="unit-scope-option-card"
+                    :class="{ active: unitScopeForm.mode === 'comparable' }"
+                  >
+                    <input v-model="unitScopeForm.mode" type="radio" value="comparable" />
+                    <div class="unit-scope-option-body">
+                      <div class="unit-scope-option-title">🟣 可比模式（自始无三家）</div>
+                      <p class="unit-scope-option-desc">各展示与汇总处不再显示北部三家单位名称，全部历史值、去年同期及全口径汇总均按自始无这三家（5 家）计算。&lt; T 历史填报表仍可查阅。</p>
+                    </div>
+                  </label>
+                </div>
+
+                <div v-if="unitScopeForm.mode !== 'normal'" class="season-control-form-grid" style="margin-top: 14px;">
+                  <label class="field">
+                    <span class="field-title">📌 生效截断业务日期 T（按数据业务日期判断）</span>
+                    <input v-model="unitScopeForm.cutoff_date" type="date" class="input highlight-date-input" />
+                    <small class="field-help">自日期 T 当天起，填报、审批与煤炭库存表不再要求这三家，计算引擎自 T 起硬截断三家新增数据。</small>
+                  </label>
+
+                  <div v-if="unitScopeForm.mode === 'stop_report'" class="field">
+                    <span class="field-title">📐 跨 T 日累计单耗分母原则</span>
+                    <div class="denom-radio-group">
+                      <label class="denom-radio-item">
+                        <input v-model="unitScopeForm.stop_denom_mode" type="radio" value="max" />
+                        <span>最大分母（默认，8 家面积）</span>
+                      </label>
+                      <label class="denom-radio-item">
+                        <input v-model="unitScopeForm.stop_denom_mode" type="radio" value="min" />
+                        <span>最小分母（5 家面积）</span>
+                      </label>
+                      <label class="denom-radio-item">
+                        <input v-model="unitScopeForm.stop_denom_mode" type="radio" value="weighted" />
+                        <span>按日加权分母（T 前按 8 家、T 起按 5 家加权）</span>
+                      </label>
+                    </div>
+                    <small class="field-help">仅看 ≥ T 的单日单耗固定使用 5 家面积；去年同期保持 8 家面积。</small>
+                  </div>
+                </div>
+              </div>
+
+              <div class="season-safety-notice">
+                <div class="safety-title">🛡️ 运行机制与注意事项</div>
+                <ul class="safety-list">
+                  <li><strong>零数据库改动：</strong> 所有历史数据 100% 保留；切换为「停报模式」或「可比模式」后，在「数据查询与分析」页面会自动出现局部开关以供灵活对比。</li>
+                  <li><strong>12 月及跨期标煤计划：</strong> 停报模式下，跨 T 月份（如 12 月）仍沿用原 8 家集团月计划，纯 ≥ T 整月（如 1 月起）自动改用留存 5 家计划相加；可比模式下全期均改用留存 5 家计划相加。</li>
+                  <li><strong>切换后手动清缓存：</strong> 保存模式或修改日期 T 后，请前往看板缓存管理手动清除旧缓存，以确保数据看板读取最新口径结果。</li>
+                </ul>
+              </div>
+            </section>
+          </div>
+
+          <!-- ========================================== -->
           <!-- Tab 3: 📋 12345投诉底表 (金山文档) 接入与配置 -->
           <!-- ========================================== -->
           <div v-if="activeTab === 'kdocs_complaint'" class="pane-content-wrapper">
@@ -1216,6 +1335,8 @@ import {
   runEnsembleTemperatureImportNow,
   clearEnsembleTemperatureAutoImportHistory,
   getDailyReportSubmissionLogs,
+  getUnitScopeConfig,
+  saveUnitScopeConfig,
 } from '../services/api'
 
 const route = useRoute()
@@ -1492,6 +1613,23 @@ const savingBizDate = ref(false)
 const bizDateTip = ref(null)
 const autoAlignBizDate = ref(true)
 
+// 北部三家单位口径三态模式状态
+const unitScopeForm = ref({
+  mode: 'normal',
+  cutoff_date: '',
+  stop_denom_mode: 'max',
+})
+const savingUnitScope = ref(false)
+const unitScopeTip = ref(null)
+
+const unitScopeSummaryText = computed(() => {
+  const m = unitScopeForm.value.mode
+  const t = unitScopeForm.value.cutoff_date
+  if (m === 'stop_report') return t ? `停报模式 (${t} 起)` : '停报模式'
+  if (m === 'comparable') return t ? `可比模式 (${t} 起)` : '可比模式'
+  return '正常模式 (8家)'
+})
+
 // 算法元数据
 const categories = ref([])
 const catalogList = ref([])
@@ -1570,6 +1708,7 @@ onMounted(async () => {
   fetchSubmissionLogs(1).catch(() => {})
   await loadSeasonConfig()
   await loadBizDate()
+  await loadUnitScopeConfig()
   await loadCatalog()
   await loadKdocsConfig()
   await refreshWeatherPanels()
@@ -1683,6 +1822,53 @@ async function loadBizDate() {
   }
 }
 
+async function loadUnitScopeConfig() {
+  try {
+    const data = await getUnitScopeConfig(projectKey)
+    if (data?.ok) {
+      unitScopeForm.value = {
+        mode: data.mode || 'normal',
+        cutoff_date: data.cutoff_date || '',
+        stop_denom_mode: data.stop_denom_mode || 'max',
+      }
+    }
+  } catch (err) {
+    console.error('加载集团口径配置失败', err)
+  }
+}
+
+async function saveUnitScope() {
+  if (unitScopeForm.value.mode !== 'normal' && !unitScopeForm.value.cutoff_date) {
+    unitScopeTip.value = { type: 'error', text: '停报模式和可比模式必须选择有效的生效截断日期 T' }
+    return
+  }
+  savingUnitScope.value = true
+  unitScopeTip.value = null
+  try {
+    const res = await saveUnitScopeConfig(projectKey, {
+      mode: unitScopeForm.value.mode,
+      cutoff_date: unitScopeForm.value.cutoff_date || '',
+      stop_denom_mode: unitScopeForm.value.stop_denom_mode || 'max',
+    })
+    unitScopeForm.value = {
+      mode: res.mode || 'normal',
+      cutoff_date: res.cutoff_date || '',
+      stop_denom_mode: res.stop_denom_mode || 'max',
+    }
+    unitScopeTip.value = {
+      type: 'success',
+      text: `✅ ${res.message || '集团口径运行模式已保存'}`,
+    }
+  } catch (err) {
+    unitScopeTip.value = {
+      type: 'error',
+      text: `❌ 保存失败：${err.message}`,
+    }
+  } finally {
+    savingUnitScope.value = false
+  }
+}
+
 function setBizDateQuick(type) {
   const d = new Date()
   if (type === 'today') {
@@ -1754,6 +1940,7 @@ async function refreshAll() {
   await spotSyncPanelRef.value?.refresh?.()
   await loadSeasonConfig()
   await loadBizDate()
+  await loadUnitScopeConfig()
   await loadCatalog()
   await loadKdocsConfig()
   if (sandboxResult.value) {
@@ -4413,6 +4600,73 @@ async function executeSandbox() {
 
   .win-val {
     font-size: 15px;
+  }
+}
+
+.unit-scope-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.unit-scope-option-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.unit-scope-option-card.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.12);
+}
+
+.unit-scope-option-card input[type="radio"] {
+  margin-top: 3px;
+}
+
+.unit-scope-option-title {
+  font-weight: 700;
+  font-size: 14px;
+  color: #0f172a;
+  margin-bottom: 4px;
+}
+
+.unit-scope-option-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.denom-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.denom-radio-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #1e293b;
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .unit-scope-mode-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

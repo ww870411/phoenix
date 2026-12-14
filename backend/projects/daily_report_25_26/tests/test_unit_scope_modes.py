@@ -1,0 +1,375 @@
+"""北部三家口径三模式（正常/停报/可比）、防漏报解除及局部联动回归测试；不写业务库。"""
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from backend.projects.daily_report_25_26.api.global_management import public_router, router as admin_router
+from backend.projects.daily_report_25_26.services.daily_brief import GROUP_COMPANIES
+from backend.projects.daily_report_25_26.services.monthly_coal_progress import build_monthly_coal_progress
+from backend.services.auth_manager import get_current_session
+from backend.services.dashboard_expression import _strip_north_three_from_dashboard
+from backend.services.heating_metrics.analysis_engine import HeatingAnalysisEngine
+from backend.services.heating_metrics.daily_engine import DailyDashboardEngine
+from backend.services.heating_metrics.unit_scope import (
+    UnitScopePolicy,
+    get_unit_scope_config,
+    save_unit_scope_config,
+)
+from backend.services.runtime_expression import render_spec
+
+
+def _make_raw(company, day_str, item='consumption_std_coal', value=10.0, unit='吨'):
+    return {
+        'company': company,
+        'company_cn': company,
+        'item': item,
+        'item_cn': item,
+        'unit': unit,
+        'date': date.fromisoformat(day_str),
+        'value': Decimal(str(value)),
+    }
+
+
+def _policy(mode='normal', cutoff='2026-12-16', denom='max'):
+    return UnitScopePolicy(
+        global_mode=mode,
+        effective_mode=mode,
+        cutoff_date=date.fromisoformat(cutoff) if cutoff else None,
+        stop_denom_mode=denom,
+    )
+
+
+def _const_pair():
+    areas = {
+        'GongRe': 100.0,
+        'JinZhou': 20.0,
+        'BeiFang': 30.0,
+        'JinPu': 10.0,
+        'ZhuangHe': 40.0,
+        'YanJiuYuan': 0.0,
+    }
+    const_map = {(comp, 'amount_heating_fee_area'): float(val) for comp, val in areas.items()}
+    const_map[('JinZhou', 'eco_season_heating_income')] = 156.0
+    const_map[('BeiHai', 'eco_season_heating_income')] = 312.0
+    return dict(const_map), dict(const_map)
+
+
+def test_unit_scope_config_validation_and_persistence(tmp_path):
+    stored = {}
+
+    def fake_get(_sec, **kwargs):
+        return stored.get('val', dict(kwargs.get('defaults') or {}))
+
+    def fake_upd(_sec, value, **kwargs):
+        stored['val'] = dict(value)
+        return stored['val']
+
+    with patch('backend.services.heating_metrics.unit_scope.get_settings_section', side_effect=fake_get), \
+         patch('backend.services.heating_metrics.unit_scope.update_settings_section', side_effect=fake_upd):
+        try:
+            save_unit_scope_config('stop_report', None, 'max', project_key='daily_report_25_26')
+            assert False, '停报模式缺少截止日期应报错'
+        except ValueError:
+            pass
+
+        saved = save_unit_scope_config(
+            'stop_report',
+            '2026-12-16',
+            'weighted',
+            project_key='daily_report_25_26',
+            updated_by='admin',
+        )
+        assert saved['mode'] == 'stop_report'
+        assert saved['cutoff_date'] == '2026-12-16'
+        assert saved['stop_denom_mode'] == 'weighted'
+        assert get_unit_scope_config('daily_report_25_26')['mode'] == 'stop_report'
+
+
+def test_global_management_unit_scope_api_auth():
+    app = FastAPI()
+    app.include_router(public_router)
+    app.include_router(admin_router)
+    client = TestClient(app)
+
+    with patch('backend.projects.daily_report_25_26.api.global_management.get_unit_scope_config',
+               return_value={'mode': 'normal', 'cutoff_date': None, 'stop_denom_mode': 'max'}):
+        resp = client.get('/global-management/unit-scope')
+        assert resp.status_code == 200
+        assert resp.json()['mode'] == 'normal'
+
+    app.dependency_overrides[get_current_session] = lambda: SimpleNamespace(
+        group='unit_admin',
+        username='u1',
+        permissions=SimpleNamespace(actions=SimpleNamespace(can_access_admin_console=False)),
+    )
+    resp_forbidden = client.post('/global-management/unit-scope', json={'mode': 'comparable', 'cutoff_date': '2026-12-16'})
+    assert resp_forbidden.status_code == 403
+
+    app.dependency_overrides[get_current_session] = lambda: SimpleNamespace(
+        group='Global_admin',
+        username='admin',
+        permissions=SimpleNamespace(actions=SimpleNamespace(can_access_admin_console=True)),
+    )
+    with patch('backend.projects.daily_report_25_26.api.global_management.get_unit_scope_config',
+               return_value={'mode': 'normal', 'cutoff_date': None, 'stop_denom_mode': 'max'}), \
+         patch('backend.projects.daily_report_25_26.api.global_management.save_unit_scope_config',
+               return_value={'mode': 'comparable', 'cutoff_date': '2026-12-16', 'stop_denom_mode': 'max'}), \
+         patch('backend.projects.daily_report_25_26.api.global_management.log_session_operation'):
+        resp_ok = client.post('/global-management/unit-scope', json={'mode': 'comparable', 'cutoff_date': '2026-12-16'})
+        assert resp_ok.status_code == 200
+        body = resp_ok.json()
+        assert (body.get('config', {}).get('mode') or body.get('mode')) == 'comparable'
+
+
+def test_daily_engine_stop_report_truncation_and_denominators():
+    """停报模式：>=T 当日脏数据清零，单日分母为5家，同期保持8家，跨T支持 max/min/weighted。"""
+    const_pair = _const_pair()
+    raw_rows = []
+    for day in range(1, 21):
+        d_curr = f'2026-12-{day:02d}'
+        d_peer = f'2025-12-{day:02d}'
+        for d in (d_curr, d_peer):
+            raw_rows.append(_make_raw('GongRe', d, 'consumption_station_heat', 100.0, 'GJ'))
+            raw_rows.append(_make_raw('JinZhou', d, 'amount_heat_supply', 100.0, 'GJ'))
+
+    def _run_with_denom(denom):
+        policy = _policy('stop_report', '2026-12-16', denom)
+        with patch('backend.services.heating_metrics.daily_engine.resolve_scope_policy', return_value=policy):
+            sess = MagicMock()
+
+            def fake_exec(stmt, params=None):
+                sql = str(stmt)
+                r = MagicMock()
+                if 'sum_month_total_net_complaints' in sql:
+                    r.mappings.return_value.all.return_value = []
+                    return r
+                if 'FROM daily_basic_data' in sql:
+                    cutoff = params.get('north_three_cutoff')
+
+                    def _sum_range(comp, item, start_d, end_d, apply_cutoff):
+                        total = 0.0
+                        for row in raw_rows:
+                            if row['company'] != comp or row['item'] != item:
+                                continue
+                            if not (start_d <= row['date'] <= end_d):
+                                continue
+                            if apply_cutoff and cutoff and comp in ('JinZhou', 'BeiFang', 'JinPu') and row['date'] >= cutoff:
+                                continue
+                            if policy.is_comparable and comp in ('JinZhou', 'BeiFang', 'JinPu'):
+                                continue
+                            total += float(row['value'])
+                        return total
+
+                    pairs = sorted({(row['company'], row['item'], row['unit']) for row in raw_rows})
+                    out_tuples = []
+                    for comp, item, unit in pairs:
+                        if policy.is_comparable and comp in ('JinZhou', 'BeiFang', 'JinPu'):
+                            continue
+                        v_biz = _sum_range(comp, item, params['biz_date'], params['biz_date'], True)
+                        v_peer = _sum_range(comp, item, params['peer_date'], params['peer_date'], False)
+                        s7_biz = _sum_range(comp, item, params['biz_7d_start'], params['biz_7d_end'], True)
+                        s7_peer = _sum_range(comp, item, params['peer_7d_start'], params['peer_7d_end'], False)
+                        sm_biz = _sum_range(comp, item, params['biz_month_start'], params['biz_month_end'], True)
+                        sm_peer = _sum_range(comp, item, params['peer_month_start'], params['peer_month_end'], False)
+                        sy_biz = _sum_range(comp, item, params['biz_ytd_start'], params['biz_ytd_end'], True)
+                        sy_peer = _sum_range(comp, item, params['peer_ytd_start'], params['peer_ytd_end'], False)
+                        out_tuples.append((comp, comp, item, item, unit, v_biz, v_peer, s7_biz, s7_peer, sm_biz, sm_peer, sy_biz, sy_peer))
+                    r.fetchall.return_value = out_tuples
+                    return r
+                r.fetchall.return_value = []
+                r.mappings.return_value.all.return_value = []
+                return r
+
+            sess.execute.side_effect = fake_exec
+            eng = DailyDashboardEngine(sess)
+            with patch.object(eng, 'fetch_constants', return_value=const_pair):
+                basics = eng.compute_sum_basic_data('2026-12-20')
+                groups = eng.compute_groups('2026-12-20')
+            return basics, groups
+
+    basics_max, groups_max = _run_with_denom('max')
+    jz_heat = next(r for r in basics_max if r['company'] == 'JinZhou' and r['item'] == 'amount_heat_supply')
+    assert jz_heat['value_biz_date'] == 0.0
+    assert jz_heat['sum_month_biz'] == 1500.0
+    assert jz_heat['value_peer_date'] == 100.0
+    jz_income = next(r for r in basics_max if r['company'] == 'JinZhou' and r['item'] == 'eco_heating_supply_income')
+    assert jz_income['value_biz_date'] == 0.0
+    assert jz_income['sum_month_biz'] == 15.0
+
+    rate_max = next(r for r in groups_max if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
+    assert abs(float(rate_max['value_biz_date']) - (100.0 / 140.0)) < 1e-6
+    assert abs(float(rate_max['value_peer_date']) - (200.0 / 200.0)) < 1e-6
+    assert abs(float(rate_max['sum_month_biz']) - (3500.0 / 200.0)) < 1e-6
+    assert abs(float(rate_max['sum_month_peer']) - (4000.0 / 200.0)) < 1e-6
+
+    _, groups_min = _run_with_denom('min')
+    rate_min = next(r for r in groups_min if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
+    assert abs(float(rate_min['sum_month_biz']) - (3500.0 / 140.0)) < 1e-6
+
+    _, groups_weighted = _run_with_denom('weighted')
+    rate_weighted = next(r for r in groups_weighted if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
+    assert abs(float(rate_weighted['sum_month_biz']) - (3500.0 / 185.0)) < 1e-6
+
+
+def test_analysis_engine_comparable_and_local_override():
+    """可比模式全时段按5家算并隐藏三家；局部开关可临时切换回含三家（按停报口径）或不含三家。"""
+    const_pair = _const_pair()
+    preloaded_comp = {
+        ('GongRe', 'consumption_station_heat'): {'company_cn': '供热公司', 'item_cn': '站耗热量', 'unit': 'GJ', 'biz': 100.0, 'peer': 100.0},
+    }
+    preloaded_all = {
+        ('GongRe', 'consumption_station_heat'): {'company_cn': '供热公司', 'item_cn': '站耗热量', 'unit': 'GJ', 'biz': 100.0, 'peer': 100.0},
+        ('JinZhou', 'amount_heat_supply'): {'company_cn': '金州热电', 'item_cn': '供热量', 'unit': 'GJ', 'biz': 100.0, 'peer': 100.0},
+    }
+    comp_policy = _policy('comparable', '2026-12-16', 'max')
+    with patch('backend.services.heating_metrics.analysis_engine.resolve_scope_policy',
+               side_effect=lambda _pk='daily_report_25_26', north_three_scope=None: (
+                   _policy('stop_report', '2026-12-16', 'max') if north_three_scope == 'include' else comp_policy
+               )):
+        eng_comp = HeatingAnalysisEngine(MagicMock())
+        with patch.object(eng_comp, 'fetch_constants', return_value=const_pair), \
+             patch.object(eng_comp, 'fetch_base_aggregated_range', return_value=preloaded_comp):
+            comp_rows = eng_comp.compute_company_analysis('2026-12-10', '2026-12-10')
+            assert all(r['company'] != 'JinZhou' for r in comp_rows)
+            grp_comp = eng_comp.compute_groups_analysis('2026-12-10', '2026-12-10')
+            rate_comp = next(r for r in grp_comp if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
+            assert abs(float(rate_comp['value_biz_date']) - (100.0 / 140.0)) < 1e-6
+            assert abs(float(rate_comp['value_peer_date']) - (100.0 / 140.0)) < 1e-6
+
+        eng_inc = HeatingAnalysisEngine(MagicMock(), north_three_scope='include')
+        with patch.object(eng_inc, 'fetch_constants', return_value=const_pair), \
+             patch.object(eng_inc, 'fetch_base_aggregated_range', return_value=preloaded_all):
+            inc_rows = eng_inc.compute_company_analysis('2026-12-10', '2026-12-10')
+            assert any(r['company'] == 'JinZhou' for r in inc_rows)
+            grp_inc = eng_inc.compute_groups_analysis('2026-12-10', '2026-12-10')
+            rate_inc = next(r for r in grp_inc if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
+            assert abs(float(rate_inc['value_biz_date']) - (200.0 / 200.0)) < 1e-6
+
+
+def test_monthly_coal_progress_stop_and_comparable_plan_rollup():
+    """停报模式12月跨T沿用8家Group计划、1月按5家加总；可比模式始终隐藏三家且按5家加总计划。"""
+    units = [
+        {'company': c, 'company_cn': c}
+        for c in ('Group', 'ZhuChengQu', 'BeiHai', 'XiangHai', 'GongRe', 'JinZhou', 'BeiFang', 'JinPu', 'ZhuangHe', 'YanJiuYuan')
+    ]
+    hierarchy = {'Group': GROUP_COMPANIES, 'ZhuChengQu': ['BeiHai', 'XiangHai', 'GongRe']}
+    plan_rows = [
+        {'company': 'Group', 'value': 1000, 'unit': '吨'},
+        {'company': 'BeiHai', 'value': 200, 'unit': '吨'},
+        {'company': 'XiangHai', 'value': 200, 'unit': '吨'},
+        {'company': 'ZhuangHe', 'value': 100, 'unit': '吨'},
+        {'company': 'JinZhou', 'value': 300, 'unit': '吨'},
+        {'company': 'BeiFang', 'value': 150, 'unit': '吨'},
+        {'company': 'JinPu', 'value': 50, 'unit': '吨'},
+    ]
+    dec_days = [f'2026-12-{d:02d}' for d in range(1, 21)]
+    dec_actuals = [
+        {'company': 'BeiHai', 'value': 100, 'unit': '吨', 'dates': dec_days},
+        {'company': 'XiangHai', 'value': 100, 'unit': '吨', 'dates': dec_days},
+        {'company': 'ZhuangHe', 'value': 50, 'unit': '吨', 'dates': dec_days},
+        {'company': 'JinZhou', 'value': 90, 'unit': '吨', 'dates': [f'2026-12-{d:02d}' for d in range(1, 16)]},
+        {'company': 'BeiFang', 'value': 60, 'unit': '吨', 'dates': [f'2026-12-{d:02d}' for d in range(1, 16)]},
+        {'company': 'JinPu', 'value': 20, 'unit': '吨', 'dates': [f'2026-12-{d:02d}' for d in range(1, 16)]},
+    ]
+
+    stop_policy = _policy('stop_report', '2026-12-16', 'max')
+    dec_res = build_monthly_coal_progress('2026-12-20', plan_rows, dec_actuals, units, hierarchy, scope_policy=stop_policy)
+    dec_grp = next(i for i in dec_res['items'] if i['company'] == 'Group')
+    assert dec_grp['plan_value'] == 1000.0
+    assert dec_grp['actual_value'] == 420.0
+    assert dec_grp['status'] == 'ready'  # 12-16日起不再等三家，1..15日齐全即可出完成率
+
+    jan_days = [f'2027-01-{d:02d}' for d in range(1, 6)]
+    jan_actuals = [{'company': c, 'value': 50, 'unit': '吨', 'dates': jan_days} for c in ('BeiHai', 'XiangHai', 'ZhuangHe')]
+    jan_res = build_monthly_coal_progress('2027-01-05', plan_rows, jan_actuals, units, hierarchy, scope_policy=stop_policy)
+    jan_grp = next(i for i in jan_res['items'] if i['company'] == 'Group')
+    assert jan_grp['plan_value'] == 500.0  # 忽略Group直报1000，按留存5家(200+200+100)相加
+    assert jan_grp['status'] == 'ready'
+    jan_jz = next(i for i in jan_res['items'] if i['company'] == 'JinZhou')
+    assert jan_jz['actual_value'] == 0.0
+
+    comp_policy = _policy('comparable', '2026-12-16', 'max')
+    comp_res = build_monthly_coal_progress('2026-12-20', plan_rows, dec_actuals, units, hierarchy, scope_policy=comp_policy)
+    assert all(i['company'] not in ('JinZhou', 'BeiFang', 'JinPu') for i in comp_res['items'])
+    comp_grp = next(i for i in comp_res['items'] if i['company'] == 'Group')
+    assert comp_grp['plan_value'] == 500.0
+    assert comp_grp['actual_value'] == 250.0
+
+
+def test_workflow_coal_sheet_and_display_filtering():
+    """验证 <T 与 >=T 在审批清单、煤炭库存表以及看板/全口径渲染中的筛选逻辑。"""
+    from backend.projects.daily_report_25_26.api import legacy_full
+
+    template_sample = {
+        'BeiHai_Sheet': {'unit_id': 'BeiHai', 'sheet_name': '北海'},
+        'JinZhou_Sheet': {'unit_id': 'JinZhou', 'sheet_name': '金州'},
+        'BeiFang_Sheet': {'unit_id': 'BeiFang', 'sheet_name': '北方'},
+        'JinPu_Sheet': {'unit_id': 'JinPu', 'sheet_name': '金普'},
+        'ZhuangHe_Sheet': {'unit_id': 'ZhuangHe', 'sheet_name': '庄河'},
+    }
+    stop_policy = _policy('stop_report', '2026-12-16', 'max')
+    with patch.object(legacy_full, '_read_json', return_value=template_sample), \
+         patch('backend.services.heating_metrics.unit_scope.resolve_scope_policy', return_value=stop_policy):
+        before_units = legacy_full._collect_seed_units(date(2026, 12, 15))
+        after_units = legacy_full._collect_seed_units(date(2026, 12, 16))
+        assert 'JinZhou' in before_units and 'JinZhou' not in after_units
+        assert after_units == ['BeiHai', 'ZhuangHe']
+
+    dash_data = {
+        '2.边际利润': {'本期': {'集团汇总': {}, '金州热电': {}, '庄河环海': {}}, '同期': {'金州热电': {}, '北方热电': {}, '庄河环海': {}}},
+        '4.供暖单耗': {'本期': {'集团汇总': {}, '金普热电': {}, '庄河环海': {}}},
+        '5.标煤耗量': {'本期': {'集团汇总': 100, '金州热电': 0, '北方热电': 0, '北海': 50}},
+        '6.当日省市平台投诉量': {
+            '数据来源': {'groups': ['集团汇总'], 'sum_basic_data': ['金州热电', '庄河环海']},
+            '当日省市平台投诉量': {
+                '本期': {'集团汇总': 5, '金州热电': 1, '北方热电': 2, '金普热电': 1, '庄河环海': 1},
+                '同期': {'集团汇总': 6, '金州热电': 2, '北方热电': 1, '金普热电': 1, '庄河环海': 2},
+            },
+            '当日净投诉量': {
+                '本期': {'集团汇总': 3, '金州热电': 1, '北方热电': 1, '金普热电': 0, '庄河环海': 1},
+                '同期': {'集团汇总': 4, '金州热电': 1, '北方热电': 1, '金普热电': 1, '庄河环海': 1},
+            },
+        },
+        '7.煤炭库存明细': {'集团汇总': {}, '金州热电': {}, '北海热电': {}},
+        '11.各单位运行设备数量明细表': {'单位': ['北海热电厂', '金州热电', '庄河环海'], '本期数据': {'金州热电': {'a': 1}, '北海热电厂': {'a': 2}}},
+    }
+    _strip_north_three_from_dashboard(dash_data)
+    assert '金州热电' not in dash_data['2.边际利润']['本期']
+    assert '北方热电' not in dash_data['2.边际利润']['同期']
+    assert '金普热电' not in dash_data['4.供暖单耗']['本期']
+    assert '金州热电' not in dash_data['5.标煤耗量']['本期']
+    for metric_name in ('当日省市平台投诉量', '当日净投诉量'):
+        for phase in ('本期', '同期'):
+            bucket = dash_data['6.当日省市平台投诉量'][metric_name][phase]
+            assert '金州热电' not in bucket and '北方热电' not in bucket and '金普热电' not in bucket
+            assert '集团汇总' in bucket and '庄河环海' in bucket
+    assert '金州热电' not in dash_data['7.煤炭库存明细']
+    assert dash_data['11.各单位运行设备数量明细表']['单位'] == ['北海热电厂', '庄河环海']
+
+    crosstab_spec = {
+        '单位标识': 'Group/JinZhou/ZhuangHe',
+        '单位名': '经济运行部',
+        '表名': '分析简报',
+        '查询数据源': {'主键': {'company': 'Group/JinZhou/ZhuangHe', 'row_index': 0}, '主表': {'groups': ['Group'], 'default': 'sum_basic_data'}, '缩写': {'c': 'constant_data'}},
+        '类型': 'crosstab',
+        '列名1': ['项目', '单位', '集团全口径', '金州热电', '庄河环海'],
+        '列名2': ['', '', '(本期日)', '(本期日)', '(本期日)'],
+        '数据': [['发电量', '万kWh', '10', '20', '30']],
+        '项目字典': {},
+        '单位字典': {'Group': '集团全口径', 'JinZhou': '金州热电', 'ZhuangHe': '庄河环海'},
+    }
+    comp_policy = _policy('comparable', '2026-12-16', 'max')
+    fake_sess_cm = MagicMock()
+    fake_sess_cm.__enter__.return_value = MagicMock()
+    with patch('backend.services.runtime_expression.resolve_scope_policy', return_value=comp_policy), \
+         patch('backend.services.runtime_expression.get_session', return_value=fake_sess_cm), \
+         patch('backend.services.runtime_expression._fetch_metrics_from_view_batch', return_value={'Group': {}, 'JinZhou': {}, 'ZhuangHe': {}}), \
+         patch('backend.services.runtime_expression._fetch_constants_for_table', return_value={}):
+        rendered = render_spec(crosstab_spec, 'daily_report_25_26', {'company': 'Group'}, context={'biz_date': '2026-12-20'})
+    assert len(rendered['columns']) == 4
+    assert all('金州热电' not in col for col in rendered['columns'])
+    assert rendered['数据'] == [['发电量', '万kWh', 10.0, 30.0]]

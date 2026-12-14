@@ -148,14 +148,13 @@ class PublicationTests(TestCase):
 
 
 class BriefAssemblyTests(TestCase):
-    def test_profit_follows_dashboard_but_missing_physical_quantity_never_becomes_zero(self):
-        """整条装配链验证经确认的利润例外、同期缺项、主体层级和查询截止日。"""
+    def test_missing_raw_quantity_no_longer_blocks_brief_or_trend(self):
+        """取消防漏报拦截后，即使部分底表缺失也不再阻断简报与趋势计算。"""
         anchor = date(2026, 3, 25)
         days = [anchor - timedelta(days=i) for i in range(6, -1, -1)]
         peers = [d.replace(year=2025) for d in days]
         raw = [{'company': c, 'item': 'consumption_std_coal', 'date': d, 'value': 1}
                for c in GROUP_COMPANIES for d in days + peers]
-        # 当日北海煤耗缺报，但售电仍有申报：利润可沿用看板，煤耗不能补零。
         raw = [r for r in raw if not (r['company'] == 'BeiHai' and r['date'] == anchor)]
         raw.append({'company': 'BeiHai', 'item': 'amount_power_sales', 'date': anchor, 'value': 1})
         session = MagicMock()
@@ -184,16 +183,14 @@ class BriefAssemblyTests(TestCase):
             result = build_daily_brief(session, anchor)
         metrics = {m['key']: m for m in result['group']['metrics']}
         self.assertEqual(metrics['eco_comparable_marginal_profit']['value'], 100)
-        self.assertTrue(metrics['eco_comparable_marginal_profit']['missing_current'])
-        self.assertNotIn('calculation_note', metrics['eco_comparable_marginal_profit'])
-        self.assertIsNone(metrics['consumption_std_coal']['value'])
-        self.assertEqual(metrics['consumption_std_coal']['trend']['yoy_run'], 0)
+        self.assertEqual(metrics['eco_comparable_marginal_profit']['missing_current'], [])
+        self.assertEqual(metrics['consumption_std_coal']['value'], 100)
+        self.assertEqual(metrics['consumption_std_coal']['trend']['yoy_run'], 7)
         self.assertEqual([item['key'] for item in result['highlights']], [
             'eco_comparable_marginal_profit', 'consumption_std_coal', 'consumption_station_heat',
             'amount_daily_service_complaints', 'amount_daily_net_complaints',
         ])
-        self.assertEqual(result['highlights'][1]['text'], '标煤耗量：—。')
-        self.assertEqual(result['highlights'][1]['detail'], '')
+        self.assertIn('，已连续7日高于同期。', result['highlights'][1]['text'])
         self.assertIn('，已连续7日高于同期。', result['highlights'][0]['text'])
         self.assertEqual(result['highlights'][0]['text'].count('可比煤价边际利润'), 1)
         self.assertEqual(result['highlights'][0]['detail'], '')

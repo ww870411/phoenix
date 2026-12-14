@@ -34,6 +34,50 @@ from backend.services.project_data_paths import (
     resolve_global_date_path,
     resolve_project_config_path,
 )
+from backend.services.heating_metrics.unit_scope import NORTH_THREE_SET, resolve_scope_policy
+
+
+NORTH_THREE_DISPLAY_NAMES = {"金州热电", "北方热电", "金普热电", "金州", "北方", "金普", "金州热电厂", "北方热电厂", "金普热电厂"}
+
+
+def _strip_north_three_keys(mapping: Any) -> None:
+    if not isinstance(mapping, dict):
+        return
+    for key in list(mapping.keys()):
+        if str(key).strip() in NORTH_THREE_DISPLAY_NAMES or str(key).strip() in NORTH_THREE_SET:
+            mapping.pop(key, None)
+
+
+def _strip_north_three_from_dashboard(data: Dict[str, Any]) -> None:
+    """可比模式下从看板各板块中动态移除北部三家单位展示项，不改配置文件与数据库。"""
+    if not isinstance(data, dict):
+        return
+    phase_keys = ("本期", "同期", "本月累计", "同期月累计", "本供暖期累计", "同供暖期累计")
+    for section_key, section in data.items():
+        if not isinstance(section, dict):
+            continue
+        section_idx = str(section_key).split(".", 1)[0].strip()
+        if section_idx in {"2", "4", "5"} or any(
+            kw in section_key for kw in ("边际利润", "供暖单耗", "标煤耗量")
+        ):
+            for phase in phase_keys:
+                _strip_north_three_keys(section.get(phase))
+        elif section_idx == "6" or "投诉" in section_key:
+            for metric_name, metric_bucket in section.items():
+                if metric_name in {"数据来源", "查询结构", "计量单位"} or not isinstance(metric_bucket, dict):
+                    continue
+                _strip_north_three_keys(metric_bucket.get("本期"))
+                _strip_north_three_keys(metric_bucket.get("同期"))
+        elif section_idx == "7" or "煤炭库存" in section_key:
+            _strip_north_three_keys(section)
+        elif section_idx == "11" or "运行设备" in section_key:
+            if isinstance(section.get("单位"), list):
+                section["单位"] = [
+                    u for u in section["单位"]
+                    if str(u).strip() not in NORTH_THREE_DISPLAY_NAMES and str(u).strip() not in NORTH_THREE_SET
+                ]
+            _strip_north_three_keys(section.get("本期数据"))
+            _strip_north_three_keys(section.get("同期数据"))
 from backend.services.project_registry import get_default_project_key
 from backend.services import project_settings
 from backend.services.project_settings import get_settings_section
@@ -728,7 +772,7 @@ def evaluate_dashboard(
                 inventory_date = date.fromisoformat(push_date)
             except ValueError:
                 inventory_date = date.today()
-            _fill_coal_inventory(session, coal_detail_section, inventory_date)
+            _fill_coal_inventory(session, coal_detail_section, inventory_date, scope_policy=resolve_scope_policy(project_key))
 
         if _should_run("8"):
             _tick("正在计算：分中心单耗...")
@@ -764,6 +808,7 @@ def evaluate_dashboard(
                 item_cn_to_item,
                 metrics_cache,
                 _tick,
+                project_key=project_key,
             )
 
         if _should_run("11"):
@@ -771,6 +816,10 @@ def evaluate_dashboard(
         device_status_section = get_section_by_index("11", "11.各单位运行设备数量明细表")
         if _should_run("11") and isinstance(device_status_section, dict):
             _fill_device_status_section(session, device_status_section, push_date, company_cn_to_code, item_cn_to_item, _get_metrics)
+
+    policy = resolve_scope_policy(project_key)
+    if policy.hide_north_three_in_display:
+        _strip_north_three_from_dashboard(data)
 
     if selected_section_indexes:
         data = _extract_dashboard_subset(data, selected_section_indexes)
@@ -796,8 +845,10 @@ def _fill_coal_inventory(
     session,
     section: Dict[str, Any],
     target_date: date,
+    *,
+    scope_policy=None,
 ) -> None:
-    """填充煤炭库存明细模块."""
+    """填充煤炭库存明细模块。"""
     if not isinstance(section, dict):
         return
 
@@ -809,7 +860,13 @@ def _fill_coal_inventory(
     if root_label != "煤炭库存明细":
         return
 
+    policy = scope_policy or resolve_scope_policy()
+    mask_north_three = policy.is_comparable or (
+        policy.is_stop_report and policy.cutoff_date is not None and target_date >= policy.cutoff_date
+    )
+
     stmt = select(
+        CoalInventoryData.company,
         CoalInventoryData.company_cn,
         CoalInventoryData.storage_type_cn,
         CoalInventoryData.value,
@@ -817,10 +874,14 @@ def _fill_coal_inventory(
     rows = session.execute(stmt).all()
 
     inventory: Dict[str, Dict[str, float]] = {}
-    for company_cn, storage_type_cn, value in rows:
+    for company_code, company_cn, storage_type_cn, value in rows:
         company_key = str(company_cn or "").strip()
         storage_key = str(storage_type_cn or "").strip()
         if not company_key or not storage_key or value is None:
+            continue
+        if mask_north_three and (
+            policy.is_north_three(company_code) or company_key in NORTH_THREE_DISPLAY_NAMES
+        ):
             continue
         value_float = _decimal_to_float(value)
         storage_map = inventory.setdefault(company_key, {})
@@ -1078,10 +1139,13 @@ def _fetch_fast_group_daily_metric_map(
     session,
     item_code: str,
     dates: Sequence[date],
+    *,
+    scope_policy=None,
 ) -> Optional[Dict[str, Optional[float]]]:
     rule = FAST_GROUP_DAILY_METRIC_RULES.get(item_code)
     if not rule:
         return None
+    policy = scope_policy or resolve_scope_policy()
 
     ordered_dates: List[date] = []
     seen_dates: set[date] = set()
@@ -1094,11 +1158,16 @@ def _fetch_fast_group_daily_metric_map(
         return {}
 
     default_item = str(rule.get("default_item") or "").strip()
-    default_companies = [str(item).strip() for item in (rule.get("default_companies") or []) if str(item).strip()]
+    default_companies = [
+        str(item).strip()
+        for item in (rule.get("default_companies") or [])
+        if str(item).strip() and not (policy.is_comparable and policy.is_north_three(item))
+    ]
     extra_pairs = [
         (str(company).strip(), str(metric).strip())
         for company, metric in (rule.get("extra_pairs") or [])
         if str(company).strip() and str(metric).strip()
+        and not (policy.is_comparable and policy.is_north_three(company))
     ]
     if not default_item or not default_companies:
         return None
@@ -1109,13 +1178,16 @@ def _fetch_fast_group_daily_metric_map(
     for company, metric in extra_pairs:
         conditions.append((DailyBasicData.company == company) & (DailyBasicData.item == metric))
 
-    rows = (
+    query = (
         session.query(DailyBasicData.date, func.sum(DailyBasicData.value).label("total_value"))
         .filter(DailyBasicData.date.in_(ordered_dates))
         .filter(or_(*conditions))
-        .group_by(DailyBasicData.date)
-        .all()
     )
+    if policy.is_stop_report and policy.cutoff_date:
+        query = query.filter(
+            ~((DailyBasicData.company.in_(tuple(NORTH_THREE_SET))) & (DailyBasicData.date >= policy.cutoff_date))
+        )
+    rows = query.group_by(DailyBasicData.date).all()
 
     value_map: Dict[date, Optional[float]] = {}
     for row_date, total_value in rows:
@@ -1148,6 +1220,8 @@ def _fill_daily_trend_section(
     item_cn_to_code: Dict[str, str],
     shared_metrics_cache: Optional[Dict[str, Dict[str, Any]]] = None,
     tick_callback: Optional[Callable[[str], None]] = None,
+    *,
+    project_key: str = DEFAULT_PROJECT_KEY,
 ) -> None:
     """填充“10.每日对比趋势”板块的时间序列数据。"""
     if not isinstance(section, dict):
@@ -1223,8 +1297,11 @@ def _fill_daily_trend_section(
 
     fallback_group_codes = set(required_group_codes)
     if combined_group_dates:
+        policy = resolve_scope_policy(project_key)
         for item_code in list(required_group_codes):
-            direct_series = _fetch_fast_group_daily_metric_map(session, item_code, combined_group_dates)
+            direct_series = _fetch_fast_group_daily_metric_map(
+                session, item_code, combined_group_dates, scope_policy=policy
+            )
             if isinstance(direct_series, dict):
                 fast_metric_series_map[item_code] = direct_series
                 fallback_group_codes.discard(item_code)

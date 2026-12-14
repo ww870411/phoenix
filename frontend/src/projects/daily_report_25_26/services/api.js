@@ -1962,8 +1962,11 @@ export async function getSheetsSubmissionStatus(projectKey, configFile) {
 }
 
 export async function getTemplate(projectKey, sheetKey, options = {}) {
-  const { config } = options
-  const search = config ? `?config=${encodeURIComponent(config)}` : ''
+  const { config, bizDate } = options
+  const params = new URLSearchParams()
+  if (config) params.set('config', config)
+  if (bizDate) params.set('biz_date', bizDate)
+  const search = params.toString() ? `?${params.toString()}` : ''
   const response = await authAwareFetch(
     `${projectPath(projectKey)}/data_entry/sheets/${encodeURIComponent(sheetKey)}/template${search}`,
     {
@@ -4410,6 +4413,35 @@ export async function getJointEvaluation(projectKey = 'daily_report_25_26', para
   }
   return response.json()
 }
+
+// 读取北部三家单位（金州、北方、金普）集团口径三态运行模式配置
+export async function getUnitScopeConfig(projectKey = 'daily_report_25_26') {
+  const response = await authAwareFetch(`${projectPath(projectKey)}/global-management/unit-scope`, {
+    headers: attachAuthHeaders({ Accept: 'application/json' }),
+    cache: 'no-store',
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, '读取集团口径运行模式失败'))
+  }
+  return response.json()
+}
+
+// 保存北部三家单位集团口径三态运行模式配置（不修改数据库）
+export async function saveUnitScopeConfig(projectKey = 'daily_report_25_26', payload = {}) {
+  const response = await authAwareFetch(`${projectPath(projectKey)}/global-management/unit-scope`, {
+    method: 'POST',
+    headers: attachAuthHeaders({
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    }),
+    body: JSON.stringify(payload || {}),
+  })
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response, '保存集团口径运行模式失败'))
+  }
+  return response.json()
+}
+
 
 
 

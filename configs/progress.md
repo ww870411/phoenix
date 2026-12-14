@@ -1,5 +1,32 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-14 实现生产日报北部三家单位口径三态开关、解除防漏报拦截与数据分析局部联动 (`unit_scope.py`, `global_management.py`, `daily_engine.py`, `analysis_engine.py`, `daily_brief.py`, `dynamic_plan_actuals.py`, `monthly_coal_progress.py`, `period_report.py`, `network_water_service.py`, `dashboard_expression.py`, `runtime_expression.py`, `legacy_full.py`, `GlobalManagementView.vue`, `DataAnalysisView.vue`, `DataEntryView.vue`)
+- **缘由**：
+  1. 集团金州、北方、金普三家单位（`JinZhou` / `BeiFang` / `JinPu`）因股权剥离拟于业务日 `T` 起不再参与集团填报与汇总，且需同时满足“不删改数据库记录”以及“真实展示 vs 同口径对比”双重要求；
+  2. 原每日简报与动态计划实际值存在“防漏报拦截”，希望无论是否切换口径模式均先行取消；
+  3. 需要在「全局管理中心」提供独立标签页设置三态模式（正常 / 停报 / 可比）、生效日期 `T` 与停报跨 `T` 分母原则，并在「数据查询与分析」提供局部开关联动控制集团全口径及左侧单位多选框。
+- **改动点**：
+  - **配置与策略引擎**：
+    - `backend/services/heating_metrics/unit_scope.py`（新增）：在 `project_settings.json` 的 `unit_scope` 节点存取 `mode`（`normal` / `stop_report` / `comparable`）、`cutoff_date`（`T`）与 `stop_denom_mode`（`max` / `min` / `weighted`）；封装 `UnitScopePolicy` 与 `resolve_scope_policy()` 统一判定底表屏蔽、暖收入折算窗口、集团面积分母、`Group` 留存 5 家月计划重算、以及填报/审批 `>= T` 跳过规则。
+    - `backend/projects/daily_report_25_26/api/global_management.py` & `api/router.py`：新增 `GET /global-management/unit-scope` 与 `POST /global-management/unit-scope`（校验 `Global_admin`/控制台权限并记录审计日志）。
+  - **核心计算与防漏报解除**：
+    - `backend/services/heating_metrics/daily_engine.py` & `analysis_engine.py`：在 `stop_report` 模式对 `>= T` 的三家底表与暖收入按日硬截断为 `0`（忽略误填脏数据），`Group` 单日 `>= T` 取 5 家面积、同期保持 8 家面积、跨 `T` 累计支持 `max`/`min`/`weighted`；在 `comparable` 模式全时段（含 `< T` 与同期）仅按留存 5 家计算并隐藏三家；支持 `north_three_scope="include"|"exclude"` 局部覆盖。
+    - `backend/projects/daily_report_25_26/services/daily_brief.py`、`daily_brief_drivers.py` & `dynamic_plan_actuals.py`：全域取消防漏报拦截（不再因单日/底层项缺报阻断简报与月累计），保留发布日截止校验并接入三态策略。
+  - **专题报表与填报审批联动**：
+    - `monthly_coal_progress.py`、`dynamic_plan.py`、`dynamic_decomposition_service.py`、`period_report.py`、`period_report_export.py`、`network_water_service.py`、`dashboard_expression.py`、`runtime_expression.py`：落实 `comparable` 全量隐藏及 5 家计划重算、`stop_report` 跨 `T` 沿用 8 家月计划而整月 `>= T` 按 5 家加总并解除三家停报造成的进度阻塞，以及全网补水与工作簿隐藏/置零。
+    - `backend/projects/daily_report_25_26/api/legacy_full.py` & `services/data_analysis.py`：在 `biz_date >= T`（停报/可比模式）自动缩减 `_collect_seed_units()` 至 6 家、过滤每日填报清单与 `Coal_inventory_Sheet` 煤炭库存表至 3 家留存单位，同时保留 `< T` 历史日期完整填报与审批数据可查；扩展 `/data_analysis/schema` 下发 `unit_scope` 并使 `/data_analysis/query` 与 `/data_analysis/query-batch` 透传 `north_three_scope`。
+  - **前端改造**：
+    - `GlobalManagementView.vue` & `api.js`：新增「北部三家口径模式」独立标签页、概览卡、三态单选卡、`T` 日选择器与跨 `T` 分母原则设置。
+    - `DataAnalysisView.vue`：仅当全局为 `stop_report`/`comparable` 时渲染「含北部三家单位」/「不含北部三家单位」局部开关（默认按全局继承），选择「不含」时联动隐藏并剔除左侧多选框中的北部三家。
+    - `DataEntryView.vue` & `MonthlyCoalProgressCard.vue`：查询模板透传 `biz_date` 支持回看 `< T` 历史煤库全量行；可比模式过滤完成率徽标行。
+  - **测试更新与新增**：
+    - 新增 `backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py`（6 项单测）；更新 `test_daily_brief.py`、`test_daily_brief_drivers.py`、`test_dynamic_plan_actuals.py` 适配防漏报解除；修复 `analysis_engine.py` 中 `compute_beihai_sub_analysis` 缓存片段残留与 `monthly_coal_progress.py` 供暖季前 `expected == 0` 边界。
+  - **2026-12-14 补充修正（可比模式数据看板「投诉量分项」移除北部三家）**：
+    - `backend/services/dashboard_expression.py`：`_strip_north_three_from_dashboard()` 原精确匹配 `"6.当日省市平台服务投诉量"` 未能命中配置文件中的 `"6.当日省市平台投诉量"`；现改为按板块编号前缀（`2/4/5/6/7/11`）及关键词匹配，确保可比模式下 Section 6（`当日省市平台投诉量` / `当日净投诉量` 本期及同期）一并移除北部三家单位；同步在 `test_unit_scope_modes.py` 中补充 `6.当日省市平台投诉量` 真实键名用例。
+- **验证**：
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py -vv`：**6 passed**（专项覆盖三态模式、Section 6 真实键名剥离、分母原则、煤耗计划与填报审批截断）；
+  - `npm --prefix frontend run build`：**✓ 1120 modules transformed，built in 23.62s**（0 错误）。
+
 ## 2026-12-13 优化生产运行汇报「导出数据 (XLSX)」默认日期、新增 6 项辅材燃油耗量指标与导出性能 (`PeriodReportView.vue`, `api.js`, `period_report_export.py`, `period_report.py`, `test_period_report.py`)
 - **缘由**：
   1. 原页面及导出弹窗默认取 `latestDate` 回溯 8 天（9 天区间）且未接入全局业务日期 `set_biz_date`，点击「导出数据 (XLSX)」时未能默认选中以业务日期为结尾的 7 天区间（如 `12.6–12.12`）；

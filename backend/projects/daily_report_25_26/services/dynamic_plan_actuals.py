@@ -6,8 +6,8 @@ import math
 from sqlalchemy import text
 
 from backend.services.heating_metrics.analysis_engine import HeatingAnalysisEngine
-from backend.services.heating_metrics.season_utils import get_season_period, get_season_windows
-from .daily_brief import BriefEvidence
+from backend.services.heating_metrics.season_utils import get_season_period
+from backend.services.heating_metrics.unit_scope import resolve_scope_policy
 
 
 class _BufferedAnalysisEngine(HeatingAnalysisEngine):
@@ -17,6 +17,7 @@ class _BufferedAnalysisEngine(HeatingAnalysisEngine):
         super().__init__(session)
         self.raw = raw
         self.constants = constants
+        self._policy = resolve_scope_policy()
 
     def fetch_constants(self, biz_period, peer_period):
         return tuple({(r['company'], r['item']): float(r['value'])
@@ -25,10 +26,12 @@ class _BufferedAnalysisEngine(HeatingAnalysisEngine):
 
     def fetch_base_aggregated_range(self, biz_start, biz_end, peer_start, peer_end,
                                     companies=None, counter_anchor=None):
-        # 图表不需要同期列。仅将当前窗口的原始量送入标准计算引擎。
+        # 图表不需要同期列。仅将当前窗口的原始量送入标准计算引擎，并按全局口径策略执行 T 日截断。
         result = {}
         for row in self.raw:
             if not biz_start <= row['date'] <= biz_end or row['value'] is None:
+                continue
+            if self._policy.should_mask_raw_row(row['company'], row['date']):
                 continue
             if companies and row['company'] not in companies:
                 continue
@@ -100,29 +103,14 @@ def get_dynamic_plan_actuals_batch(session, company, metrics, start_month, end_m
     periods = {get_season_period(first) for _, first, _ in buckets if first <= effective_end}
     constants = session.execute(text('''SELECT company, item, period, value FROM constant_data
         WHERE period IN :periods'''), {'periods': tuple(periods)}).mappings().all()
-    expected = []
-    for period in sorted(periods):
-        days = [first for _, first, _ in buckets if first <= effective_end and get_season_period(first) == period]
-        period_end = min(effective_end, max(last for _, first, last in buckets if get_season_period(first) == period))
-        expected.extend(session.execute(text('''SELECT DISTINCT company, item, :period AS period
-            FROM daily_basic_data WHERE date BETWEEN :first AND :last AND value IS NOT NULL'''),
-            {'period': period, 'first': min(start, get_season_windows(days[0])['biz_season_start']),
-             'last': period_end}).mappings().all())
-    evidence = BriefEvidence(raw, expected, constants)
     engine = _BufferedAnalysisEngine(session, raw, constants)
+    metric_items = [metric['item'] for metric in metrics]
     for key, first, last_day in buckets:
         if first > effective_end:
             continue
         last_day = min(last_day, effective_end)
-        # 每项独立判断完整性，某项缺报不会清空其他指标；同一窗口只计算一次。
-        complete_items = []
-        for metric in metrics:
-            day = first
-            while day <= last_day and not evidence.check(company, metric['item'], day):
-                day += timedelta(days=1)
-            if day > last_day:
-                complete_items.append(metric['item'])
-        rows = engine.compute_analysis_rows(company, complete_items, first, last_day,
+        # 取消防漏报门禁保护，所有指标直接按发布日截断后的有效区间交由计算引擎输出。
+        rows = engine.compute_analysis_rows(company, metric_items, first, last_day,
                                              aggregate=granularity == 'month', clip_to_season=False)
         for metric in metrics:
             row = rows.get(metric['item'])

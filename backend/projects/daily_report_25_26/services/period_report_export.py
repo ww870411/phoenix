@@ -46,6 +46,8 @@ from .spot_analytics_helper import (
     normalize_spot_row,
 )
 
+from backend.services.heating_metrics.unit_scope import resolve_scope_policy
+
 # 10 家标准主体口径定义（顺序保持一致）
 SUBJECTS: List[Tuple[str, str]] = [
     ("Group", "集团全口径汇总"),
@@ -59,6 +61,13 @@ SUBJECTS: List[Tuple[str, str]] = [
     ("ZhuangHe", "庄河环海"),
     ("YanJiuYuan", "研究院"),
 ]
+
+
+def _active_subjects() -> List[Tuple[str, str]]:
+    policy = resolve_scope_policy()
+    if policy.hide_north_three_in_display:
+        return [item for item in SUBJECTS if not policy.is_north_three(item[0])]
+    return list(SUBJECTS)
 
 # 蒸汽折算热量系数 (GJ/吨) 与派生指标依赖定义
 STEAM_HEAT_FACTOR = 2.952
@@ -371,8 +380,10 @@ def compute_period_and_month_plans(
         month_plans: Dict[Tuple[str, str], float] = {}
         period_plans: Dict[Tuple[str, str], float] = {}
 
+        policy = resolve_scope_policy()
         zcq_members = ["BeiHai", "XiangHai", "GongRe"]
-        group_members = ["BeiHai", "XiangHai", "GongRe", "JinZhou", "BeiFang", "JinPu", "ZhuangHe", "YanJiuYuan"]
+        group_members_all = ["BeiHai", "XiangHai", "GongRe", "JinZhou", "BeiFang", "JinPu", "ZhuangHe", "YanJiuYuan"]
+        group_members_retained = ["BeiHai", "XiangHai", "GongRe", "ZhuangHe", "YanJiuYuan"]
 
         while cursor <= end:
             month_end = cursor.replace(day=monthrange(cursor.year, cursor.month)[1])
@@ -382,6 +393,8 @@ def compute_period_and_month_plans(
             period_days = (cutoff - overlap_start).days + 1
             ratio = Decimal(period_days) / Decimal(month_days)
             ym = cursor.strftime("%Y-%m")
+            use_retained_sum = policy.should_use_retained_coal_plan_sum(cursor)
+            active_group_members = group_members_retained if use_retained_sum else group_members_all
 
             rows = db.execute(text("""
                 SELECT company, item, value, unit FROM paln_and_real_month_data
@@ -393,6 +406,10 @@ def compute_period_and_month_plans(
 
             for r in rows:
                 c, it = r["company"], r["item"]
+                if policy.hide_north_three_in_display and policy.is_north_three(c):
+                    continue
+                if c == "Group" and use_retained_sum and "rate_" not in it:
+                    continue
                 val = r["value"]
                 if val is not None:
                     f_val = float(val)
@@ -412,8 +429,8 @@ def compute_period_and_month_plans(
                         cur_m[("ZhuChengQu", it)] = sub_m
                         cur_p[("ZhuChengQu", it)] = sub_p
                 if ("Group", it) not in cur_m:
-                    sub_m = sum(cur_m.get((c, it), 0.0) for c in group_members)
-                    sub_p = sum(cur_p.get((c, it), 0.0) for c in group_members)
+                    sub_m = sum(cur_m.get((c, it), 0.0) for c in active_group_members)
+                    sub_p = sum(cur_p.get((c, it), 0.0) for c in active_group_members)
                     if sub_m > 0:
                         cur_m[("Group", it)] = sub_m
                         cur_p[("Group", it)] = sub_p
@@ -426,7 +443,7 @@ def compute_period_and_month_plans(
                     has_full_month = False
 
                 if has_full_month is True:
-                    for comp_code, _ in SUBJECTS:
+                    for comp_code, _ in _active_subjects():
                         try:
                             decomp = get_dynamic_daily_decomposition(comp_code, ym, db)
                         except Exception:
@@ -617,7 +634,7 @@ def _query_subjects_metrics(
     curr_vals: Dict[Tuple[str, str], Optional[float]] = {}
     peer_vals: Dict[Tuple[str, str], Optional[float]] = {}
 
-    for comp_code, _ in SUBJECTS:
+    for comp_code, _ in _active_subjects():
         try:
             calculated = engine.compute_analysis_rows(
                 comp_code, engine_keys, w_start, w_end, aggregate=True, clip_to_season=False
@@ -849,7 +866,7 @@ def _write_daily_wide_sheet(
             t_avg = w_row.get("aver_temp")
             hdd20_day = round(max(20.0 - float(t_avg), 0.0), 2) if t_avg is not None else None
 
-            for comp_code, comp_cn in SUBJECTS:
+            for comp_code, comp_cn in _active_subjects():
                 is_summary = comp_code in ("Group", "ZhuChengQu")
                 is_group = comp_code == "Group"
                 fill_kind = "summary" if is_summary else ("alt" if row_idx8 % 2 == 1 else "none")
@@ -1292,7 +1309,7 @@ def generate_period_report_xlsx(
     row_idx = 3
     end_month_plans = end_month_bundle["plans"]
     end_month_curr = end_month_bundle["curr"]
-    for comp_code, comp_cn in SUBJECTS:
+    for comp_code, comp_cn in _active_subjects():
         is_summary_comp = comp_code in ("Group", "ZhuChengQu")
         for category, key, label, unit, has_plan, decimals in METRICS_WHITELIST:
             curr_val = values.get(("curr", comp_code, key))
@@ -1631,7 +1648,7 @@ def generate_period_report_xlsx(
         m_peer = bundle["peer"]
         m_plans = bundle["plans"]
 
-        for comp_code, comp_cn in SUBJECTS:
+        for comp_code, comp_cn in _active_subjects():
             is_summary_comp = comp_code in ("Group", "ZhuChengQu")
             for category, key, label, unit, has_plan, decimals in METRICS_WHITELIST:
                 mtd_actual = m_curr.get((comp_code, key))
@@ -1754,12 +1771,13 @@ def generate_period_report_xlsx(
         w_range_str = f"{w_start_d.isoformat()} ~ {w_end_d.isoformat()}"
         wp_range_str = f"{wp_start.isoformat()} ~ {wp_end.isoformat()}" if (wp_start and wp_end) else "—"
 
+        active_subjects = _active_subjects()
         # 业务指标：本期区间直接复用已计算的 values，避免重复查询
         if w_period["is_current"]:
-            w_curr_vals = {(c, k): values.get(("curr", c, k)) for c, _ in SUBJECTS for k in weekly_biz_keys}
+            w_curr_vals = {(c, k): values.get(("curr", c, k)) for c, _ in active_subjects for k in weekly_biz_keys}
             # 若本期同期区间与全局 peer_start..peer_end 一致则直接复用，否则按精确同期重算
             if wp_start == peer_start and wp_end == peer_end:
-                w_sync_vals = {(c, k): values.get(("sync", c, k)) for c, _ in SUBJECTS for k in weekly_biz_keys}
+                w_sync_vals = {(c, k): values.get(("sync", c, k)) for c, _ in active_subjects for k in weekly_biz_keys}
             elif wp_start is not None and wp_end is not None:
                 w_sync_vals, _ = _query_subjects_metrics(engine, weekly_biz_keys, wp_start, wp_end, include_peer=False)
             else:
@@ -1809,8 +1827,8 @@ def generate_period_report_xlsx(
             )
             row_idx7 += 1
 
-        # 2) 写入该周全部 10 家主体的精选生产与单耗指标
-        for comp_code, comp_cn in SUBJECTS:
+        # 2) 写入该周全部主体的精选生产与单耗指标
+        for comp_code, comp_cn in _active_subjects():
             is_summary_comp = comp_code in ("Group", "ZhuChengQu")
             for b_cat, b_key, b_label, b_unit, b_dec in WEEKLY_BUSINESS_METRICS:
                 bc_val = w_curr_vals.get((comp_code, b_key))

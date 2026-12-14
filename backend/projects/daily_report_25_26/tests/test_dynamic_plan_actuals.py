@@ -43,7 +43,7 @@ class ActualsTests(TestCase):
         result = query(session, published=('2026-12-01',))
         self.assertEqual(result['values']['2026-11-01'], 1)
         self.assertEqual(result['values']['2026-11-30'], 30)
-        self.assertEqual(len(session.calls), 3)
+        self.assertEqual(len(session.calls), 2)
         self.assertEqual(session.calls[0][1]['end'], date(2026, 11, 30))
 
     def test_batch_uses_one_snapshot_and_one_read_for_multiple_metrics(self):
@@ -52,8 +52,8 @@ class ActualsTests(TestCase):
         metrics = [{'item': 'consumption_std_coal', 'unit': '吨'}, {'item': 'amount_heat_supply', 'unit': 'GJ'}]
         result = get_dynamic_plan_actuals_batch(session, 'BeiHai', metrics, '2026-11', '2026-11', 'month', ['2026-11-02'])
         self.assertEqual(result['metrics']['consumption_std_coal']['values']['2026-11'], 5)
-        self.assertIsNone(result['metrics']['amount_heat_supply']['values']['2026-11'])
-        self.assertEqual(len(session.calls), 3)
+        self.assertEqual(result['metrics']['amount_heat_supply']['values']['2026-11'], 8)
+        self.assertEqual(len(session.calls), 2)
         self.assertEqual(result['latest_published_date'], '2026-11-02')
 
     def test_cumulative_endpoint_rejects_wrong_month_without_querying_database(self):
@@ -81,10 +81,10 @@ class ActualsTests(TestCase):
         result = query(Session(rows), 'month', '2026-11', '2027-01', ('2026-12-02',))
         self.assertEqual(result['values'], {'2026-11': 30, '2026-12': 7, '2027-01': None})
 
-    def test_missing_or_null_is_not_zero_and_month_does_not_hide_missing_day(self):
+    def test_missing_or_null_is_not_zero_and_month_sums_without_missing_block(self):
         session = Session([raw('2026-11-01', 0), raw('2026-11-02', None)])
         self.assertIsNone(query(session)['values']['2026-11-02'])
-        self.assertIsNone(query(session, 'month')['values']['2026-11'])
+        self.assertEqual(query(session, 'month')['values']['2026-11'], 0.0)
 
     def test_no_publication_or_future_month_does_not_query_raw_data(self):
         for dates in [(), ('2026-10-31',)]:

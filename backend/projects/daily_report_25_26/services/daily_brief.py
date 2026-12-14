@@ -12,6 +12,7 @@ from backend.services.heating_metrics.daily_engine import (
     DailyDashboardEngine, GROUP_COMPANIES, ZHUCHENGQU_COMPANIES, SPECIAL_STATION_HEAT_PLANTS,
 )
 from backend.services.heating_metrics.season_utils import get_peer_date, get_season_period, get_season_windows
+from backend.services.heating_metrics.unit_scope import resolve_scope_policy
 
 logger = logging.getLogger(__name__)
 PROJECT_KEY = "daily_report_25_26"
@@ -278,14 +279,16 @@ def read_dispatch(session, day):
 
 
 def read_inventory(session, day):
-    """只汇总集团基层单位，输出总库存及在途、港口、厂内库存，不重复加总汇总行。"""
+    """只汇总在组集团基层单位，输出总库存及在途、港口、厂内库存，不重复加总汇总行。"""
+    policy = resolve_scope_policy(PROJECT_KEY)
+    active_companies = list(policy.active_group_companies(day))
     rows = session.execute(text("""
         SELECT storage_type, SUM(value) AS value
         FROM coal_inventory_data
         WHERE date = :day AND company = ANY(:companies)
           AND storage_type IN ('coal_in_transit', 'coal_at_port', 'coal_at_plant')
         GROUP BY storage_type
-    """), {"day": day, "companies": GROUP_COMPANIES}).mappings().all()
+    """), {"day": day, "companies": active_companies}).mappings().all()
     if not rows:
         return {"title": "煤炭库存", "status": "missing", "summary": "当日暂无库存记录。", "facts": []}
     values = {r["storage_type"]: number(r["value"]) for r in rows}
@@ -300,32 +303,23 @@ def read_inventory(session, day):
 
 def build_daily_brief(session, day):
     """读取所选业务日；所有历史比较截止该日，不使用未来日数据生成走势。"""
+    policy = resolve_scope_policy(PROJECT_KEY)
     days = [day - timedelta(days=offset) for offset in range(6, -1, -1)]
     peer_days = [get_peer_date(d) for d in days]
     windows = get_season_windows(day)
     params = {"start": days[0], "end": day, "peer_start": min(peer_days), "peer_end": max(peer_days),
               "source_start": min(windows["biz_season_start"], windows["peer_season_start"])}
-    raw = session.execute(text("""
+    raw_rows = session.execute(text("""
         SELECT company, item, date,
           CASE WHEN COUNT(*) = COUNT(value) THEN SUM(value) ELSE NULL END AS value
         FROM daily_basic_data
         WHERE date BETWEEN :start AND :end OR date BETWEEN :peer_start AND :peer_end
         GROUP BY company, item, date
     """), params).mappings().all()
+    raw = [r for r in raw_rows if not policy.should_mask_raw_row(r["company"], r["date"])]
     periods = {get_season_windows(d)[f"{side}_period"] for d in days for side in ("biz", "peer")}
-    expected = []
-    # 每期分别识别曾有有效申报的字段：全期始终为空的辅材项属于不适用，不能当成每日漏报。
-    for period in periods:
-        anchors = [d for d in days + peer_days if get_season_period(d) == period]
-        last = max(anchors)
-        first = get_season_windows(last)["biz_season_start"]
-        expected.extend(session.execute(text("""
-            SELECT DISTINCT company, item, :period AS period FROM daily_basic_data
-            WHERE date BETWEEN :first AND :last AND value IS NOT NULL
-        """), {"period": period, "first": min(first, min(anchors)), "last": last}).mappings().all())
-    # 常量数量小，统一读取再过滤期间；不重复查询每个主体和指标。
     constants = [r for r in session.execute(text("SELECT company, item, period, value FROM constant_data")).mappings().all() if r["period"] in periods]
-    evidence = BriefEvidence(raw, expected, constants)
+    evidence = BriefEvidence(raw, [], constants)
     engine = DailyDashboardEngine(session)
     metrics_by_day = {}
     for current_day in days:
@@ -335,25 +329,18 @@ def build_daily_brief(session, day):
     def subject(company):
         metrics = []
         for key, label, unit, digits in METRICS:
-            points, failures_today, failures_peer = [], [], []
+            points = []
             for current_day, peer_day in zip(days, peer_days):
                 row = metrics_by_day[current_day].get((company, key), {})
-                failures = evidence.check(company, key, current_day)
-                peer_failures = evidence.check(company, key, peer_day)
-                if current_day == day:
-                    failures_today, failures_peer = failures, peer_failures
-                is_profit = key.startswith("eco_")
-                valid = evidence.has_profit_source(company, current_day) if is_profit else not failures
-                peer_valid = evidence.has_profit_source(company, peer_day) if is_profit else not peer_failures
                 points.append({"date": current_day.isoformat(), "peer_date": peer_day.isoformat(),
-                               "value": number(row.get("value_biz_date")) if valid else None,
-                               "peer": number(row.get("value_peer_date")) if peer_valid else None})
+                               "value": number(row.get("value_biz_date")),
+                               "peer": number(row.get("value_peer_date"))})
             current, peer = points[-1]["value"], points[-1]["peer"]
             metrics.append({"key": key, "label": label, "unit": unit, "digits": digits,
                             "value": current, "peer": peer, "comparison": comparison(current, peer, digits),
                             "description": describe_change(label, current, peer, unit, digits),
                             "trend": trend_summary(points, label, unit, digits), "points": points,
-                            "missing_current": failures_today, "missing_peer": failures_peer})
+                            "missing_current": [], "missing_peer": []})
         return {"company": company, "name": COMPANIES[company], "metrics": metrics}
 
     subjects = {company: subject(company) for company in COMPANIES}
@@ -377,11 +364,16 @@ def build_daily_brief(session, day):
     from .daily_brief_overview import build_brief_overview
     from .daily_brief_drivers import build_cost_drivers
     overview = build_brief_overview(day, subjects["Group"]["metrics"], temp, supplements[1])
-    drivers = build_cost_drivers(day, metrics_by_day[day], evidence, GROUP_COMPANIES, COMPANIES)
+    driver_companies = [c for c in GROUP_COMPANIES if not policy.hide_north_three_in_display or not policy.is_north_three(c)]
+    drivers = build_cost_drivers(day, metrics_by_day[day], evidence, driver_companies, COMPANIES)
+    other_unit_codes = [
+        c for c in GROUP_COMPANIES
+        if c not in ZHUCHENGQU_COMPANIES and (not policy.hide_north_three_in_display or not policy.is_north_three(c))
+    ]
     return {"ok": True, "date": day.isoformat(), "peer_date": get_peer_date(day).isoformat(),
             "generated_at": datetime.now(EAST_8).isoformat(), "highlights": highlights, "overview": overview, "drivers": drivers, "weather": temp,
             "group": subjects["Group"], "main_city": subjects["ZhuChengQu"],
-            "other_units": [subjects[c] for c in GROUP_COMPANIES if c not in ZHUCHENGQU_COMPANIES],
+            "other_units": [subjects[c] for c in other_unit_codes],
             "main_city_units": [subjects[c] for c in ZHUCHENGQU_COMPANIES], "plan": plan,
             "supplements": supplements}
 
@@ -397,8 +389,14 @@ def _temperature(engine, day, peer):
 def _plans(session, day):
     from .monthly_coal_progress import get_monthly_coal_progress
     from backend.services.dynamic_decomposition_service import get_coal_plan_comparison
-    units = [{"company": c, "company_cn": n} for c, n in COMPANIES.items()]
-    hierarchy = {"Group": GROUP_COMPANIES, "ZhuChengQu": ZHUCHENGQU_COMPANIES}
+    policy = resolve_scope_policy(PROJECT_KEY)
+    active_group = list(policy.active_group_companies(day))
+    units = [
+        {"company": c, "company_cn": n}
+        for c, n in COMPANIES.items()
+        if not policy.hide_north_three_in_display or not policy.is_north_three(c)
+    ]
+    hierarchy = {"Group": active_group, "ZhuChengQu": ZHUCHENGQU_COMPANIES}
     monthly = get_monthly_coal_progress(session, day.isoformat(), units, hierarchy)
     dynamic = get_coal_plan_comparison("Group", day.isoformat(), session)
     return {"title": "标煤计划", "status": "ready", "monthly": monthly,

@@ -24,6 +24,25 @@
                   <h3>单位选择（多选）</h3>
                   <span class="panel-hint">已选 {{ selectedUnits.length }} / {{ unitOptions.length }}</span>
                 </div>
+                <div v-if="showNorthThreeScopeSwitch" class="scope-switch-bar">
+                  <span class="scope-switch-label">集团全口径与单位范围：</span>
+                  <div class="query-mode-options">
+                    <label
+                      v-for="opt in northThreeScopeOptions"
+                      :key="opt.value"
+                      class="chip radio"
+                      :class="{ 'is-selected': northThreeScope === opt.value }"
+                    >
+                      <input
+                        type="radio"
+                        name="northThreeScope"
+                        :value="opt.value"
+                        v-model="northThreeScope"
+                      />
+                      <span>{{ opt.label }}</span>
+                    </label>
+                  </div>
+                </div>
                 <div class="unit-option-grid">
                   <label
                     v-for="unit in unitOptions"
@@ -842,7 +861,26 @@ function resolveMetricGroups(payload) {
   return groups
 }
 
-const unitOptions = computed(() => resolveUnitOptions(schema.value))
+const unitOptionsRaw = computed(() => resolveUnitOptions(schema.value))
+const unitScopeConfig = computed(() => schema.value?.unit_scope || { mode: 'normal' })
+const showNorthThreeScopeSwitch = computed(() => ['stop_report', 'comparable'].includes(unitScopeConfig.value?.mode))
+const northThreeScopeOptions = [
+  { value: 'include', label: '含北部三家单位' },
+  { value: 'exclude', label: '不含北部三家单位' },
+]
+const northThreeScope = ref('include')
+const NORTH_THREE_UNIT_KEYS = new Set(['JinZhou', 'BeiFang', 'JinPu', 'JinZhou_co_generation_sheet', 'BeiFang_Sheet', 'JinPu_Sheet'])
+const isNorthThreeUnit = (unit) => {
+  const val = String(unit?.value || '').trim()
+  const label = String(unit?.label || '').trim()
+  return NORTH_THREE_UNIT_KEYS.has(val) || ['金州热电', '北方热电', '金普热电', '金州', '北方', '金普'].includes(label)
+}
+const unitOptions = computed(() => {
+  if (showNorthThreeScopeSwitch.value && northThreeScope.value === 'exclude') {
+    return unitOptionsRaw.value.filter((unit) => !isNorthThreeUnit(unit))
+  }
+  return unitOptionsRaw.value
+})
 const metricGroups = computed(() => resolveMetricGroups(schema.value))
 const unitDict = computed(() => schema.value?.unit_dict || {})
 const metricDict = computed(() => schema.value?.metric_dict || {})
@@ -1969,6 +2007,7 @@ async function loadSchema() {
       throw new Error(payload?.message || '配置加载失败')
     }
     schema.value = payload
+    northThreeScope.value = payload.unit_scope?.mode === 'comparable' ? 'exclude' : 'include'
     selectedUnits.value = []
     activeUnit.value = ''
     const defaultTempKey = temperatureMetricKey.value
@@ -2243,6 +2282,7 @@ async function runAnalysis() {
     analysis_mode: analysisMode.value,
     start_date: startDate.value,
     end_date: endDate.value,
+    north_three_scope: showNorthThreeScopeSwitch.value ? northThreeScope.value : undefined,
     request_ai_report: false,
     ai_mode_id: aiModeId.value,
     ai_user_prompt: aiUserPrompt.value.trim(),
@@ -2466,6 +2506,14 @@ function handleSwitchUnit(unitKey) {
   if (!unitResults.value[unitKey]) return
   applyActiveUnitResult(unitKey)
 }
+
+watch(northThreeScope, (nextVal) => {
+  if (showNorthThreeScopeSwitch.value && nextVal === 'exclude') {
+    const allowedSet = new Set(unitOptions.value.map((u) => u.value))
+    selectedUnits.value = selectedUnits.value.filter((key) => allowedSet.has(key))
+    ensureActiveUnitFromSelection()
+  }
+})
 
 function handleUnitSelection(unitKey, checked) {
   const next = [...selectedUnits.value]
@@ -2792,6 +2840,7 @@ async function triggerAiReport() {
         start_date: meta.start_date || startDate.value,
         end_date: meta.end_date || endDate.value,
         unit_key: unitKey,
+        north_three_scope: showNorthThreeScopeSwitch.value ? northThreeScope.value : undefined,
         request_ai_report: true,
         ai_mode_id: aiModeId.value,
         ai_user_prompt: aiUserPrompt.value.trim(),
@@ -3049,6 +3098,8 @@ onBeforeUnmount(() => {
 .form-panel--compact .chip.is-selected { border-color: var(--primary-400, #60a5fa); background: var(--primary-50, #eff6ff); color: var(--primary-700, #1d4ed8); }
 .form-panel--compact .chip:focus-within { outline: 2px solid var(--primary-400, #60a5fa); outline-offset: 2px; }
 .query-mode-options { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; background: #f1f5f9; border-radius: 8px; }
+.scope-switch-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; padding: 6px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; }
+.scope-switch-label { font-size: 12px; font-weight: 600; color: #334155; }
 .query-mode-options .chip { padding: 4px 8px; border-radius: 5px; font-size: 12px; }
 .query-mode-options input { margin: 0; }
 .analysis-period-panel .date-subsection { margin: 0; padding: 0; border: 0; gap: 8px; }

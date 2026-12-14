@@ -186,9 +186,13 @@ def get_dynamic_daily_decomposition(
     avg_hdd20 = round(sum(hdd20_series) / len(hdd20_series), 4)
 
     # 解析月份整数，如 '2026-11' -> 11
+    from backend.services.heating_metrics.unit_scope import resolve_scope_policy
+    policy = resolve_scope_policy()
     month_int = int(year_month.split("-")[1])
     is_rollup = company in ROLLUP_HIERARCHY
     sub_companies = ROLLUP_HIERARCHY.get(company, [])
+    if company == "Group" and policy.should_use_retained_coal_plan_sum(date.fromisoformat(f"{year_month}-01")):
+        sub_companies = [c for c in sub_companies if not policy.is_north_three(c)]
 
     # 3. 如果是聚合口径：分别对各子口径全量指标分解，再向上汇总结算
     if is_rollup:
@@ -579,6 +583,8 @@ def get_coal_plan_comparison(
         heating_season_months.insert(0, f"{heat_start_year:04d}-10")
 
     # 查询全供暖期各月 plan_and_real_month_data 标煤耗量计划
+    from backend.services.heating_metrics.unit_scope import resolve_scope_policy
+    policy = resolve_scope_policy()
     stmt = text("""
         SELECT period, value
         FROM paln_and_real_month_data
@@ -592,6 +598,32 @@ def get_coal_plan_comparison(
         val = float(r[1]) if r[1] is not None else 0.0
         if val > 0:
             month_plan_map[p_str] = val
+
+    if company == "Group" and not policy.is_normal:
+        retained_subs = tuple(c for c in ROLLUP_HIERARCHY["Group"] if not policy.is_north_three(c))
+        sub_rows = session.execute(
+            text("""
+                SELECT period, SUM(value) AS total_val
+                FROM paln_and_real_month_data
+                WHERE company IN :subs AND item = 'consumption_std_coal' AND type = 'plan'
+                GROUP BY period
+                ORDER BY period
+            """),
+            {"subs": retained_subs},
+        ).fetchall()
+        retained_plan_map: Dict[str, float] = {}
+        for r in sub_rows:
+            p_str = r[0].strftime("%Y-%m") if hasattr(r[0], "strftime") else str(r[0])[:7]
+            val = float(r[1]) if r[1] is not None else 0.0
+            if val > 0:
+                retained_plan_map[p_str] = val
+        for p_str in set(month_plan_map) | set(retained_plan_map):
+            month_dt = date.fromisoformat(f"{p_str}-01")
+            if policy.should_use_retained_coal_plan_sum(month_dt):
+                if p_str in retained_plan_map:
+                    month_plan_map[p_str] = retained_plan_map[p_str]
+                else:
+                    month_plan_map.pop(p_str, None)
 
     # 检查当前月份是否属于配置了月度标煤计划的有效期间
     cur_month_plan = month_plan_map.get(target_ym, 0.0)

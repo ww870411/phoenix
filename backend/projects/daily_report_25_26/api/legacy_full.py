@@ -1611,6 +1611,7 @@ class DataAnalysisQueryPayload(BaseModel):
     ai_mode_id: Optional[str] = "daily_analysis_v1"
     ai_user_prompt: Optional[str] = ""
     profile: bool = False
+    north_three_scope: Optional[str] = None
 
 
 class DataAnalysisBatchQueryPayload(BaseModel):
@@ -1622,6 +1623,7 @@ class DataAnalysisBatchQueryPayload(BaseModel):
     scope_key: Optional[str] = None
     schema_unit_key: Optional[str] = None
     profile: bool = False
+    north_three_scope: Optional[str] = None
 
 
 class AiSettingsPayload(BaseModel):
@@ -2112,7 +2114,34 @@ def _persist_sheet_ai_report_switch(
     return normalized
 
 
-def _collect_seed_units() -> List[str]:
+def _is_north_three_coal_row(row: Any, company_dict: Optional[Dict[str, Any]] = None) -> bool:
+    if not isinstance(row, list) or not row:
+        return False
+    from backend.services.heating_metrics.unit_scope import NORTH_THREE_SET
+    label = str(row[0]).strip() if row[0] is not None else ""
+    if not label:
+        return False
+    if label in NORTH_THREE_SET or label in {"金州热电", "北方热电", "金普热电", "金州", "北方", "金普", "金州热电厂", "北方热电厂", "金普热电厂"}:
+        return True
+    if isinstance(company_dict, dict):
+        if company_dict.get(label) in NORTH_THREE_SET:
+            return True
+        for code, cn_name in company_dict.items():
+            if code in NORTH_THREE_SET and str(cn_name or "").strip() == label:
+                return True
+    return False
+
+
+def _collect_seed_units(biz_date: Optional[date] = None) -> List[str]:
+    from backend.services.heating_metrics.unit_scope import NORTH_THREE_SET, resolve_scope_policy
+    units = _collect_raw_seed_units()
+    target_date = biz_date or auth_manager.current_biz_date()
+    if resolve_scope_policy(PROJECT_KEY).should_skip_entry_and_workflow(target_date):
+        units = [unit for unit in units if unit not in NORTH_THREE_SET]
+    return units
+
+
+def _collect_raw_seed_units() -> List[str]:
     """审批主体仅来自日报项目填报模板，排除其他项目账号的单位与标段。"""
     template = _read_json(BASIC_TEMPLATE_PATH)
     return sorted({
@@ -2135,7 +2164,7 @@ def _build_workflow_response(session: AuthSession) -> WorkflowStatusResponse:
     biz_date = auth_manager.current_biz_date()
     biz_datetime = _current_biz_datetime()
     display_date = auth_manager.current_display_date()
-    seed_units = _collect_seed_units()
+    seed_units = _collect_seed_units(biz_date)
     visible_units = (session.resolve_allowed_units(PROJECT_KEY) or set(seed_units)) & set(seed_units)
     snapshot = workflow_status_manager.get_snapshot(
         project_key=project_key,
@@ -2593,6 +2622,7 @@ def update_sheet_ai_switch(
 
 @router.get("/data_entry/sheets/{sheet_key}/template", summary="获取数据填报模板")
 def get_sheet_template(
+    biz_date: Optional[date] = Query(default=None, alias="biz_date"),
     sheet_key: str = Path(..., description="目标 sheet_key"),
     config: Optional[str] = Query(
         default=None,
@@ -2671,6 +2701,11 @@ def get_sheet_template(
         response_content["validation_explanation_map"] = payload_map
 
     if _is_coal_inventory_sheet(sheet_key, payload):
+        from backend.services.heating_metrics.unit_scope import resolve_scope_policy
+        target_biz_date = biz_date or auth_manager.current_biz_date()
+        if resolve_scope_policy(PROJECT_KEY).should_skip_entry_and_workflow(target_biz_date):
+            rows = [row for row in rows if not _is_north_three_coal_row(row, company_dict)]
+            response_content["rows"] = rows
         response_content["template_type"] = "crosstab"
         response_content["columns"] = list(columns_raw) if isinstance(columns_raw, list) else list(columns_raw)
     elif _is_constant_sheet(sheet_key):
@@ -3446,6 +3481,7 @@ async def query_sheet(
 
 @router.get("/data_entry/sheets", summary="获取数据填报模板清单")
 def list_sheets(
+    biz_date: Optional[date] = Query(default=None, alias="biz_date"),
     config: Optional[str] = Query(
         default=None,
         alias="config",
@@ -3465,6 +3501,14 @@ def list_sheets(
         )
 
     catalog = _collect_catalog(data_file)
+    from backend.services.heating_metrics.unit_scope import NORTH_THREE_SET, resolve_scope_policy
+    target_biz_date = biz_date or auth_manager.current_biz_date()
+    if catalog and resolve_scope_policy(PROJECT_KEY).should_skip_entry_and_workflow(target_biz_date):
+        catalog = {
+            key: meta
+            for key, meta in catalog.items()
+            if (meta.get("unit_id") if isinstance(meta, dict) else None) not in NORTH_THREE_SET
+        }
     if not catalog:
         location = data_file or DATA_ROOT
         return JSONResponse(
@@ -3678,7 +3722,9 @@ def get_sheets_submission_status(
                 and_(CoalInventoryData.note.isnot(None), CoalInventoryData.note != "")
             )
         ).distinct()
-        coal_count = coal_q.count()
+        from backend.services.heating_metrics.unit_scope import NORTH_THREE_SET, resolve_scope_policy
+        skip_north_three = resolve_scope_policy(PROJECT_KEY).should_skip_entry_and_workflow(biz_date)
+        coal_count = (coal_q.filter(CoalInventoryData.company.notin_(tuple(NORTH_THREE_SET))) if skip_north_three else coal_q).count()
         
         # 为了更友好，我们尝试读取 config 来匹配
         target_sheets = set()
@@ -3697,13 +3743,29 @@ def get_sheets_submission_status(
         
         # 辅助函数：计算模板应填行数（不再按权限过滤，返回全量）
         def _get_expected_count(sheet_key: str, payload: dict) -> int:
+            raw_count = _get_raw_expected_count(sheet_key, payload)
+            if skip_north_three and payload and sheet_key in payload and _is_coal_inventory_sheet(sheet_key, payload[sheet_key]):
+                sheet_data = payload[sheet_key]
+                sheet_rows = sheet_data.get("数据") or sheet_data.get("rows") or []
+                comp_dict = _collect_all_dicts(sheet_data).get("company_dict", {})
+                return len([r for r in sheet_rows if not _is_north_three_coal_row(r, comp_dict)])
+            return raw_count
+
+        def _get_raw_expected_count(sheet_key: str, payload: dict) -> int:
             if not payload or sheet_key not in payload:
                 return 0
             sheet_data = payload[sheet_key]
             rows = sheet_data.get("数据") or sheet_data.get("rows") or []
             return len(rows)
 
-        for sheet in target_sheets:
+        for sheet in [
+            s for s in target_sheets
+            if not (
+                skip_north_three
+                and isinstance(catalog.get(s), dict)
+                and catalog[s].get("unit_id") in NORTH_THREE_SET
+            )
+        ]:
             # 获取实际填报数
             actual_count = 0
             if _is_coal_inventory_sheet(sheet):
@@ -4031,6 +4093,8 @@ def get_data_analysis_schema(
     # 审批、填报、数据修正等页面的单位权限隔离仍由各自接口通过 resolve_allowed_units 独立控制。
 
     flags = _safe_read_ai_settings()
+    from backend.services.heating_metrics.unit_scope import get_unit_scope_config
+    content["unit_scope"] = get_unit_scope_config(PROJECT_KEY)
     content["ai_report_flags"] = {
         "allow_non_admin": bool(flags.get("allow_non_admin_report", False)),
         "validation_enabled": bool(flags.get("enable_validation", True)),
@@ -4103,9 +4167,10 @@ def _query_analysis_rows(
     start_date: date,
     end_date: date,
     sheet_name: Optional[str] = None,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, Dict[str, Any]]:
     return data_analysis_service._query_analysis_rows(
-        view_name, unit_key, metric_keys, start_date, end_date, sheet_name=sheet_name
+        view_name, unit_key, metric_keys, start_date, end_date, sheet_name=sheet_name, north_three_scope=north_three_scope
     )
 
 
@@ -4116,9 +4181,10 @@ def _query_analysis_timeline(
     start_date: date,
     end_date: date,
     sheet_name: Optional[str] = None,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     return data_analysis_service._query_analysis_timeline(
-        view_name, unit_key, metric_keys, start_date, end_date, sheet_name=sheet_name
+        view_name, unit_key, metric_keys, start_date, end_date, sheet_name=sheet_name, north_three_scope=north_three_scope
     )
 
 
@@ -4397,6 +4463,7 @@ def _execute_data_analysis_query_legacy(
             start_date,
             end_date,
             sheet_name=sheet_name_filter,
+            north_three_scope=getattr(payload, "north_three_scope", None),
         )
         if profile_enabled:
             perf["main_analysis_query_ms"] = round((perf_counter() - stage_started_at) * 1000, 2)
@@ -4479,6 +4546,7 @@ def _execute_data_analysis_query_legacy(
                             start_date,
                             end_date,
                             sheet_name=timeline_sheet_name,
+                            north_three_scope=getattr(payload, "north_three_scope", None),
                         )
                     )
                     if profile_enabled:
@@ -4534,6 +4602,7 @@ def _execute_data_analysis_query_legacy(
                         prev_start,
                         prev_end,
                         sheet_name=sheet_name_filter,
+            north_three_scope=getattr(payload, "north_three_scope", None),
                     )
                 if temperature_metric_keys:
                     try:
@@ -4821,6 +4890,7 @@ def _execute_data_analysis_query_legacy(
             end_date,
             analysis_mode_value,
             schema_payload.get("view_mapping") or {},
+            north_three_scope=getattr(payload, "north_three_scope", None),
         )
         if profile_enabled:
             perf["plan_comparison_ms"] = round((perf_counter() - stage_started_at) * 1000, 2)
@@ -4960,6 +5030,7 @@ def _build_data_analysis_unit_payload_dict(
         "ai_mode_id": "daily_analysis_v1",
         "ai_user_prompt": "",
         "profile": bool(payload.profile),
+        "north_three_scope": getattr(payload, "north_three_scope", None),
     }
 
 

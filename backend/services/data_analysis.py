@@ -448,6 +448,7 @@ def execute_data_analysis_query(payload, schema_payload: Dict[str, Any]) -> JSON
             start_date,
             end_date,
             sheet_name=sheet_name_filter,
+            north_three_scope=getattr(payload, "north_three_scope", None),
         )
     except ValueError as exc:
         return JSONResponse(status_code=400, content={"ok": False, "message": str(exc)})
@@ -515,6 +516,7 @@ def execute_data_analysis_query(payload, schema_payload: Dict[str, Any]) -> JSON
                             start_date,
                             end_date,
                             sheet_name=timeline_sheet_name,
+                            north_three_scope=getattr(payload, "north_three_scope", None),
                         )
                     )
                 except Exception as exc:  # pylint: disable=broad-except
@@ -945,13 +947,14 @@ def _query_analysis_rows(
     start_date: date,
     end_date: date,
     sheet_name: Optional[str] = None,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """统一使用供暖期引擎，禁止失败后返回旧视图的跨期累计。"""
     if not metric_keys:
         return {}
     from backend.services.heating_metrics.analysis_engine import HeatingAnalysisEngine
     with SessionLocal() as session:
-        return HeatingAnalysisEngine(session).compute_analysis_rows(
+        return HeatingAnalysisEngine(session, north_three_scope=north_three_scope).compute_analysis_rows(
             unit_key=unit_key, metric_keys=metric_keys, start_date=start_date,
             end_date=end_date, sheet_name=sheet_name,
             aggregate=view_name.endswith("_sum"),
@@ -966,6 +969,7 @@ def _query_analysis_timeline_iterative(
     start_date: date,
     end_date: date,
     sheet_name: Optional[str] = None,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     timeline: Dict[str, List[Dict[str, Any]]] = {}
     current = start_date
@@ -1010,13 +1014,14 @@ def _query_analysis_timeline(
     start_date: date,
     end_date: date,
     sheet_name: Optional[str] = None,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """时序与汇总共用日期引擎，空结果不触发旧 SQL 回退。"""
     if not metric_keys or start_date > end_date:
         return {}
     from backend.services.heating_metrics.analysis_engine import HeatingAnalysisEngine
     with SessionLocal() as session:
-        return HeatingAnalysisEngine(session).compute_analysis_timeline(
+        return HeatingAnalysisEngine(session, north_three_scope=north_three_scope).compute_analysis_timeline(
             unit_key=unit_key, metric_keys=metric_keys, start_date=start_date,
             end_date=end_date, sheet_name=sheet_name,
         )
@@ -1357,13 +1362,37 @@ def _build_plan_comparison_payload(
     end_date: date,
     analysis_mode: str,
     view_mapping: Dict[str, Any],
+    north_three_scope: Optional[str] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     if not metric_keys:
         return None, "尚未选择可用于计划比较的指标"
     if not _is_same_month(start_date, end_date):
         return None, "计划比较仅支持起止日期位于同一自然月"
     period_start, period_end = _month_bounds(start_date)
+    from backend.services.heating_metrics.unit_scope import resolve_scope_policy
+    scope_policy = resolve_scope_policy(north_three_scope=north_three_scope)
     plan_rows = _query_plan_month_rows(unit_key, unit_label, metric_keys, metric_dict, period_start)
+    if unit_key == "Group" and scope_policy.should_use_retained_coal_plan_sum(period_start):
+        retained_codes = scope_policy.active_group_companies(period_start)
+        retained_maps = [
+            _query_plan_month_rows(comp, comp, metric_keys, metric_dict, period_start)
+            for comp in retained_codes
+        ]
+        for key in metric_keys:
+            if "rate_" in key:
+                continue
+            member_rows = [rm.get(key) for rm in retained_maps if rm.get(key) and rm[key].get("value") is not None]
+            if member_rows:
+                plan_rows[key] = {
+                    "item": key,
+                    "item_cn": member_rows[0].get("item_cn") or metric_dict.get(key, key),
+                    "unit": member_rows[0].get("unit"),
+                    "period": period_start.isoformat(),
+                    "value": sum(float(r["value"]) for r in member_rows),
+                    "type": "plan",
+                }
+            else:
+                plan_rows.pop(key, None)
     if not plan_rows:
         month_label = f"{period_start.year}-{period_start.month:02d}"
         return None, f"{month_label} 未找到所选指标的月度计划值"
@@ -1382,7 +1411,7 @@ def _build_plan_comparison_payload(
     if not plan_view_name:
         plan_view_name = "company_sum_analysis"
     try:
-        month_actual_rows = _query_analysis_rows(plan_view_name, unit_key, metric_keys, period_start, end_date)
+        month_actual_rows = _query_analysis_rows(plan_view_name, unit_key, metric_keys, period_start, end_date, north_three_scope=north_three_scope)
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("查询计划累计值失败: unit=%s view=%s err=%s", unit_key, plan_view_name, exc)
         month_actual_rows = {}

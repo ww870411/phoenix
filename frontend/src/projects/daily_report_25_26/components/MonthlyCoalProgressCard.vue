@@ -37,12 +37,16 @@ const scopeLabel = computed(() => isSeason.value ? `${data.value?.season?.period
 // 使用明确别名对齐原对比表与接口主体，禁止按下标关联，避免集团/主城区错配。
 const aliases = { 集团汇总: 'Group', 集团: 'Group', 集团全口径: 'Group', 主城区: 'ZhuChengQu', 北海: 'BeiHai', 北海热电: 'BeiHai', 北海热电厂: 'BeiHai', 香海: 'XiangHai', 香海热电: 'XiangHai', 香海热电厂: 'XiangHai', 供热公司: 'GongRe', 金州热电: 'JinZhou', 北方热电: 'BeiFang', 金普热电: 'JinPu', 庄河环海: 'ZhuangHe', 研究院: 'YanJiuYuan' }
 const displayRows = computed(() => {
-  const items = (isSeason.value ? data.value?.season?.items : data.value?.items) || []
-  return (props.comparisonRows || []).map(([name, ...comparison]) => {
-    const code = aliases[name] || name
-    const plan = items.find(row => row.company === code || row.company_cn === name)
-    return { ...plan, name, comparison, status: plan?.status || 'missing_plan' }
-  })
+    const items = (isSeason.value ? data.value?.season?.items : data.value?.items) || []
+    const hiddenNorthThree = data.value?.scope_mode === 'comparable'
+    const northThreeCodes = new Set(['JinZhou', 'BeiFang', 'JinPu'])
+    return (props.comparisonRows || [])
+      .filter(([name]) => !(hiddenNorthThree && northThreeCodes.has(aliases[name] || name)))
+      .map(([name, ...comparison]) => {
+        const code = aliases[name] || name
+        const plan = items.find(row => row.company === code || row.company_cn === name)
+        return { ...plan, name, comparison, status: plan?.status || 'missing_plan' }
+      })
 })
 // 展示取整，百分比计算与渐变配色仍使用接口返回的原始精度。
 const number = value => value === null || value === undefined ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 0 })

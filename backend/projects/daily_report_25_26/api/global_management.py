@@ -10,6 +10,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.services.auth_manager import AuthSession, get_current_session
+from backend.services.heating_metrics.unit_scope import (
+    get_unit_scope_config,
+    save_unit_scope_config,
+)
 from backend.projects.daily_report_25_26.services.audit_log_service import (
     CLIENT_REPORTABLE_ACTIONS,
     PROJECT_KEY,
@@ -18,6 +22,76 @@ from backend.projects.daily_report_25_26.services.audit_log_service import (
 )
 
 router = APIRouter()
+public_router = APIRouter()
+
+
+class UnitScopeConfigPayload(BaseModel):
+    """北部三家单位（金州、北方、金普）集团口径三态模式配置请求体。"""
+
+    mode: str = Field(..., description="运行模式: normal | stop_report | comparable")
+    cutoff_date: Optional[str] = Field(default="", description="截断生效业务日期 YYYY-MM-DD")
+    stop_denom_mode: str = Field(default="max", description="停报模式跨T累计分母原则: max | min | weighted")
+
+
+def _ensure_unit_scope_operator(session: AuthSession) -> None:
+    is_admin = (
+        session.group == "Global_admin"
+        or bool(getattr(session.permissions.actions, "can_access_admin_console", False))
+    )
+    if not is_admin:
+        raise HTTPException(status_code=403, detail="仅系统管理员可修改集团口径运行模式。")
+
+
+@public_router.get("/global-management/unit-scope", summary="获取北部三家单位口径三态运行模式配置")
+def get_global_unit_scope_config() -> Dict[str, Any]:
+    cfg = get_unit_scope_config(PROJECT_KEY)
+    return {"ok": True, "project_key": PROJECT_KEY, **cfg}
+
+
+@router.post("/global-management/unit-scope", summary="保存北部三家单位口径三态运行模式配置")
+def update_global_unit_scope_config(
+    payload: UnitScopeConfigPayload,
+    request: Request,
+    session: AuthSession = Depends(get_current_session),
+) -> Dict[str, Any]:
+    _ensure_unit_scope_operator(session)
+    try:
+        updated = save_unit_scope_config(
+            mode=payload.mode,
+            cutoff_date=payload.cutoff_date,
+            stop_denom_mode=payload.stop_denom_mode,
+            project_key=PROJECT_KEY,
+            updated_by=session.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    mode_labels = {
+        "normal": "正常模式",
+        "stop_report": "停报模式",
+        "comparable": "可比模式",
+    }
+    denom_labels = {
+        "max": "最大分母",
+        "min": "最小分母",
+        "weighted": "按日加权分母",
+    }
+    desc = f"切换集团口径运行模式为【{mode_labels.get(updated['mode'], updated['mode'])}】"
+    if updated["mode"] != "normal" and updated.get("cutoff_date"):
+        desc += f"，生效日期 T={updated['cutoff_date']}"
+    if updated["mode"] == "stop_report":
+        desc += f"，跨T分母原则={denom_labels.get(updated['stop_denom_mode'], updated['stop_denom_mode'])}"
+
+    log_session_operation(
+        session=session,
+        action_type="UPDATE_CONFIG",
+        action_desc=desc,
+        request=request,
+        unit="集团全局管理",
+        resource_id="unit_scope",
+        after_value=updated,
+    )
+    return {"ok": True, "project_key": PROJECT_KEY, "message": f"{desc}（注：请手动清除旧看板缓存以立即刷新）", **updated}
 
 
 class ClientOperationLogPayload(BaseModel):

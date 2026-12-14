@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-13T08:48:48.613722+00:00",
+  "updated_at": "2026-12-14T07:44:48.792054+00:00",
   "biz_date": {
     "set_biz_date": "2026-12-12"
   },
@@ -63,5 +63,12 @@
     "live_enabled": true,
     "live_interval_minutes": 10,
     "eleciq_api_url": "https://www.eleciq.com/api/energy/home-market?province=liaoning&scope=province"
+  },
+  "unit_scope": {
+    "mode": "stop_report",
+    "cutoff_date": "2026-12-12",
+    "stop_denom_mode": "weighted",
+    "updated_at": "2026-12-14T15:44:48.771021+08:00",
+    "updated_by": "ww870411"
   }
 }

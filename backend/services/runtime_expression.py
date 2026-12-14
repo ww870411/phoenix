@@ -29,6 +29,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.db.database_daily_report_25_26 import get_session
+from backend.services.heating_metrics.unit_scope import NORTH_THREE_SET, resolve_scope_policy
 
 # ------------------------
 # 帧与 period 映射
@@ -516,6 +517,8 @@ class Evaluator:
             inner = inner.strip()
             key_inner_en = self.item_cn_to_item.get(inner, inner)
             for comp_code in company_candidates:
+                if resolve_scope_policy(self.ctx.project_key).is_comparable and resolve_scope_policy(self.ctx.project_key).is_north_three(comp_code):
+                    return Decimal(0)
                 alias_maps = self.consts_all.get(comp_code)
                 if not isinstance(alias_maps, dict):
                     continue
@@ -1516,6 +1519,71 @@ def render_spec(spec: Dict[str, Any], project_key: str, primary_key: Dict[str, A
         out["column_headers"] = header_levels
     if column_groups_meta:
         out["column_groups"] = column_groups_meta
+
+    policy = resolve_scope_policy(project_key)
+    if policy.hide_north_three_in_display:
+        if not is_crosstab and isinstance(discriminator_index, int) and discriminator_index >= 0:
+            keep_row_indices = [
+                idx for idx, row in enumerate(final_rows)
+                if not (
+                    isinstance(row, list)
+                    and len(row) > discriminator_index
+                    and (_normalize_company(row[discriminator_index]) in NORTH_THREE_SET)
+                )
+            ]
+            if len(keep_row_indices) < len(final_rows):
+                out["数据"] = [final_rows[idx] for idx in keep_row_indices]
+                if trace and len(final_traces) == len(final_rows):
+                    out["_trace"] = [final_traces[idx] for idx in keep_row_indices]
+        elif is_crosstab and column_companies:
+            cols_cur = out.get("列名") or out.get("columns") or list(columns or [])
+            keep_col_indices = [
+                idx for idx in range(len(cols_cur))
+                if _normalize_company(column_companies.get(idx)) not in NORTH_THREE_SET
+            ]
+            if len(keep_col_indices) < len(cols_cur):
+                filtered_cols = [cols_cur[idx] for idx in keep_col_indices]
+                out["列名"] = filtered_cols
+                out["columns"] = filtered_cols
+                out["数据"] = [
+                    [row[idx] for idx in keep_col_indices if idx < len(row)]
+                    if isinstance(row, list) else row
+                    for row in (out.get("数据") or [])
+                ]
+                if trace and isinstance(out.get("_trace"), list):
+                    out["_trace"] = [
+                        [trow[idx] for idx in keep_col_indices if idx < len(trow)]
+                        if isinstance(trow, list) else trow
+                        for trow in out["_trace"]
+                    ]
+                cur_headers = out.get("column_headers")
+                if isinstance(cur_headers, list) and cur_headers:
+                    filtered_headers = [
+                        [lvl[idx] for idx in keep_col_indices if idx < len(lvl)]
+                        for lvl in cur_headers
+                    ]
+                    out["column_headers"] = filtered_headers
+                    lvl0 = filtered_headers[0] if len(filtered_headers) > 0 else []
+                    lvl1 = filtered_headers[1] if len(filtered_headers) > 1 else []
+                    new_groups: List[Dict[str, Any]] = []
+                    g_idx = 0
+                    while g_idx < len(filtered_cols):
+                        top_clean = str(lvl0[g_idx] if g_idx < len(lvl0) else "").strip()
+                        if g_idx < 2 or not top_clean:
+                            title = top_clean or str(lvl1[g_idx] if g_idx < len(lvl1) else "") or str(filtered_cols[g_idx] or "")
+                            new_groups.append({"start": g_idx, "span": 1, "title": title})
+                            g_idx += 1
+                            continue
+                        span = 0
+                        while g_idx + span < len(filtered_cols):
+                            cur_top = str(lvl0[g_idx + span] if (g_idx + span) < len(lvl0) else "").strip()
+                            if cur_top != top_clean:
+                                break
+                            span += 1
+                        new_groups.append({"start": g_idx, "span": span or 1, "title": top_clean})
+                        g_idx += span or 1
+                    out["column_groups"] = new_groups
+
     if profile_enabled:
         perf["finalize_output_ms"] = round((perf_counter() - stage_started_at) * 1000, 2)
         perf["total_ms"] = round((perf_counter() - total_started_at) * 1000, 2)
