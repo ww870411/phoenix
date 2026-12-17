@@ -46,6 +46,25 @@
                 </button>
               </div>
             </div>
+            <div class="scope-switch-bar">
+              <span class="scope-switch-label">集团全口径与单位范围：</span>
+              <div class="scope-switch-options">
+                <label
+                  v-for="opt in northThreeScopeOptions"
+                  :key="opt.value"
+                  class="scope-chip"
+                  :class="{ 'is-selected': filters.northThreeScope === opt.value }"
+                >
+                  <input
+                    type="radio"
+                    name="monthlyNorthThreeScope"
+                    :value="opt.value"
+                    v-model="filters.northThreeScope"
+                  />
+                  <span>{{ opt.label }}</span>
+                </label>
+              </div>
+            </div>
             <div class="check-list company-list">
               <label class="check-item" v-for="value in orderedCompanies" :key="value">
                 <input type="checkbox" :value="value" v-model="filters.companies" />
@@ -703,8 +722,8 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import * as XLSX from 'xlsx'
 import * as echarts from 'echarts'
+import { exportQueryToolExcel, resolveNorthThreeScopeMeta } from '../utils/queryToolExcelExport'
 import AppHeader from '../../daily_report_25_26/components/AppHeader.vue'
 import AiAgentSettingsDialog from '../../daily_report_25_26/components/AiAgentSettingsDialog.vue'
 import AiChatWorkspace from '../../daily_report_25_26/components/AiChatWorkspace.vue'
@@ -738,6 +757,9 @@ const total = ref(0)
 const hasSearched = ref(false)
 const loading = ref(false)
 const exportLoading = ref(false)
+const lastQueriedNorthThreeScope = ref('include')
+const lastQueriedSignature = ref('')
+const lastQueriedFilterSummary = ref(null)
 const errorMessage = ref('')
 const rows = ref([])
 const summary = reactive({
@@ -778,7 +800,13 @@ const filters = reactive({
   useApril5ForCurrent: false,
   penetrateHistory: false,
   zeroFilterMode: 'off',
+  northThreeScope: 'include',
 })
+const northThreeScopeOptions = [
+  { value: 'include', label: '含北部三家单位' },
+  { value: 'exclude', label: '不含北部三家单位' },
+]
+const NORTH_THREE_COMPANIES = new Set(['金州', '北方', '金普'])
 const layerOptions = [
   { value: 'time', label: '时间' },
   { value: 'company', label: '口径' },
@@ -828,7 +856,10 @@ const calculatedItemSet = computed(() => {
 const orderedCompanies = computed(() => {
   const orderMap = new Map(COMPANY_ORDER.map((name, idx) => [name, idx]))
   const input = Array.isArray(options.companies) ? options.companies : []
-  return [...input].sort((a, b) => {
+  const filtered = filters.northThreeScope === 'exclude'
+    ? input.filter((name) => !NORTH_THREE_COMPANIES.has(String(name || '').trim()))
+    : input
+  return [...filtered].sort((a, b) => {
     const ai = orderMap.has(a) ? orderMap.get(a) : Number.MAX_SAFE_INTEGER
     const bi = orderMap.has(b) ? orderMap.get(b) : Number.MAX_SAFE_INTEGER
     if (ai !== bi) return ai - bi
@@ -953,11 +984,20 @@ const temperatureSummary = reactive({
   yoyAvgDiff: null,
   yoyAvgRate: null,
 })
-const calculatedFormulaRows = computed(() => (indicatorConfig.calculatedItems || []).map((x) => ({
-  item: String(x?.name || ''),
-  formula: String(x?.formula || ''),
-  unit: String(x?.unit || ''),
-})))
+const calculatedFormulaRows = computed(() => (indicatorConfig.calculatedItems || []).map((x) => {
+  const baseFormula = String(x?.formula || '')
+  const companyFormulas = x?.company_formulas && typeof x.company_formulas === 'object' ? x.company_formulas : null
+  const extraParts = companyFormulas
+    ? Object.entries(companyFormulas)
+        .filter(([comp, expr]) => String(comp || '').trim() && String(expr || '').trim())
+        .map(([comp, expr]) => `${comp}：${expr}`)
+    : []
+  return {
+    item: String(x?.name || ''),
+    formula: extraParts.length ? `${baseFormula}（${extraParts.join('；')}）` : baseFormula,
+    unit: String(x?.unit || ''),
+  }
+}))
 const comparisonViewMode = ref('yoy')
 const comparisonTopN = ref(15)
 const comparisonMeta = reactive({
@@ -1449,11 +1489,6 @@ function buildLinePath(values, minValue, maxValue, width, height, pad) {
   return points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point[0]} ${point[1]}`).join(' ')
 }
 
-function sanitizeSheetName(name) {
-  if (!name) return 'Sheet'
-  return String(name).replace(/[\\/?*\[\]:]/g, '_').slice(0, 31) || 'Sheet'
-}
-
 function formatMonthTag(year, month) {
   const y = Number(year)
   const m = Number(month)
@@ -1521,32 +1556,6 @@ function formatResultMonth(dateText) {
   const matched = text.match(/^(\d{4})-(\d{2})(?:-\d{2})?$/)
   if (!matched) return text
   return `${matched[1]}年${Number(matched[2])}月`
-}
-
-function isPercentUnit(unit) {
-  return String(unit || '').trim() === '%'
-}
-
-function buildDecimalFormat(decimals = 2) {
-  const safe = Number.isInteger(decimals) && decimals >= 0 ? decimals : 2
-  if (safe <= 0) return '#,##0'
-  return `#,##0.${'0'.repeat(safe)}`
-}
-
-function buildExcelValueFormat(unit, item) {
-  const digits = valueDecimalDigitsByItem(item)
-  if (isPercentUnit(unit)) {
-    if (digits <= 0) return '0%'
-    return `0.${'0'.repeat(digits)}%`
-  }
-  return buildDecimalFormat(digits)
-}
-
-function setSheetNumericCell(sheet, rowIndex, colIndex, value, numFmt) {
-  const num = toFiniteOrNull(value)
-  if (num == null) return
-  const address = XLSX.utils.encode_cell({ r: rowIndex, c: colIndex })
-  sheet[address] = { t: 'n', v: num, z: numFmt || '#,##0.00' }
 }
 
 function getResultCellValue(row, field) {
@@ -1617,196 +1626,73 @@ function resolveExportMonthTag() {
   return formatMonthTag(now.getFullYear(), now.getMonth() + 1) || 'unknown'
 }
 
-function finalizeSheet(sheet, columnWidths = []) {
-  if (!sheet) return
-  if (columnWidths.length) {
-    sheet['!cols'] = columnWidths.map((wch) => ({ wch }))
+function buildCurrentFilterSummary() {
+  return {
+    dateMonthFrom: filters.dateMonthFrom,
+    dateMonthTo: filters.dateMonthTo,
+    companies: [...filters.companies],
+    items: [...filters.items],
+    orderFields: [...filters.orderFields],
+    aggregateCompanies: Boolean(filters.aggregateCompanies),
+    aggregateMonths: Boolean(filters.aggregateMonths),
+    useApril5ForCurrent: Boolean(filters.useApril5ForCurrent),
+    penetrateHistory: Boolean(filters.penetrateHistory),
+    zeroFilterMode: filters.zeroFilterMode,
   }
-  const ref = sheet['!ref']
-  if (!ref) return
-  const range = XLSX.utils.decode_range(ref)
-  if (range.e.c >= range.s.c) {
-    const headerRef = XLSX.utils.encode_range({
-      s: { r: 0, c: range.s.c },
-      e: { r: 0, c: range.e.c },
-    })
-    sheet['!autofilter'] = { ref: headerRef }
-  }
+}
+
+function buildQuerySyncSignature() {
+  return JSON.stringify({
+    ...buildCurrentFilterSummary(),
+    northThreeScope: filters.northThreeScope,
+  })
 }
 
 async function downloadXlsx() {
   if (!canExtractXlsx.value) return
-  if (!rows.value.length || exportLoading.value) return
+  if (exportLoading.value) return
+  if (!rows.value.length && buildQuerySyncSignature() === lastQueriedSignature.value) return
   exportLoading.value = true
   errorMessage.value = ''
   try {
+    if (buildQuerySyncSignature() !== lastQueriedSignature.value) {
+      await runQuery(true)
+    }
     const exportRows = await fetchAllQueryRowsForExport()
     if (!exportRows.length) return
-    const wb = XLSX.utils.book_new()
-    const summarySheet = XLSX.utils.aoa_to_sheet([
-      ['字段', '内容'],
-      ['总记录数', summary.totalRows],
-      ['数值非空条数', summary.valueNonNullRows],
-      ['数值空值条数', summary.valueNullRows],
-      ['查询窗口', comparisonMeta.currentWindowLabel || ''],
-      ['同比窗口', comparisonMeta.yoyWindowLabel || ''],
-      ['环比窗口', comparisonMeta.momWindowLabel || ''],
-      ['计划窗口', comparisonMeta.planWindowLabel || ''],
-      ['年计划口径', comparisonMeta.annualPlanWindowLabel || ''],
-      ['当前图表口径', comparisonModeLabel.value],
-      ['导出时间', new Date().toLocaleString('zh-CN')],
-    ])
-    finalizeSheet(summarySheet, [18, 50])
-    XLSX.utils.book_append_sheet(wb, summarySheet, sanitizeSheetName('汇总信息'))
-
-    const resultHeader = resultColumns.value.map((col) => col.label)
-    const resultData = exportRows.map((row) => resultColumns.value.map((col) => {
-      if (col.field === 'value') return row?.value == null ? '' : toFiniteOrNull(row.value)
-      return getResultCellValue(row, col.field)
-    }))
-    const resultColWidths = resultColumns.value.map((col) => {
-      if (col.field === 'company') return 12
-      if (col.field === 'item') return 26
-      if (col.field === 'time') return 14
-      if (col.field === 'value') return 14
-      if (col.field === 'unit') return 12
-      return 12
+    exportQueryToolExcel({
+      monthTag: resolveExportMonthTag(),
+      northThreeScope: lastQueriedNorthThreeScope.value || filters.northThreeScope,
+      summary: {
+        totalRows: summary.totalRows,
+        valueNonNullRows: summary.valueNonNullRows,
+        valueNullRows: summary.valueNullRows,
+      },
+      filterSummary: lastQueriedFilterSummary.value || buildCurrentFilterSummary(),
+      comparisonMeta: {
+        currentWindowLabel: comparisonMeta.currentWindowLabel,
+        yoyWindowLabel: comparisonMeta.yoyWindowLabel,
+        momWindowLabel: comparisonMeta.momWindowLabel,
+        planWindowLabel: comparisonMeta.planWindowLabel,
+        annualPlanWindowLabel: comparisonMeta.annualPlanWindowLabel,
+        currentValueDateNote: comparisonMeta.currentValueDateNote,
+        yoyValueDateNote: comparisonMeta.yoyValueDateNote,
+        momValueDateNote: comparisonMeta.momValueDateNote,
+      },
+      comparisonModeLabel: comparisonModeLabel.value,
+      showAnnualPlanColumns: showAnnualPlanColumns.value,
+      resultColumns: resultColumns.value,
+      exportRows,
+      comparisonRows: comparisonRows.value,
+      analysisInsights: analysisInsights.value,
+      temperatureDailyRows: temperatureDailyRows.value,
+      temperatureSummary: {
+        currentAvgTemp: temperatureSummary.currentAvgTemp,
+        yoyAvgTemp: temperatureSummary.yoyAvgTemp,
+        yoyAvgDiff: temperatureSummary.yoyAvgDiff,
+        yoyAvgRate: temperatureSummary.yoyAvgRate,
+      },
     })
-    const resultSheet = XLSX.utils.aoa_to_sheet([resultHeader, ...resultData])
-    const resultValueCol = resultColumns.value.findIndex((col) => col.field === 'value')
-    if (resultValueCol >= 0) {
-      exportRows.forEach((row, index) => {
-        setSheetNumericCell(
-          resultSheet,
-          index + 1,
-          resultValueCol,
-          row?.value,
-          buildExcelValueFormat(row?.unit, row?.item),
-        )
-      })
-    }
-    finalizeSheet(resultSheet, resultColWidths)
-    XLSX.utils.book_append_sheet(wb, resultSheet, sanitizeSheetName('查询结果'))
-
-    if (comparisonRows.value.length) {
-      const compareHeader = ['口径', '指标', '计量单位', '本期值', '同期值', '同比差值', '同比差异率', '上期值', '环比差值', '环比差异率', '计划值', '计划差值', '计划差异率']
-      if (showAnnualPlanColumns.value) {
-        compareHeader.push('累计完成值', '年计划值', '年计划完成率')
-      }
-      const compareData = comparisonRows.value.map((x) => {
-        const row = [
-          x.company,
-          x.item,
-          x.unit,
-          x.currentValue == null ? '' : toFiniteOrNull(x.currentValue),
-          x.yoyValue == null ? '' : toFiniteOrNull(x.yoyValue),
-          x.currentValue == null || x.yoyValue == null ? '' : toFiniteOrNull(x.currentValue - x.yoyValue),
-          x.yoyRate == null ? '' : toFiniteOrNull(x.yoyRate),
-          x.momValue == null ? '' : toFiniteOrNull(x.momValue),
-          x.currentValue == null || x.momValue == null ? '' : toFiniteOrNull(x.currentValue - x.momValue),
-          x.momRate == null ? '' : toFiniteOrNull(x.momRate),
-          x.planValue == null ? '' : toFiniteOrNull(x.planValue),
-          x.currentValue == null || x.planValue == null ? '' : toFiniteOrNull(x.currentValue - x.planValue),
-          x.planRate == null ? '' : toFiniteOrNull(x.planRate),
-        ]
-        if (showAnnualPlanColumns.value) {
-          row.push(
-            x.annualCompletionValue == null ? '' : toFiniteOrNull(x.annualCompletionValue),
-            x.annualPlanValue == null ? '' : toFiniteOrNull(x.annualPlanValue),
-            x.annualPlanRate == null ? '' : toFiniteOrNull(x.annualPlanRate),
-          )
-        }
-        return row
-      })
-      const compareSheet = XLSX.utils.aoa_to_sheet([compareHeader, ...compareData])
-      comparisonRows.value.forEach((x, index) => {
-        const rowIndex = index + 1
-        const valueFormat = buildExcelValueFormat(x.unit, x.item)
-        setSheetNumericCell(compareSheet, rowIndex, 3, x.currentValue, valueFormat)
-        setSheetNumericCell(compareSheet, rowIndex, 4, x.yoyValue, valueFormat)
-        setSheetNumericCell(
-          compareSheet,
-          rowIndex,
-          5,
-          x.currentValue == null || x.yoyValue == null ? null : x.currentValue - x.yoyValue,
-          valueFormat,
-        )
-        setSheetNumericCell(compareSheet, rowIndex, 6, x.yoyRate, '0.00%')
-        setSheetNumericCell(compareSheet, rowIndex, 7, x.momValue, valueFormat)
-        setSheetNumericCell(
-          compareSheet,
-          rowIndex,
-          8,
-          x.currentValue == null || x.momValue == null ? null : x.currentValue - x.momValue,
-          valueFormat,
-        )
-        setSheetNumericCell(compareSheet, rowIndex, 9, x.momRate, '0.00%')
-        setSheetNumericCell(compareSheet, rowIndex, 10, x.planValue, valueFormat)
-        setSheetNumericCell(
-          compareSheet,
-          rowIndex,
-          11,
-          x.currentValue == null || x.planValue == null ? null : x.currentValue - x.planValue,
-          valueFormat,
-        )
-        setSheetNumericCell(compareSheet, rowIndex, 12, x.planRate, '0.00%')
-        if (showAnnualPlanColumns.value) {
-          setSheetNumericCell(compareSheet, rowIndex, 13, x.annualCompletionValue, valueFormat)
-          setSheetNumericCell(compareSheet, rowIndex, 14, x.annualPlanValue, valueFormat)
-          setSheetNumericCell(compareSheet, rowIndex, 15, x.annualPlanRate, '0.00%')
-        }
-      })
-      finalizeSheet(compareSheet, [12, 24, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12])
-      XLSX.utils.book_append_sheet(wb, compareSheet, sanitizeSheetName('对比明细'))
-    }
-
-    if (analysisInsights.value.length) {
-      const insightData = analysisInsights.value.map((line, idx) => [`要点${idx + 1}`, line])
-      const insightSheet = XLSX.utils.aoa_to_sheet([['序号', '分析结论'], ...insightData])
-      finalizeSheet(insightSheet, [12, 120])
-      XLSX.utils.book_append_sheet(wb, insightSheet, sanitizeSheetName('专业分析'))
-    }
-
-    if (temperatureDailyRows.value.length) {
-      const tempRows = temperatureDailyRows.value.map((row) => [
-        row.currentDate,
-        toFiniteOrNull(row.currentTemp),
-        row.yoyDate,
-        toFiniteOrNull(row.yoyTemp),
-        toFiniteOrNull(row.yoyDiff),
-        toFiniteOrNull(row.yoyRate),
-      ])
-      const tempSheet = XLSX.utils.aoa_to_sheet([
-        ['本期日期', '本期气温(℃)', '同期日期', '同期气温(℃)', '同比差值', '同比差异率'],
-        ...tempRows,
-      ])
-      temperatureDailyRows.value.forEach((row, index) => {
-        const rowIndex = index + 1
-        setSheetNumericCell(tempSheet, rowIndex, 1, row.currentTemp, buildDecimalFormat(2))
-        setSheetNumericCell(tempSheet, rowIndex, 3, row.yoyTemp, buildDecimalFormat(2))
-        setSheetNumericCell(tempSheet, rowIndex, 4, row.yoyDiff, buildDecimalFormat(2))
-        setSheetNumericCell(tempSheet, rowIndex, 5, row.yoyRate, '0.00%')
-      })
-      finalizeSheet(tempSheet, [14, 12, 14, 12, 12, 12])
-      XLSX.utils.book_append_sheet(wb, tempSheet, sanitizeSheetName('气温日序同比'))
-      const tempSummarySheet = XLSX.utils.aoa_to_sheet([
-        ['字段', '内容'],
-        ['本期平均气温', toFiniteOrNull(temperatureSummary.currentAvgTemp)],
-        ['同期平均气温', toFiniteOrNull(temperatureSummary.yoyAvgTemp)],
-        ['同比差值', toFiniteOrNull(temperatureSummary.yoyAvgDiff)],
-        ['同比差异率', toFiniteOrNull(temperatureSummary.yoyAvgRate)],
-      ])
-      setSheetNumericCell(tempSummarySheet, 1, 1, temperatureSummary.currentAvgTemp, buildDecimalFormat(2))
-      setSheetNumericCell(tempSummarySheet, 2, 1, temperatureSummary.yoyAvgTemp, buildDecimalFormat(2))
-      setSheetNumericCell(tempSummarySheet, 3, 1, temperatureSummary.yoyAvgDiff, buildDecimalFormat(2))
-      setSheetNumericCell(tempSummarySheet, 4, 1, temperatureSummary.yoyAvgRate, '0.00%')
-      finalizeSheet(tempSummarySheet, [18, 24])
-      XLSX.utils.book_append_sheet(wb, tempSummarySheet, sanitizeSheetName('气温汇总'))
-    }
-
-    const monthTag = resolveExportMonthTag()
-    const filename = `月报查询分析_${monthTag}.xlsx`
-    XLSX.writeFile(wb, filename)
   } catch (error) {
     console.error(error)
     errorMessage.value = error instanceof Error ? error.message : '导出 XLSX 失败'
@@ -1880,6 +1766,7 @@ async function triggerAiReport() {
       plan_window_label: comparisonMeta.planWindowLabel || '',
       ai_mode_id: aiModeId.value,
       ai_user_prompt: aiUserPrompt.value.trim(),
+      north_three_scope: lastQueriedNorthThreeScope.value || filters.northThreeScope,
     })
     const jobId = String(payload?.ai_report_job_id || '')
     if (!jobId) {
@@ -1901,11 +1788,12 @@ async function triggerAiReport() {
 
 function downloadAiReport() {
   if (!aiReportContent.value) return
+  const scopeMeta = resolveNorthThreeScopeMeta(lastQueriedNorthThreeScope.value || filters.northThreeScope)
   const blob = new Blob([aiReportContent.value], { type: 'text/html;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = `月报智能报告_${resolveExportMonthTag()}.html`
+  link.download = `月报智能报告_${resolveExportMonthTag()}_${scopeMeta.fileTag}.html`
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
@@ -1948,8 +1836,8 @@ function buildPayload() {
   const normalizedDateTo = (() => {
     const explicitTo = toMonthEndDate(filters.dateMonthTo)
     if (explicitTo) return explicitTo
-    // 月报标准表按月初日期承载当月合计；单月查询默认只取该月 1 日，避免误把零散日数据汇总进月度口径。
-    if (normalizedDateFrom) return normalizedDateFrom
+    const singleMonthEnd = toMonthEndDate(filters.dateMonthFrom)
+    if (singleMonthEnd) return singleMonthEnd
     return null
   })()
   return {
@@ -1970,6 +1858,7 @@ function buildPayload() {
     penetrate_history: Boolean(filters.penetrateHistory),
     exclude_zero_values: filters.zeroFilterMode !== 'off',
     exclude_zero_mode: filters.zeroFilterMode === 'off' ? 'row' : filters.zeroFilterMode,
+    north_three_scope: filters.northThreeScope,
     limit: filters.penetrateHistory ? 1000 : limit,
     offset: offset.value,
   }
@@ -2048,6 +1937,8 @@ async function buildMonthlyChatContext() {
       total_rows: totalRows,
       returned_rows: fullRows.length,
       companies_scope: filters.companies.join(', '),
+      north_three_scope: filters.northThreeScope,
+      north_three_scope_label: resolveNorthThreeScopeMeta(filters.northThreeScope).detailLabel,
       items_scope: filters.items.join(', '),
       date_range: `${filters.dateMonthFrom} 至 ${filters.dateMonthTo || '至今'}`,
       use_april_5_for_current: Boolean(filters.useApril5ForCurrent),
@@ -2220,6 +2111,9 @@ async function runQuery(resetOffset = false) {
   if (!filters.companies.length || !filters.items.length) {
     stopAiReportPolling()
     resetAiReportState()
+    lastQueriedNorthThreeScope.value = filters.northThreeScope
+    lastQueriedSignature.value = ''
+    lastQueriedFilterSummary.value = null
     rows.value = []
     total.value = 0
     comparisonRows.value = []
@@ -2249,10 +2143,15 @@ async function runQuery(resetOffset = false) {
   errorMessage.value = ''
   try {
     const queryPayload = buildPayload()
+    const queryFilterSnapshot = buildCurrentFilterSummary()
+    const querySignatureSnapshot = buildQuerySyncSignature()
     const [payload, comparePayload] = await Promise.all([
       queryMonthlyDataShow('monthly_data_show', queryPayload),
       queryMonthlyDataShowComparison('monthly_data_show', queryPayload),
     ])
+    lastQueriedNorthThreeScope.value = queryPayload.north_three_scope || filters.northThreeScope
+    lastQueriedFilterSummary.value = queryFilterSnapshot
+    lastQueriedSignature.value = querySignatureSnapshot
     rows.value = Array.isArray(payload?.rows) ? payload.rows : []
     total.value = Number(payload?.total || 0)
     const respSummary = payload?.summary || {}
@@ -2356,6 +2255,7 @@ async function resetFilters() {
   filters.useApril5ForCurrent = false
   filters.penetrateHistory = false
   filters.zeroFilterMode = 'off'
+  filters.northThreeScope = 'include'
   selectedPenetrationItem.value = ''
   selectedPenetrationCompany.value = 'all'
   if (penetrationChartInstance) {
@@ -2507,6 +2407,17 @@ const penetrationChartData = computed(() => {
   )
   return { hasData }
 })
+
+watch(
+  () => filters.northThreeScope,
+  (nextScope) => {
+    if (nextScope === 'exclude') {
+      filters.companies = (Array.isArray(filters.companies) ? filters.companies : []).filter(
+        (name) => !NORTH_THREE_COMPANIES.has(String(name || '').trim())
+      )
+    }
+  }
+)
 
 watch(
   availablePenetrationItems,
@@ -3263,6 +3174,57 @@ onBeforeUnmount(() => {
 .check-list.company-list .check-item {
   min-height: 22px;
   gap: 5px;
+}
+
+.scope-switch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+}
+
+.scope-switch-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.scope-switch-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  font-size: 12px;
+  color: #334155;
+  cursor: pointer;
+  user-select: none;
+}
+
+.scope-chip.is-selected {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.scope-chip input {
+  margin: 0;
 }
 
 .section-block {

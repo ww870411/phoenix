@@ -140,11 +140,20 @@ def _normalize_calculated_items(raw_items: object) -> List[dict]:
             companies.append(company_name)
         if not companies:
             companies = ["all"]
+        company_formulas: Dict[str, str] = {}
+        raw_company_formulas = raw.get("company_formulas")
+        if isinstance(raw_company_formulas, dict):
+            for c_key, c_formula in raw_company_formulas.items():
+                c_name = _safe_str(c_key)
+                c_expr = _safe_str(c_formula)
+                if c_name and c_expr:
+                    company_formulas[c_name] = c_expr
         rows.append(
             {
                 "name": name,
                 "unit": _safe_str(raw.get("unit")),
                 "formula": formula,
+                "company_formulas": company_formulas,
                 "companies": companies,
                 "dependencies": _extract_formula_tokens(formula),
             }
@@ -169,11 +178,24 @@ def load_indicator_runtime_config() -> dict:
     calculated_item_set = set(calculated_item_names)
     calculated_item_units = {x["name"]: _safe_str(x.get("unit")) for x in calculated_items}
     calculated_item_formulas = {x["name"]: _safe_str(x.get("formula")) for x in calculated_items}
+    calculated_item_company_formulas = {
+        x["name"]: dict(x.get("company_formulas") or {}) for x in calculated_items if x.get("company_formulas")
+    }
     dependency_map: Dict[str, Set[str]] = {}
     company_map: Dict[str, Set[str]] = {}
     for item in calculated_items:
         name = item["name"]
-        dependency_map[name] = set(item.get("dependencies") or [])
+        deps = set(item.get("dependencies") or [])
+        for c_expr in (item.get("company_formulas") or {}).values():
+            for token in _extract_formula_tokens(c_expr):
+                if "::" in token:
+                    _, ref_item = token.split("::", 1)
+                    ref_item_name = _safe_str(ref_item)
+                    if ref_item_name:
+                        deps.add(ref_item_name)
+                elif not token.startswith("∑"):
+                    deps.add(token)
+        dependency_map[name] = deps
         company_map[name] = set(item.get("companies") or ["all"])
     return {
         "basic_section_title": _safe_str((basic_section or {}).get("title")) or DEFAULT_BASIC_SECTION_TITLE,
@@ -188,6 +210,7 @@ def load_indicator_runtime_config() -> dict:
                 "name": x["name"],
                 "unit": _safe_str(x.get("unit")),
                 "formula": _safe_str(x.get("formula")),
+                "company_formulas": dict(x.get("company_formulas") or {}),
                 "companies": list(x.get("companies") or ["all"]),
             }
             for x in calculated_items
@@ -196,6 +219,7 @@ def load_indicator_runtime_config() -> dict:
         "calculated_item_set": calculated_item_set,
         "calculated_item_units": calculated_item_units,
         "calculated_item_formulas": calculated_item_formulas,
+        "calculated_item_company_formulas": calculated_item_company_formulas,
         "calculated_dependency_map": dependency_map,
         "calculated_item_company_map": company_map,
     }

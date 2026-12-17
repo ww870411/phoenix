@@ -110,6 +110,9 @@ CALCULATED_DEPENDENCY_MAP = {
     str(k): set(v or set()) for k, v in (INDICATOR_RUNTIME_CFG.get("calculated_dependency_map") or {}).items()
 }
 CALCULATED_ITEM_FORMULAS = dict(INDICATOR_RUNTIME_CFG.get("calculated_item_formulas") or {})
+CALCULATED_ITEM_COMPANY_FORMULAS = {
+    str(k): dict(v or {}) for k, v in (INDICATOR_RUNTIME_CFG.get("calculated_item_company_formulas") or {}).items()
+}
 CALCULATED_ITEM_COMPANY_MAP = {
     str(k): set(v or set()) for k, v in (INDICATOR_RUNTIME_CFG.get("calculated_item_company_map") or {}).items()
 }
@@ -121,6 +124,57 @@ LATEST_VALUE_ITEMS = {
     "锅炉设备容量",
     "供热设备容量",
 }
+NORTH_THREE_COMPANIES: Tuple[str, ...] = ("金州", "北方", "金普")
+NORTH_THREE_SET = frozenset(NORTH_THREE_COMPANIES)
+FULL_SCOPE_COMPANY = "全口径"
+MAIN_CITY_COMPANY = "主城区"
+RETAINED_AREA_COMPANIES: Tuple[str, ...] = ("主城区", "庄河", "研究院")
+RETAINED_DETAIL_COMPANIES: Tuple[str, ...] = ("北海", "北海水炉", "香海", "供热公司", "主城区电锅炉", "庄河", "研究院")
+RETAINED_ALL_COMPANIES: Tuple[str, ...] = (
+    "主城区",
+    "北海",
+    "北海水炉",
+    "香海",
+    "供热公司",
+    "主城区电锅炉",
+    "庄河",
+    "研究院",
+)
+# 耗天然气量仅在历史全口径行中存在，保留原值不做实时重聚。
+FULL_SCOPE_PRESERVE_RAW_ITEMS = frozenset({"耗天然气量"})
+# 全口径下的关联交易量指标（含/不含三家模式均从股份本部映射同名指标与计量单位）。
+FULL_SCOPE_RELATED_PARTY_SOURCE_COMPANY = "股份本部"
+FULL_SCOPE_RELATED_PARTY_ITEMS = frozenset({"关联交易量(蒸汽)", "关联交易量(高温水)"})
+# 单厂内部或专属指标，不合成全口径记录。
+NON_FULL_SCOPE_ITEMS = frozenset(
+    {
+        "自股份公司购入量(蒸汽)",
+        "自股份公司购入量(高温水)",
+        "香海热电厂生产",
+        "各热力站耗热量",
+        "总耗热量",
+        "供暖耗汽量",
+        "供暖汽耗率",
+        "低真空供暖耗热量",
+        "高温水供暖耗热量",
+        "水源热泵供暖耗热量",
+        "首站供热量",
+        "耗厂用电量",
+        "高温水面积",
+    }
+)
+FULL_SCOPE_SOURCE_ITEM_ALIAS = {
+    "主城区一次网电厂补水量": "一次网电厂补水量",
+}
+STOCK_LATEST_ITEMS = frozenset(LATEST_VALUE_ITEMS | {"移动蓄能面积"})
+COAL_LHV_ITEM = "入厂煤低位发热量"
+COAL_QTY_ITEM = "入厂煤量"
+FULL_SCOPE_COGEN_PLANTS_ALL: Tuple[str, ...] = ("北海", "香海", "金州", "北方")
+FULL_SCOPE_COGEN_PLANTS_RETAINED: Tuple[str, ...] = ("北海", "香海")
+FULL_SCOPE_HEAT_ONLY_PLANTS_ALL: Tuple[str, ...] = ("北海水炉", "金普", "庄河", "研究院", "主城区电锅炉")
+FULL_SCOPE_HEAT_ONLY_PLANTS_RETAINED: Tuple[str, ...] = ("北海水炉", "庄河", "研究院", "主城区电锅炉")
+FULL_SCOPE_HEAT_COAL_DEDUCT_COMPANIES: Tuple[str, ...] = ("研究院", "主城区电锅炉")
+FULL_SCOPE_SPECIAL_CALC_ITEMS = frozenset({"供热标准煤耗率", "发电水耗率", "供热水耗率", "供热厂用电率"})
 
 
 def _refresh_indicator_runtime() -> None:
@@ -129,6 +183,7 @@ def _refresh_indicator_runtime() -> None:
     global CALCULATED_ITEM_UNITS
     global CALCULATED_DEPENDENCY_MAP
     global CALCULATED_ITEM_FORMULAS
+    global CALCULATED_ITEM_COMPANY_FORMULAS
     global CALCULATED_ITEM_COMPANY_MAP
     INDICATOR_RUNTIME_CFG = load_indicator_runtime_config()
     CALCULATED_ITEM_SET = set(INDICATOR_RUNTIME_CFG.get("calculated_item_set") or set())
@@ -137,6 +192,9 @@ def _refresh_indicator_runtime() -> None:
         str(k): set(v or set()) for k, v in (INDICATOR_RUNTIME_CFG.get("calculated_dependency_map") or {}).items()
     }
     CALCULATED_ITEM_FORMULAS = dict(INDICATOR_RUNTIME_CFG.get("calculated_item_formulas") or {})
+    CALCULATED_ITEM_COMPANY_FORMULAS = {
+        str(k): dict(v or {}) for k, v in (INDICATOR_RUNTIME_CFG.get("calculated_item_company_formulas") or {}).items()
+    }
     CALCULATED_ITEM_COMPANY_MAP = {
         str(k): set(v or set()) for k, v in (INDICATOR_RUNTIME_CFG.get("calculated_item_company_map") or {}).items()
     }
@@ -180,6 +238,7 @@ class QueryRequest(BaseModel):
     penetrate_history: bool = False
     exclude_zero_values: bool = False
     exclude_zero_mode: str = "row"
+    north_three_scope: str = "include"
     limit: int = 200
     offset: int = 0
 
@@ -276,6 +335,7 @@ class MonthlyAiReportStartPayload(BaseModel):
     plan_window_label: str = ""
     ai_mode_id: str = "monthly_analysis_v1"
     ai_user_prompt: str = ""
+    north_three_scope: str = "include"
 
 
 class MonthlyAiReportStartResponse(BaseModel):
@@ -491,11 +551,340 @@ def _resolve_group_day_count(
     return _resolve_day_count(request)
 
 
+def _resolve_north_three_scope(request: QueryRequest) -> str:
+    return "exclude" if _safe_str(getattr(request, "north_three_scope", "include")).lower() == "exclude" else "include"
+
+
+def _resolve_effective_companies(request: QueryRequest) -> List[str]:
+    companies = _normalize_text_list(request.companies)
+    if _resolve_north_three_scope(request) == "exclude":
+        return [c for c in companies if c not in NORTH_THREE_SET]
+    return companies
+
+
+def _expand_fetch_companies_and_items(
+    *,
+    companies_selected: List[str],
+    selected_calc_items: List[str],
+    query_base_items: List[str],
+    north_three_scope: str,
+) -> Tuple[List[str], List[str], bool]:
+    """扩展 SQL 查询所需公司与基础指标，以支撑全口径实时重聚与跨公司率值公式。"""
+    need_reaggregate_full = (
+        north_three_scope == "exclude" and FULL_SCOPE_COMPANY in companies_selected
+    )
+    fetch_companies: Set[str] = set(companies_selected)
+    fetch_items: Set[str] = set(query_base_items)
+
+    if need_reaggregate_full:
+        fetch_companies.update(RETAINED_ALL_COMPANIES)
+        if not (fetch_items & FULL_SCOPE_PRESERVE_RAW_ITEMS):
+            fetch_companies.discard(FULL_SCOPE_COMPANY)
+        if any(alias_target in fetch_items for alias_target in FULL_SCOPE_SOURCE_ITEM_ALIAS):
+            for alias_target, source_item in FULL_SCOPE_SOURCE_ITEM_ALIAS.items():
+                if alias_target in fetch_items:
+                    fetch_items.add(source_item)
+        if COAL_LHV_ITEM in fetch_items:
+            fetch_items.add(COAL_QTY_ITEM)
+
+    if FULL_SCOPE_COMPANY in companies_selected and (fetch_items & FULL_SCOPE_RELATED_PARTY_ITEMS):
+        fetch_companies.add(FULL_SCOPE_RELATED_PARTY_SOURCE_COMPANY)
+
+    if FULL_SCOPE_COMPANY in companies_selected and any(
+        item in FULL_SCOPE_SPECIAL_CALC_ITEMS for item in selected_calc_items
+    ):
+        if "供热标准煤耗率" in selected_calc_items:
+            fetch_companies.update(FULL_SCOPE_HEAT_COAL_DEDUCT_COMPANIES)
+            fetch_items.update({"供热量", "外购热量", "供热耗标煤量"})
+        if "供热厂用电率" in selected_calc_items:
+            cogen_plants = (
+                FULL_SCOPE_COGEN_PLANTS_RETAINED
+                if north_three_scope == "exclude"
+                else FULL_SCOPE_COGEN_PLANTS_ALL
+            )
+            fetch_companies.update(cogen_plants)
+            fetch_items.update({"供热厂用电量", "供热量"})
+        if "发电水耗率" in selected_calc_items or "供热水耗率" in selected_calc_items:
+            cogen_plants = (
+                FULL_SCOPE_COGEN_PLANTS_RETAINED
+                if north_three_scope == "exclude"
+                else FULL_SCOPE_COGEN_PLANTS_ALL
+            )
+            fetch_companies.update(cogen_plants)
+            if "供热水耗率" in selected_calc_items:
+                heat_only_plants = (
+                    FULL_SCOPE_HEAT_ONLY_PLANTS_RETAINED
+                    if north_three_scope == "exclude"
+                    else FULL_SCOPE_HEAT_ONLY_PLANTS_ALL
+                )
+                fetch_companies.update(heat_only_plants)
+            fetch_items.update({"耗水量", "电厂耗水量", "供汽量", "热网耗水量", "供热耗标煤量", "耗标煤总量", "发电量", "供热量"})
+
+    return sorted(fetch_companies), sorted(fetch_items), need_reaggregate_full
+
+
+def _lookup_metric_with_alias(metric_values: Dict[str, float], item_name: str) -> float:
+    direct = _to_float(metric_values.get(item_name))
+    if direct != 0:
+        return direct
+    for alias in METRIC_ALIAS_MAP.get(item_name, []):
+        alias_value = _to_float(metric_values.get(alias))
+        if alias_value != 0:
+            return alias_value
+    return direct
+
+
+def _synthesize_full_scope_monthly_rows(
+    raw_rows: List[dict],
+    *,
+    target_base_items: List[str],
+    use_report_month_scope: bool,
+) -> List[dict]:
+    """
+    在“不含北部三家单位”模式下，按月实时重新聚合生成“全口径”基础指标行。
+    原则：
+    - 耗天然气量保留数据库原全口径行；
+    - 入厂煤低位发热量按入厂煤量加权平均；
+    - 其余指标优先采用片区池 ['主城区', '庄河', '研究院']，若主城区无值则回退底层池 ['北海', '北海水炉', '香海', '供热公司', '主城区电锅炉', '庄河', '研究院']；
+    - 不处理单厂专属内部项，且不改主城区及其他公司原行。
+    """
+    if not raw_rows:
+        return []
+
+    non_full_rows = [row for row in raw_rows if _safe_str(row.get("company")) != FULL_SCOPE_COMPANY]
+    buckets: Dict[Tuple[Any, str, str, Any], Dict[str, Dict[str, dict]]] = {}
+    for row in raw_rows:
+        bucket_key = (
+            row.get("date"),
+            _safe_str(row.get("period")),
+            _safe_str(row.get("type")),
+            row.get("report_month") if use_report_month_scope else None,
+        )
+        company = _safe_str(row.get("company"))
+        item = _safe_str(row.get("item"))
+        if not company or not item:
+            continue
+        buckets.setdefault(bucket_key, {}).setdefault(company, {})[item] = row
+
+    synthesized_full_rows: List[dict] = []
+    target_items_ordered = list(dict.fromkeys(target_base_items))
+    for bucket_key, by_company in buckets.items():
+        row_date, row_period, row_type, row_rmonth = bucket_key
+        for item in target_items_ordered:
+            if item in NON_FULL_SCOPE_ITEMS:
+                continue
+            if item in FULL_SCOPE_PRESERVE_RAW_ITEMS:
+                raw_full_row = by_company.get(FULL_SCOPE_COMPANY, {}).get(item)
+                if raw_full_row is not None:
+                    synthesized_full_rows.append(dict(raw_full_row))
+                continue
+            if item in FULL_SCOPE_RELATED_PARTY_ITEMS:
+                src_row = by_company.get(FULL_SCOPE_RELATED_PARTY_SOURCE_COMPANY, {}).get(item)
+                if src_row is not None:
+                    mapped_row = dict(src_row)
+                    mapped_row["company"] = FULL_SCOPE_COMPANY
+                    synthesized_full_rows.append(mapped_row)
+                continue
+            if item == COAL_LHV_ITEM:
+                pairs: List[Tuple[float, float]] = []
+                unit_val = ""
+                op_time = None
+                has_any_row = False
+                for comp in RETAINED_DETAIL_COMPANIES:
+                    lhv_row = by_company.get(comp, {}).get(COAL_LHV_ITEM)
+                    if lhv_row is None:
+                        continue
+                    has_any_row = True
+                    if not unit_val and _safe_str(lhv_row.get("unit")):
+                        unit_val = _safe_str(lhv_row.get("unit"))
+                    if lhv_row.get("operation_time") is not None:
+                        op_time = max(op_time, lhv_row.get("operation_time")) if op_time else lhv_row.get("operation_time")
+                    lhv_val = lhv_row.get("value")
+                    if lhv_val is None:
+                        continue
+                    qty_row = by_company.get(comp, {}).get(COAL_QTY_ITEM)
+                    qty_val = max(0.0, _to_float(qty_row.get("value"))) if qty_row is not None and qty_row.get("value") is not None else 0.0
+                    pairs.append((qty_val, _to_float(lhv_val)))
+                if not has_any_row:
+                    continue
+                if pairs:
+                    total_qty = sum(q for q, _ in pairs)
+                    weighted_lhv = (sum(q * lhv for q, lhv in pairs) / total_qty) if total_qty > 0 else 0.0
+                    synthesized_val: Optional[float] = weighted_lhv
+                else:
+                    synthesized_val = None
+                synthesized_full_rows.append(
+                    {
+                        "company": FULL_SCOPE_COMPANY,
+                        "item": COAL_LHV_ITEM,
+                        "unit": unit_val,
+                        "value": synthesized_val,
+                        "date": row_date,
+                        "period": row_period,
+                        "type": row_type,
+                        "report_month": row_rmonth,
+                        "operation_time": op_time,
+                    }
+                )
+                continue
+
+            source_item = FULL_SCOPE_SOURCE_ITEM_ALIAS.get(item, item)
+            mc_row = by_company.get(MAIN_CITY_COMPANY, {}).get(source_item)
+            pool = RETAINED_AREA_COMPANIES if (mc_row is not None and mc_row.get("value") is not None) else RETAINED_DETAIL_COMPANIES
+            pool_rows = [
+                by_company[comp][source_item]
+                for comp in pool
+                if comp in by_company and source_item in by_company[comp]
+            ]
+            if not pool_rows:
+                continue
+            non_null_vals = [_to_float(r.get("value")) for r in pool_rows if r.get("value") is not None]
+            agg_val: Optional[float] = sum(non_null_vals) if non_null_vals else None
+            unit_val = next((_safe_str(r.get("unit")) for r in pool_rows if _safe_str(r.get("unit"))), "")
+            op_times = [r.get("operation_time") for r in pool_rows if r.get("operation_time") is not None]
+            op_time = max(op_times) if op_times else None
+            synthesized_full_rows.append(
+                {
+                    "company": FULL_SCOPE_COMPANY,
+                    "item": item,
+                    "unit": unit_val,
+                    "value": agg_val,
+                    "date": row_date,
+                    "period": row_period,
+                    "type": row_type,
+                    "report_month": row_rmonth,
+                    "operation_time": op_time,
+                }
+            )
+
+    return [*non_full_rows, *synthesized_full_rows]
+
+
+def _attach_full_scope_related_party_rows(
+    monthly_rows: List[dict],
+    *,
+    target_items: List[str],
+    use_report_month_scope: bool,
+) -> List[dict]:
+    """在含北部三家单位模式下，将股份本部的关联交易量指标映射至全口径。"""
+    if not monthly_rows or not target_items:
+        return [dict(r) for r in monthly_rows]
+
+    existing_full_keys: Set[Tuple[Any, str, str, Any, str]] = set()
+    source_rows: List[dict] = []
+    target_item_set = set(target_items)
+    for row in monthly_rows:
+        company = _safe_str(row.get("company"))
+        item = _safe_str(row.get("item"))
+        rmonth = row.get("report_month") if use_report_month_scope else None
+        key = (row.get("date"), _safe_str(row.get("period")), _safe_str(row.get("type")), rmonth, item)
+        if company == FULL_SCOPE_COMPANY and item in target_item_set:
+            existing_full_keys.add(key)
+        elif company == FULL_SCOPE_RELATED_PARTY_SOURCE_COMPANY and item in target_item_set:
+            source_rows.append(row)
+
+    result = [dict(r) for r in monthly_rows]
+    for src_row in source_rows:
+        item = _safe_str(src_row.get("item"))
+        rmonth = src_row.get("report_month") if use_report_month_scope else None
+        key = (src_row.get("date"), _safe_str(src_row.get("period")), _safe_str(src_row.get("type")), rmonth, item)
+        if key in existing_full_keys:
+            continue
+        mapped_row = dict(src_row)
+        mapped_row["company"] = FULL_SCOPE_COMPANY
+        result.append(mapped_row)
+    return result
+
+
+def _aggregate_rows_across_months(
+    monthly_rows: List[dict],
+    *,
+    aggregate_months: bool,
+) -> List[dict]:
+    """按月份维度聚合行：普通流量求和；状态/能力指标按最新日期取值；入厂煤低位发热量按入厂煤量加权。"""
+    if not aggregate_months or not monthly_rows:
+        return [dict(r) for r in monthly_rows]
+
+    coal_qty_lookup: Dict[Tuple[str, Any, str, str], float] = {}
+    for row in monthly_rows:
+        if _safe_str(row.get("item")) == COAL_QTY_ITEM and row.get("value") is not None:
+            key = (
+                _safe_str(row.get("company")),
+                row.get("date"),
+                _safe_str(row.get("period")),
+                _safe_str(row.get("type")),
+            )
+            coal_qty_lookup[key] = _to_float(coal_qty_lookup.get(key)) + max(0.0, _to_float(row.get("value")))
+
+    grouped: Dict[Tuple[str, str, str, str, str], List[dict]] = {}
+    for row in monthly_rows:
+        gkey = (
+            _safe_str(row.get("company")),
+            _safe_str(row.get("item")),
+            _safe_str(row.get("unit")),
+            _safe_str(row.get("period")),
+            _safe_str(row.get("type")),
+        )
+        grouped.setdefault(gkey, []).append(row)
+
+    aggregated: List[dict] = []
+    for (company, item, unit, period, row_type), group_rows in grouped.items():
+        op_times = [r.get("operation_time") for r in group_rows if r.get("operation_time") is not None]
+        max_op_time = max(op_times) if op_times else None
+        if item in STOCK_LATEST_ITEMS:
+            non_null_rows = [r for r in group_rows if r.get("value") is not None]
+            if non_null_rows:
+                latest_row = max(
+                    non_null_rows,
+                    key=lambda r: (
+                        r.get("date") or date.min,
+                        r.get("operation_time") or datetime.min,
+                    ),
+                )
+                agg_val: Optional[float] = _to_float(latest_row.get("value"))
+            else:
+                agg_val = None
+        elif item == COAL_LHV_ITEM:
+            non_null_rows = [r for r in group_rows if r.get("value") is not None]
+            if not non_null_rows:
+                agg_val = None
+            else:
+                weighted_sum = 0.0
+                total_qty = 0.0
+                for r in non_null_rows:
+                    qty = coal_qty_lookup.get((company, r.get("date"), period, row_type), 0.0)
+                    weighted_sum += qty * _to_float(r.get("value"))
+                    total_qty += qty
+                agg_val = (weighted_sum / total_qty) if total_qty > 0 else 0.0
+        else:
+            non_null_vals = [_to_float(r.get("value")) for r in group_rows if r.get("value") is not None]
+            agg_val = sum(non_null_vals) if non_null_vals else None
+
+        aggregated.append(
+            {
+                "company": company,
+                "item": item,
+                "unit": unit,
+                "value": agg_val,
+                "date": None,
+                "period": period,
+                "type": row_type,
+                "report_month": None,
+                "operation_time": max_op_time,
+            }
+        )
+    return aggregated
+
+
 def _compute_calculated_indicator(
     indicator: str,
     metric_values: Dict[str, float],
     cache: Dict[str, float],
     day_count: int,
+    *,
+    company_name: str = "",
+    company_metrics_lookup: Optional[Dict[str, Dict[str, float]]] = None,
+    north_three_scope: str = "include",
 ) -> float:
     if indicator in cache:
         return cache[indicator]
@@ -506,27 +895,84 @@ def _compute_calculated_indicator(
                 return _to_float(cache.get(item_name))
             if item_name in metric_values:
                 return _to_float(metric_values.get(item_name))
-            return _compute_calculated_indicator(item_name, metric_values, cache, day_count)
-        direct = _to_float(metric_values.get(item_name))
-        if direct != 0:
-            return direct
-        for alias in METRIC_ALIAS_MAP.get(item_name, []):
-            alias_value = _to_float(metric_values.get(alias))
-            if alias_value != 0:
-                return alias_value
-        return direct
-    formula = str(CALCULATED_ITEM_FORMULAS.get(indicator) or "").strip()
-    if not formula:
-        computed = 0.0
+            return _compute_calculated_indicator(
+                item_name,
+                metric_values,
+                cache,
+                day_count,
+                company_name=company_name,
+                company_metrics_lookup=company_metrics_lookup,
+                north_three_scope=north_three_scope,
+            )
+        return _lookup_metric_with_alias(metric_values, item_name)
+
+    def cval(target_company: str, item_name: str) -> float:
+        comp_metrics = (company_metrics_lookup or {}).get(target_company) or {}
+        return _lookup_metric_with_alias(comp_metrics, item_name)
+
+    if company_name == FULL_SCOPE_COMPANY and indicator == "供热标准煤耗率":
+        heat_total = val("供热量")
+        deduct_yjy = cval("研究院", "供热量")
+        deduct_eb = cval("主城区电锅炉", "供热量")
+        deduct_bought = val("外购热量")
+        computed = _safe_div(val("供热耗标煤量") * 1000.0, heat_total - deduct_yjy - deduct_eb - deduct_bought)
+    elif company_name == FULL_SCOPE_COMPANY and indicator == "供热厂用电率":
+        cogen_plants = (
+            FULL_SCOPE_COGEN_PLANTS_RETAINED
+            if north_three_scope == "exclude"
+            else FULL_SCOPE_COGEN_PLANTS_ALL
+        )
+        cogen_heat_total = sum(cval(plant, "供热量") for plant in cogen_plants)
+        computed = _safe_div(val("供热厂用电量") * 10000.0, cogen_heat_total)
+    elif company_name == FULL_SCOPE_COMPANY and indicator == "发电水耗率":
+        cogen_plants = (
+            FULL_SCOPE_COGEN_PLANTS_RETAINED
+            if north_three_scope == "exclude"
+            else FULL_SCOPE_COGEN_PLANTS_ALL
+        )
+        gen_water_total = 0.0
+        for plant in cogen_plants:
+            heat_share = _safe_div(cval(plant, "供热耗标煤量"), cval(plant, "耗标煤总量"))
+            gen_water_total += (cval(plant, "耗水量") - cval(plant, "供汽量") - cval(plant, "热网耗水量")) * (
+                1.0 - heat_share
+            )
+        computed = _safe_div(gen_water_total, val("发电量"))
+    elif company_name == FULL_SCOPE_COMPANY and indicator == "供热水耗率":
+        cogen_plants = (
+            FULL_SCOPE_COGEN_PLANTS_RETAINED
+            if north_three_scope == "exclude"
+            else FULL_SCOPE_COGEN_PLANTS_ALL
+        )
+        heat_only_plants = (
+            FULL_SCOPE_HEAT_ONLY_PLANTS_RETAINED
+            if north_three_scope == "exclude"
+            else FULL_SCOPE_HEAT_ONLY_PLANTS_ALL
+        )
+        heat_water_total = 0.0
+        for plant in cogen_plants:
+            heat_share = _safe_div(cval(plant, "供热耗标煤量"), cval(plant, "耗标煤总量"))
+            heat_water_total += (
+                (cval(plant, "耗水量") - cval(plant, "供汽量") - cval(plant, "热网耗水量")) * heat_share
+                + cval(plant, "供汽量")
+                + cval(plant, "热网耗水量")
+            )
+        for plant in heat_only_plants:
+            heat_water_total += cval(plant, "耗水量")
+        computed = _safe_div(heat_water_total, val("供热量"))
     else:
-        context: Dict[str, float] = {"天数": float(max(0, int(day_count or 0)))}
-        dependencies = CALCULATED_DEPENDENCY_MAP.get(indicator, set())
-        for dep in dependencies:
-            dep_name = str(dep)
-            if dep_name == "天数":
-                continue
-            context[dep_name] = val(dep_name)
-        computed = evaluate_formula(formula, context)
+        company_override_map = CALCULATED_ITEM_COMPANY_FORMULAS.get(indicator) or {}
+        formula = str(company_override_map.get(company_name) or CALCULATED_ITEM_FORMULAS.get(indicator) or "").strip()
+        if not formula:
+            computed = 0.0
+        else:
+            context: Dict[str, float] = {"天数": float(max(0, int(day_count or 0)))}
+            dependencies = CALCULATED_DEPENDENCY_MAP.get(indicator, set())
+            for dep in dependencies:
+                dep_name = str(dep)
+                if dep_name == "天数":
+                    continue
+                context[dep_name] = val(dep_name)
+            computed = evaluate_formula(formula, context)
 
     cache[indicator] = _normalize_calc_value(computed)
     return cache[indicator]
@@ -536,6 +982,10 @@ def _compute_calculated_two_pass(
     metric_values: Dict[str, float],
     selected_calc_items: List[str],
     day_count: int,
+    *,
+    company_name: str = "",
+    company_metrics_lookup: Optional[Dict[str, Dict[str, float]]] = None,
+    north_three_scope: str = "include",
 ) -> Dict[str, float]:
     if not selected_calc_items:
         return {}
@@ -545,7 +995,15 @@ def _compute_calculated_two_pass(
     for _ in range(2):
         pass_cache: Dict[str, float] = {}
         for indicator in selected_calc_items:
-            result[indicator] = _compute_calculated_indicator(indicator, working_metrics, pass_cache, day_count)
+            result[indicator] = _compute_calculated_indicator(
+                indicator,
+                working_metrics,
+                pass_cache,
+                day_count,
+                company_name=company_name,
+                company_metrics_lookup=company_metrics_lookup,
+                north_three_scope=north_three_scope,
+            )
         working_metrics.update(result)
     return result
 
@@ -555,10 +1013,14 @@ def _build_calculated_rows(
     request: QueryRequest,
     selected_calc_items: List[str],
     aggregate_months: bool,
+    *,
+    companion_rows: Optional[List[dict]] = None,
+    north_three_scope: Optional[str] = None,
 ) -> List[dict]:
     if not base_rows or not selected_calc_items:
         return []
 
+    resolved_scope = north_three_scope or _resolve_north_three_scope(request)
     use_report_month_scope = bool(
         _safe_str(request.report_month_from) or _safe_str(request.report_month_to)
     )
@@ -589,9 +1051,32 @@ def _build_calculated_rows(
             },
         )
 
+    companion_source = companion_rows if companion_rows is not None else base_rows
+    companion_lookup: Dict[Tuple[str, str, Optional[str], Optional[str]], Dict[str, Dict[str, float]]] = {}
+    for row in companion_source:
+        win_key = (
+            _safe_str(row.get("period")),
+            _safe_str(row.get("type")),
+            row.get("date"),
+            row.get("report_month") if use_report_month_scope else None,
+        )
+        comp_name = _safe_str(row.get("company"))
+        metric_name = _safe_str(row.get("item"))
+        if not comp_name or not metric_name:
+            continue
+        comp_metrics = companion_lookup.setdefault(win_key, {}).setdefault(comp_name, {})
+        comp_metrics[metric_name] = _to_float(comp_metrics.get(metric_name)) + _to_float(row.get("value"))
+
     calculated_rows: List[dict] = []
     for key, metric_values in grouped_metrics.items():
         meta = grouped_meta.get(key, {})
+        company_name = _safe_str(meta.get("company"))
+        win_key = (
+            _safe_str(meta.get("period")),
+            _safe_str(meta.get("type")),
+            meta.get("date"),
+            meta.get("report_month") if use_report_month_scope else None,
+        )
         day_count = _resolve_group_day_count(
             request=request,
             row_date=meta.get("date"),
@@ -602,10 +1087,12 @@ def _build_calculated_rows(
             metric_values=metric_values,
             selected_calc_items=selected_calc_items,
             day_count=day_count,
+            company_name=company_name,
+            company_metrics_lookup=companion_lookup.get(win_key),
+            north_three_scope=resolved_scope,
         )
         for indicator in selected_calc_items:
             company_scope = CALCULATED_ITEM_COMPANY_MAP.get(indicator) or {"all"}
-            company_name = _safe_str(meta.get("company"))
             if "all" not in company_scope and company_name not in company_scope:
                 continue
             value = _to_float(calc_values.get(indicator))
@@ -841,7 +1328,13 @@ def _build_april_value_date_note(session, request: QueryRequest, start: date, en
     if not april_months:
         return ""
 
-    companies = _normalize_text_list(request.companies)
+    companies = _resolve_effective_companies(request)
+    if _resolve_north_three_scope(request) == "exclude" and FULL_SCOPE_COMPANY in companies:
+        expanded = [c for c in companies if c != FULL_SCOPE_COMPANY]
+        for rc in RETAINED_ALL_COMPANIES:
+            if rc not in expanded:
+                expanded.append(rc)
+        companies = expanded
     periods = _normalize_text_list(request.periods)
     types = _normalize_text_list(request.types)
     selected_items = _normalize_text_list(request.items)
@@ -904,11 +1397,19 @@ def _build_april_value_date_note(session, request: QueryRequest, start: date, en
     return "；".join(note_parts)
 
 
+def _normalize_monthly_single_day_end(start_date: date, end_date: date, periods: List[str]) -> date:
+    """当月度查询起止同为月初1日（单月简写）时，按该月月末扩展，确保设备利用率天数与气温区间按整月计算。"""
+    period_set = {str(x or "").strip().lower() for x in (periods or ["month"])}
+    if start_date == end_date and start_date.day == 1 and "month" in period_set:
+        return date(start_date.year, start_date.month, calendar.monthrange(start_date.year, start_date.month)[1])
+    return end_date
+
+
 def _pick_temperature_date_range(request: QueryRequest) -> Tuple[Optional[date], Optional[date]]:
     date_from = _parse_optional_date(request.date_from, "date_from")
     date_to = _parse_optional_date(request.date_to, "date_to")
     if date_from and date_to:
-        return date_from, date_to
+        return date_from, _normalize_monthly_single_day_end(date_from, date_to, request.periods)
     report_from = _parse_optional_date(request.report_month_from, "report_month_from")
     report_to = _parse_optional_date(request.report_month_to, "report_month_to")
     if report_from and report_to:
@@ -1166,7 +1667,7 @@ def _resolve_compare_window(request: QueryRequest) -> Tuple[Optional[date], Opti
     date_from = _parse_optional_date(request.date_from, "date_from")
     date_to = _parse_optional_date(request.date_to, "date_to")
     if date_from and date_to:
-        return date_from, date_to
+        return date_from, _normalize_monthly_single_day_end(date_from, date_to, request.periods)
     if date_from and not date_to:
         month_end = date(date_from.year, date_from.month, calendar.monthrange(date_from.year, date_from.month)[1])
         return date_from, month_end
@@ -1268,8 +1769,16 @@ def _build_monthly_ai_payload(payload: MonthlyAiReportStartPayload) -> Dict[str,
             )
 
     start_date, end_date = _parse_window_label_dates(payload.current_window_label)
+    scope = "exclude" if _safe_str(getattr(payload, "north_three_scope", "include")).lower() == "exclude" else "include"
+    scope_desc = (
+        "不含北部三家单位（已剔除金州、北方、金普，全口径实时重算）"
+        if scope == "exclude"
+        else "含北部三家单位（包含金州、北方、金普）"
+    )
     meta = {
-        "unit_label": "月报查询",
+        "unit_label": f"月报查询 · {scope_desc}",
+        "north_three_scope": scope,
+        "north_three_scope_label": scope_desc,
         "analysis_mode": "month",
         "analysis_mode_label": "月报分析",
         "start_date": start_date,
@@ -1600,11 +2109,19 @@ def _chat_build_query_request(payload: MonthlyAiChatRequest) -> QueryRequest:
         base.report_month_from = None
         base.report_month_to = None
 
-    matched_companies = _chat_pick_contains_candidates(payload.message, options_payload.companies, max_count=6)
+    if any(kw in str(payload.message or "") for kw in ("不含北部三家", "剔除北部三家", "不含金州")):
+        base.north_three_scope = "exclude"
+    scope = _resolve_north_three_scope(base)
+    candidate_companies = list(options_payload.companies or [])
+    if scope == "exclude":
+        candidate_companies = [c for c in candidate_companies if c not in NORTH_THREE_SET]
+        base.companies = [c for c in base.companies if c not in NORTH_THREE_SET]
+
+    matched_companies = _chat_pick_contains_candidates(payload.message, candidate_companies, max_count=6)
     if matched_companies:
         base.companies = matched_companies
     if not base.companies:
-        base.companies = (options_payload.companies or [])[: min(3, len(options_payload.companies or []))]
+        base.companies = candidate_companies[: min(3, len(candidate_companies))]
 
     matched_items = _chat_pick_contains_candidates(payload.message, options_payload.items, max_count=10)
     if matched_items:
@@ -1680,13 +2197,147 @@ def _chat_generate_answer_by_model(
     return str(ai_runtime.call_model(prompt, retries=2) or "").strip()
 
 
+def _process_fetched_base_rows(
+    raw_mappings: Sequence[Any],
+    *,
+    companies_selected: List[str],
+    fetch_items: List[str],
+    need_reaggregate_full: bool,
+    aggregate_companies: bool,
+    aggregate_months: bool,
+    use_report_month_scope: bool,
+    has_heating_season_overlap: Optional[bool] = None,
+) -> Tuple[List[dict], List[dict], Dict[Tuple[str, str, str, str], Set[str]]]:
+    """统一处理原始月度明细：温度过滤 -> 全口径实时重聚 -> 覆盖率统计 -> 跨月/跨口径聚合。"""
+    monthly_rows: List[dict] = []
+    for row in raw_mappings:
+        item = _safe_str(row.get("item"))
+        if has_heating_season_overlap is not None and _is_temperature_item_name(item) and not has_heating_season_overlap:
+            continue
+        raw_val = row.get("value")
+        monthly_rows.append(
+            {
+                "company": _safe_str(row.get("company")),
+                "item": item,
+                "unit": _safe_str(row.get("unit")),
+                "value": _to_float(raw_val) if raw_val is not None else None,
+                "date": row.get("date"),
+                "period": _safe_str(row.get("period")),
+                "type": _safe_str(row.get("type")),
+                "report_month": row.get("report_month"),
+                "operation_time": row.get("operation_time"),
+            }
+        )
+    if has_heating_season_overlap is None:
+        monthly_rows = _filter_temperature_rows_by_heating_season(monthly_rows)
+
+    if need_reaggregate_full:
+        monthly_rows = _synthesize_full_scope_monthly_rows(
+            monthly_rows,
+            target_base_items=fetch_items,
+            use_report_month_scope=use_report_month_scope,
+        )
+    elif FULL_SCOPE_COMPANY in companies_selected and (set(fetch_items) & FULL_SCOPE_RELATED_PARTY_ITEMS):
+        monthly_rows = _attach_full_scope_related_party_rows(
+            monthly_rows,
+            target_items=sorted(set(fetch_items) & FULL_SCOPE_RELATED_PARTY_ITEMS),
+            use_report_month_scope=use_report_month_scope,
+        )
+
+    selected_set = set(companies_selected)
+    selected_monthly = [r for r in monthly_rows if _safe_str(r.get("company")) in selected_set]
+
+    month_coverage: Dict[Tuple[str, str, str, str], Set[str]] = {}
+    for row in selected_monthly:
+        row_date = row.get("date")
+        if row_date is None:
+            continue
+        target_company = "聚合口径" if aggregate_companies else _safe_str(row.get("company"))
+        cov_key = (
+            target_company,
+            _safe_str(row.get("item")),
+            _safe_str(row.get("period")),
+            _safe_str(row.get("type")),
+        )
+        month_coverage.setdefault(cov_key, set()).add(_month_start(row_date).isoformat())
+
+    companion_rows = _aggregate_rows_across_months(monthly_rows, aggregate_months=aggregate_months)
+    selected_agg_rows = _aggregate_rows_across_months(selected_monthly, aggregate_months=aggregate_months)
+
+    if aggregate_companies:
+        merged_map: Dict[Tuple[str, str, Any, str, str, Any], dict] = {}
+        for row in selected_agg_rows:
+            rmonth = row.get("report_month") if use_report_month_scope else None
+            mkey = (
+                _safe_str(row.get("item")),
+                _safe_str(row.get("unit")),
+                row.get("date"),
+                _safe_str(row.get("period")),
+                _safe_str(row.get("type")),
+                rmonth,
+            )
+            val = row.get("value")
+            if mkey not in merged_map:
+                merged_map[mkey] = {
+                    "company": "聚合口径",
+                    "item": row.get("item"),
+                    "unit": row.get("unit"),
+                    "value": _to_float(val) if val is not None else None,
+                    "date": row.get("date"),
+                    "period": row.get("period"),
+                    "type": row.get("type"),
+                    "report_month": rmonth,
+                    "operation_time": row.get("operation_time"),
+                }
+            elif val is not None:
+                curr_val = merged_map[mkey]["value"]
+                merged_map[mkey]["value"] = _to_float(curr_val) + _to_float(val)
+                if row.get("operation_time") is not None:
+                    prev_op = merged_map[mkey]["operation_time"]
+                    merged_map[mkey]["operation_time"] = max(prev_op, row.get("operation_time")) if prev_op else row.get("operation_time")
+        output_scope_rows = list(merged_map.values())
+    else:
+        output_scope_rows = selected_agg_rows
+
+    def _serialize_dates(rows_list: List[dict]) -> List[dict]:
+        serialized: List[dict] = []
+        for row in rows_list:
+            copy_row = dict(row)
+            dt_val = copy_row.get("date")
+            rm_val = copy_row.get("report_month")
+            op_val = copy_row.get("operation_time")
+            copy_row["date"] = dt_val.isoformat() if hasattr(dt_val, "isoformat") else dt_val
+            copy_row["report_month"] = rm_val.isoformat() if hasattr(rm_val, "isoformat") else rm_val
+            copy_row["operation_time"] = op_val.isoformat() if hasattr(op_val, "isoformat") else op_val
+            serialized.append(copy_row)
+        return serialized
+
+    return _serialize_dates(output_scope_rows), _serialize_dates(companion_rows), month_coverage
+
+
+def _build_companion_metrics_lookup(
+    companion_rows: List[dict],
+) -> Dict[Tuple[str, str], Dict[str, Dict[str, float]]]:
+    lookup: Dict[Tuple[str, str], Dict[str, Dict[str, float]]] = {}
+    for row in companion_rows:
+        win_key = (_safe_str(row.get("period")), _safe_str(row.get("type")))
+        comp_name = _safe_str(row.get("company"))
+        item_name = _safe_str(row.get("item"))
+        if not comp_name or not item_name:
+            continue
+        comp_metrics = lookup.setdefault(win_key, {}).setdefault(comp_name, {})
+        comp_metrics[item_name] = _to_float(comp_metrics.get(item_name)) + _to_float(row.get("value"))
+    return lookup
+
+
 def _fetch_compare_map(
     session,
     request: QueryRequest,
     start_date: date,
     end_date: date,
 ) -> Tuple[dict, Set[str]]:
-    companies = _normalize_text_list(request.companies)
+    scope = _resolve_north_three_scope(request)
+    companies = _resolve_effective_companies(request)
     items = _normalize_text_list(request.items)
     periods = _normalize_text_list(request.periods)
     types = _normalize_text_list(request.types)
@@ -1697,17 +2348,24 @@ def _fetch_compare_map(
     selected_base_items = [x for x in items if x not in CALCULATED_ITEM_SET and x != AVERAGE_TEMPERATURE_ITEM]
     required_base_items = _collect_required_base_items(selected_calc_items)
     query_base_items = sorted(set(selected_base_items + required_base_items))
+    fetch_companies, fetch_items, need_reaggregate_full = _expand_fetch_companies_and_items(
+        companies_selected=companies,
+        selected_calc_items=selected_calc_items,
+        query_base_items=query_base_items,
+        north_three_scope=scope,
+    )
 
     result_map: dict = {}
     complete_keys: Set[str] = set()
     base_rows: List[dict] = []
+    companion_rows: List[dict] = []
     expected_month_dates = _iter_month_starts(start_date, end_date)
     expected_month_keys = {month.isoformat() for month in expected_month_dates}
-    if companies and periods and types and query_base_items:
+    if companies and periods and types and fetch_companies and fetch_items:
         where_parts: List[str] = []
         params = {
-            "companies": companies,
-            "items": query_base_items,
+            "companies": fetch_companies,
+            "items": fetch_items,
             "periods": periods,
             "types": types,
         }
@@ -1732,89 +2390,41 @@ def _fetch_compare_map(
         where_parts.append("period IN :periods")
         where_parts.append("type IN :types")
         where_sql = " AND ".join(where_parts)
-        select_company_sql = "company"
-        group_by_sql = "company, item, period, type, unit"
-        value_agg_sql = _build_value_aggregate_sql(apply_latest_for_state_items=True)
         stmt = text(
             f"""
             SELECT
-                {select_company_sql},
+                company,
                 item,
+                unit,
+                value,
+                date,
                 period,
                 type,
-                unit,
-                {value_agg_sql} AS value
+                report_month,
+                operation_time
             FROM monthly_data_show
             WHERE {where_sql}
-            GROUP BY {group_by_sql}
             """
         ).bindparams(*bind_params)
-        rows = session.execute(stmt, params).mappings().all()
+        raw_rows = session.execute(stmt, params).mappings().all()
 
-        aggregated_base_rows: Dict[Tuple[str, str, str, str, str], dict] = {}
-        for row in rows:
-            company = str(row.get("company") or "")
-            item = str(row.get("item") or "")
-            if _is_temperature_item_name(item) and not has_heating_season_overlap:
-                continue
-            period = str(row.get("period") or "")
-            type_value = str(row.get("type") or "")
-            unit = str(row.get("unit") or "")
+        base_rows, companion_rows, month_coverage = _process_fetched_base_rows(
+            raw_rows,
+            companies_selected=companies,
+            fetch_items=fetch_items,
+            need_reaggregate_full=need_reaggregate_full,
+            aggregate_companies=aggregate_companies,
+            aggregate_months=True,
+            use_report_month_scope=False,
+            has_heating_season_overlap=has_heating_season_overlap,
+        )
 
-            target_company = "聚合口径" if aggregate_companies else company
-            agg_key = (target_company, item, period, type_value, unit)
-
-            raw_value = row.get("value")
-            value = _to_float(raw_value) if raw_value is not None else None
-
-            if agg_key not in aggregated_base_rows:
-                aggregated_base_rows[agg_key] = {
-                    "company": target_company,
-                    "item": item,
-                    "period": period,
-                    "type": type_value,
-                    "unit": unit,
-                    "value": value,
-                }
-            else:
-                if value is not None:
-                    curr_val = aggregated_base_rows[agg_key]["value"]
-                    aggregated_base_rows[agg_key]["value"] = _to_float(curr_val) + value
-
-        for base_row in aggregated_base_rows.values():
-            base_rows.append(base_row)
-            if base_row["item"] in selected_base_items:
+        selected_base_set = set(selected_base_items)
+        for base_row in base_rows:
+            if base_row["item"] in selected_base_set:
                 key = f"{base_row['company']}|{base_row['item']}|{base_row['period']}|{base_row['type']}|{base_row['unit']}"
                 result_map[key] = dict(base_row)
 
-        monthly_stmt = text(
-            f"""
-            SELECT
-                {select_company_sql},
-                item,
-                period,
-                type,
-                unit,
-                date
-            FROM monthly_data_show
-            WHERE {where_sql}
-            GROUP BY {group_by_sql}, date
-            """
-        ).bindparams(*bind_params)
-        monthly_rows = session.execute(monthly_stmt, params).mappings().all()
-        month_coverage: Dict[Tuple[str, str, str, str], Set[str]] = {}
-        for row in monthly_rows:
-            row_date = row.get("date")
-            if row_date is None:
-                continue
-            target_company = "聚合口径" if aggregate_companies else str(row.get("company") or "")
-            coverage_key = (
-                target_company,
-                str(row.get("item") or ""),
-                str(row.get("period") or ""),
-                str(row.get("type") or ""),
-            )
-            month_coverage.setdefault(coverage_key, set()).add(_month_start(row_date).isoformat())
         for key, base_row in result_map.items():
             coverage_key = (
                 str(base_row.get("company") or ""),
@@ -1829,6 +2439,7 @@ def _fetch_compare_map(
         day_count = (end_date - start_date).days + 1
         if day_count <= 0:
             day_count = 0
+        companion_lookup = _build_companion_metrics_lookup(companion_rows)
         grouped_metrics: Dict[Tuple[str, str, str], Dict[str, float]] = {}
         for row in base_rows:
             group_key = (_safe_str(row.get("company")), _safe_str(row.get("period")), _safe_str(row.get("type")))
@@ -1841,8 +2452,14 @@ def _fetch_compare_map(
                 metric_values=metrics,
                 selected_calc_items=selected_calc_items,
                 day_count=day_count,
+                company_name=company,
+                company_metrics_lookup=companion_lookup.get((period, type_value)),
+                north_three_scope=scope,
             )
             for indicator in selected_calc_items:
+                company_scope = CALCULATED_ITEM_COMPANY_MAP.get(indicator) or {"all"}
+                if "all" not in company_scope and company not in company_scope:
+                    continue
                 calc_value = _to_float(calc_values.get(indicator))
                 key = f"{company}|{indicator}|{period}|{type_value}|{CALCULATED_ITEM_UNITS.get(indicator, '')}"
                 result_map[key] = {
@@ -1880,7 +2497,8 @@ def _fetch_plan_value_map(
     start_date: date,
     end_date: date,
 ) -> Tuple[Dict[Tuple[str, str, str, str], Optional[float]], Set[Tuple[str, str, str, str]]]:
-    companies = _normalize_text_list(request.companies)
+    scope = _resolve_north_three_scope(request)
+    companies = _resolve_effective_companies(request)
     items = _normalize_text_list(request.items)
     periods = _normalize_text_list(request.periods)
     aggregate_companies = bool(request.aggregate_companies)
@@ -1888,113 +2506,73 @@ def _fetch_plan_value_map(
     selected_base_items = [x for x in items if x not in CALCULATED_ITEM_SET and x != AVERAGE_TEMPERATURE_ITEM]
     required_base_items = _collect_required_base_items(selected_calc_items)
     query_base_items = sorted(set(selected_base_items + required_base_items))
+    fetch_companies, fetch_items, need_reaggregate_full = _expand_fetch_companies_and_items(
+        companies_selected=companies,
+        selected_calc_items=selected_calc_items,
+        query_base_items=query_base_items,
+        north_three_scope=scope,
+    )
 
     result_map: Dict[Tuple[str, str, str, str], Optional[float]] = {}
     complete_keys: Set[Tuple[str, str, str, str]] = set()
     base_rows: List[dict] = []
-    month_coverage: Dict[Tuple[str, str, str], Set[str]] = {}
+    companion_rows: List[dict] = []
     expected_month_keys = {month.isoformat() for month in _iter_month_starts(start_date, end_date)}
-    if companies and periods and query_base_items:
+    if companies and periods and fetch_companies and fetch_items:
         where_sql = "date BETWEEN :date_from AND :date_to AND company IN :companies AND item IN :items AND period IN :periods AND type = 'plan'"
         params = {
             "date_from": start_date,
             "date_to": end_date,
-            "companies": companies,
-            "items": query_base_items,
+            "companies": fetch_companies,
+            "items": fetch_items,
             "periods": periods,
         }
-        select_company_sql = "company"
-        group_by_sql = "company, item, period, unit"
-        value_agg_sql = _build_value_aggregate_sql(apply_latest_for_state_items=True)
         stmt = text(
             f"""
             SELECT
-                {select_company_sql},
+                company,
                 item,
-                period,
                 unit,
-                {value_agg_sql} AS value
+                value,
+                date,
+                period,
+                type,
+                report_month,
+                operation_time
             FROM monthly_data_show
             WHERE {where_sql}
-            GROUP BY {group_by_sql}
             """
         ).bindparams(
             bindparam("companies", expanding=True),
             bindparam("items", expanding=True),
             bindparam("periods", expanding=True),
         )
-        rows = session.execute(stmt, params).mappings().all()
-
-        aggregated_base_rows: Dict[Tuple[str, str, str, str], dict] = {}
-        for row in rows:
-            company = str(row.get("company") or "")
-            item = str(row.get("item") or "")
-            period = str(row.get("period") or "")
-            unit = str(row.get("unit") or "")
-
-            target_company = "聚合口径" if aggregate_companies else company
-            agg_key = (target_company, item, period, unit)
-
-            value_raw = row.get("value")
-            value = _to_float(value_raw) if value_raw is not None else None
-
-            if agg_key not in aggregated_base_rows:
-                aggregated_base_rows[agg_key] = {
-                    "company": target_company,
-                    "item": item,
-                    "period": period,
-                    "unit": unit,
-                    "value": value,
-                }
-            else:
-                if value is not None:
-                    curr_val = aggregated_base_rows[agg_key]["value"]
-                    aggregated_base_rows[agg_key]["value"] = _to_float(curr_val) + value
+        raw_rows = session.execute(stmt, params).mappings().all()
+        base_rows, companion_rows, month_coverage = _process_fetched_base_rows(
+            raw_rows,
+            companies_selected=companies,
+            fetch_items=fetch_items,
+            need_reaggregate_full=need_reaggregate_full,
+            aggregate_companies=aggregate_companies,
+            aggregate_months=True,
+            use_report_month_scope=False,
+        )
 
         selected_base_set = set(selected_base_items)
-        for base_row in aggregated_base_rows.values():
-            base_rows.append(base_row)
+        for base_row in base_rows:
             if base_row["item"] in selected_base_set:
                 result_map[(base_row["company"], base_row["item"], base_row["period"], base_row["unit"])] = base_row["value"]
 
-        monthly_stmt = text(
-            f"""
-            SELECT
-                {select_company_sql},
-                item,
-                period,
-                unit,
-                date
-            FROM monthly_data_show
-            WHERE {where_sql}
-            GROUP BY {group_by_sql}, date
-            """
-        ).bindparams(
-            bindparam("companies", expanding=True),
-            bindparam("items", expanding=True),
-            bindparam("periods", expanding=True),
-        )
-        monthly_rows = session.execute(monthly_stmt, params).mappings().all()
-        for row in monthly_rows:
-            row_date = row.get("date")
-            if row_date is None:
-                continue
-            target_company = "聚合口径" if aggregate_companies else str(row.get("company") or "")
-            coverage_key = (
-                target_company,
-                str(row.get("item") or ""),
-                str(row.get("period") or ""),
-            )
-            month_coverage.setdefault(coverage_key, set()).add(row_date.isoformat())
         for key in list(result_map.keys()):
             company, item, period, _unit = key
-            if expected_month_keys.issubset(month_coverage.get((company, item, period), set())):
+            if expected_month_keys.issubset(month_coverage.get((company, item, period, "plan"), set())):
                 complete_keys.add(key)
 
     if selected_calc_items and base_rows:
         day_count = (end_date - start_date).days + 1
         if day_count <= 0:
             day_count = 0
+        companion_lookup = _build_companion_metrics_lookup(companion_rows)
         grouped_metrics: Dict[Tuple[str, str], Dict[str, float]] = {}
         for row in base_rows:
             group_key = (_safe_str(row.get("company")), _safe_str(row.get("period")))
@@ -2006,8 +2584,14 @@ def _fetch_plan_value_map(
                 metric_values=metrics,
                 selected_calc_items=selected_calc_items,
                 day_count=day_count,
+                company_name=company,
+                company_metrics_lookup=companion_lookup.get((period, "plan")),
+                north_three_scope=scope,
             )
             for indicator in selected_calc_items:
+                company_scope = CALCULATED_ITEM_COMPANY_MAP.get(indicator) or {"all"}
+                if "all" not in company_scope and company not in company_scope:
+                    continue
                 unit = CALCULATED_ITEM_UNITS.get(indicator, "")
                 result_key = (company, indicator, period, unit)
                 result_map[result_key] = _to_float(calc_values.get(indicator))
@@ -2031,70 +2615,77 @@ def _fetch_annual_plan_value_map(
     request: QueryRequest,
     target_year: int,
 ) -> Tuple[Dict[Tuple[str, str, str], Optional[float]], Set[Tuple[str, str, str]]]:
-    companies = _normalize_text_list(request.companies)
+    scope = _resolve_north_three_scope(request)
+    companies = _resolve_effective_companies(request)
     items = _normalize_text_list(request.items)
     aggregate_companies = bool(request.aggregate_companies)
     selected_calc_items = [x for x in items if x in CALCULATED_ITEM_SET]
     selected_base_items = [x for x in items if x not in CALCULATED_ITEM_SET and x != AVERAGE_TEMPERATURE_ITEM]
     required_base_items = _collect_required_base_items(selected_calc_items)
     query_base_items = sorted(set(selected_base_items + required_base_items))
+    fetch_companies, fetch_items, need_reaggregate_full = _expand_fetch_companies_and_items(
+        companies_selected=companies,
+        selected_calc_items=selected_calc_items,
+        query_base_items=query_base_items,
+        north_three_scope=scope,
+    )
 
     result_map: Dict[Tuple[str, str, str], Optional[float]] = {}
     complete_keys: Set[Tuple[str, str, str]] = set()
     base_rows: List[dict] = []
+    companion_rows: List[dict] = []
     plan_date = date(target_year, 1, 1)
 
-    if companies and query_base_items:
-        select_company_sql = "'聚合口径'::TEXT AS company" if aggregate_companies else "company"
-        group_by_sql = "item, unit" if aggregate_companies else "company, item, unit"
+    if companies and fetch_companies and fetch_items:
         stmt = text(
-            f"""
+            """
             SELECT
-                {select_company_sql},
+                company,
                 item,
                 unit,
-                CASE WHEN COUNT(value) = 0 THEN NULL ELSE SUM(value) END AS value
+                value,
+                date,
+                period,
+                type,
+                report_month,
+                operation_time
             FROM monthly_data_show
             WHERE date = :plan_date
               AND company IN :companies
               AND item IN :items
               AND period = 'year'
               AND type = 'plan'
-            GROUP BY {group_by_sql}
             """
         ).bindparams(
             bindparam("companies", expanding=True),
             bindparam("items", expanding=True),
         )
-        rows = session.execute(
+        raw_rows = session.execute(
             stmt,
             {
                 "plan_date": plan_date,
-                "companies": companies,
-                "items": query_base_items,
+                "companies": fetch_companies,
+                "items": fetch_items,
             },
         ).mappings().all()
+        base_rows, companion_rows, _cov = _process_fetched_base_rows(
+            raw_rows,
+            companies_selected=companies,
+            fetch_items=fetch_items,
+            need_reaggregate_full=need_reaggregate_full,
+            aggregate_companies=aggregate_companies,
+            aggregate_months=True,
+            use_report_month_scope=False,
+        )
         selected_base_set = set(selected_base_items)
-        for row in rows:
-            company = str(row.get("company") or "")
-            item = str(row.get("item") or "")
-            unit = str(row.get("unit") or "")
-            value_raw = row.get("value")
-            value = _to_float(value_raw) if value_raw is not None else None
-            base_rows.append(
-                {
-                    "company": company,
-                    "item": item,
-                    "unit": unit,
-                    "value": value,
-                }
-            )
-            if item in selected_base_set:
-                result_key = (company, item, unit)
-                result_map[result_key] = value
+        for row in base_rows:
+            if row["item"] in selected_base_set:
+                result_key = (row["company"], row["item"], row["unit"])
+                result_map[result_key] = row["value"]
                 complete_keys.add(result_key)
 
     if selected_calc_items and base_rows:
+        companion_lookup = _build_companion_metrics_lookup(companion_rows)
         grouped_metrics: Dict[str, Dict[str, float]] = {}
         for row in base_rows:
             company = _safe_str(row.get("company"))
@@ -2107,8 +2698,14 @@ def _fetch_annual_plan_value_map(
                 metric_values=metrics,
                 selected_calc_items=selected_calc_items,
                 day_count=annual_day_count,
+                company_name=company,
+                company_metrics_lookup=companion_lookup.get(("year", "plan")),
+                north_three_scope=scope,
             )
             for indicator in selected_calc_items:
+                company_scope = CALCULATED_ITEM_COMPANY_MAP.get(indicator) or {"all"}
+                if "all" not in company_scope and company not in company_scope:
+                    continue
                 unit = CALCULATED_ITEM_UNITS.get(indicator, "")
                 result_key = (company, indicator, unit)
                 result_map[result_key] = _to_float(calc_values.get(indicator))
@@ -2592,41 +3189,18 @@ def _fetch_cycle_query_rows(
     query_base_items: List[str],
     include_average_temperature: bool,
 ) -> List[dict]:
-    run_base_query = bool(query_base_items)
+    scope = _resolve_north_three_scope(request)
+    fetch_companies, fetch_items, need_reaggregate_full = _expand_fetch_companies_and_items(
+        companies_selected=companies_selected,
+        selected_calc_items=selected_calc_items,
+        query_base_items=query_base_items,
+        north_three_scope=scope,
+    )
+    run_base_query = bool(fetch_companies and fetch_items)
     if run_base_query:
-        base_request = request.model_copy(update={"items": query_base_items})
+        base_request = request.model_copy(update={"companies": fetch_companies, "items": fetch_items})
         where_clause, params, bind_params = _build_query_sql_parts(base_request)
         where_sql = f"WHERE {where_clause}" if where_clause else ""
-    else:
-        where_clause, params, bind_params = "", {}, []
-        where_sql = ""
-
-    if run_base_query and (aggregate_companies or aggregate_months):
-        value_agg_sql = _build_value_aggregate_sql(apply_latest_for_state_items=aggregate_months)
-        group_fields: List[str] = ["company"]
-        group_fields.extend(["item", "unit"])
-        if not aggregate_months:
-            group_fields.extend(["date", "report_month"])
-        group_fields.extend(["period", "type"])
-        group_by_sql = ", ".join(group_fields)
-        list_sql = text(
-            f"""
-            SELECT
-                company,
-                item,
-                unit,
-                {value_agg_sql} AS value,
-                {'NULL::DATE AS date' if aggregate_months else 'date'},
-                period,
-                type,
-                {'NULL::DATE AS report_month' if aggregate_months else 'report_month'},
-                MAX(operation_time) AS operation_time
-            FROM monthly_data_show
-            {where_sql}
-            GROUP BY {group_by_sql}
-            """
-        )
-    elif run_base_query:
         list_sql = text(
             f"""
             SELECT
@@ -2635,10 +3209,12 @@ def _fetch_cycle_query_rows(
             {where_sql}
             """
         )
-    if run_base_query and bind_params:
-        list_sql = list_sql.bindparams(*bind_params)
+        if bind_params:
+            list_sql = list_sql.bindparams(*bind_params)
+        row_mappings = session.execute(list_sql, params).mappings().all()
+    else:
+        row_mappings = []
 
-    row_mappings = session.execute(list_sql, params).mappings().all() if run_base_query else []
     temp_rows = (
         _build_average_temperature_rows(
             session=session,
@@ -2651,78 +3227,26 @@ def _fetch_cycle_query_rows(
         else []
     )
 
-    base_rows_all: List[dict] = []
-    if run_base_query and aggregate_companies:
-        aggregated_mappings: Dict[Tuple[str, str, Any, str, str, Any], dict] = {}
-        for row in row_mappings:
-            key = (
-                row.get("item"),
-                row.get("unit"),
-                row.get("date"),
-                row.get("period"),
-                row.get("type"),
-                row.get("report_month"),
-            )
-            val_raw = row.get("value")
-            val = _to_float(val_raw) if val_raw is not None else None
-
-            if key not in aggregated_mappings:
-                aggregated_mappings[key] = {
-                    "company": "聚合口径",
-                    "item": row.get("item"),
-                    "unit": row.get("unit"),
-                    "value": val,
-                    "date": row.get("date"),
-                    "period": row.get("period"),
-                    "type": row.get("type"),
-                    "report_month": row.get("report_month"),
-                    "operation_time": row.get("operation_time"),
-                }
-            else:
-                if val is not None:
-                    curr_val = aggregated_mappings[key]["value"]
-                    aggregated_mappings[key]["value"] = _to_float(curr_val) + val
-                    if row.get("operation_time") and aggregated_mappings[key]["operation_time"]:
-                        aggregated_mappings[key]["operation_time"] = max(
-                            aggregated_mappings[key]["operation_time"], row.get("operation_time")
-                        )
-
-        for row in aggregated_mappings.values():
-            base_rows_all.append(
-                {
-                    "company": row.get("company"),
-                    "item": row.get("item"),
-                    "unit": row.get("unit"),
-                    "value": row.get("value"),
-                    "date": row.get("date").isoformat() if row.get("date") else None,
-                    "period": row.get("period"),
-                    "type": row.get("type"),
-                    "report_month": row.get("report_month").isoformat() if row.get("report_month") else None,
-                    "operation_time": row.get("operation_time").isoformat() if row.get("operation_time") else None,
-                }
-            )
-    else:
-        for row in row_mappings:
-            base_rows_all.append(
-                {
-                    "company": row.get("company"),
-                    "item": row.get("item"),
-                    "unit": row.get("unit"),
-                    "value": _to_float(row.get("value")) if row.get("value") is not None else None,
-                    "date": row.get("date").isoformat() if row.get("date") else None,
-                    "period": row.get("period"),
-                    "type": row.get("type"),
-                    "report_month": row.get("report_month").isoformat() if row.get("report_month") else None,
-                    "operation_time": row.get("operation_time").isoformat() if row.get("operation_time") else None,
-                }
-            )
-    base_rows_all = _filter_temperature_rows_by_heating_season(base_rows_all)
+    use_report_month_scope = bool(
+        _safe_str(request.report_month_from) or _safe_str(request.report_month_to)
+    )
+    base_rows_all, companion_rows, _cov = _process_fetched_base_rows(
+        row_mappings,
+        companies_selected=companies_selected,
+        fetch_items=fetch_items,
+        need_reaggregate_full=need_reaggregate_full,
+        aggregate_companies=aggregate_companies,
+        aggregate_months=aggregate_months,
+        use_report_month_scope=use_report_month_scope,
+    )
 
     calculated_rows = _build_calculated_rows(
         base_rows=base_rows_all,
         request=request,
         selected_calc_items=selected_calc_items,
         aggregate_months=aggregate_months,
+        companion_rows=companion_rows,
+        north_three_scope=scope,
     )
     selected_base_set = set(selected_base_items)
     output_base_rows = [row for row in base_rows_all if _safe_str(row.get("item")) in selected_base_set]
@@ -2747,7 +3271,7 @@ def query_month_data_show(request: QueryRequest):
     _refresh_indicator_runtime()
     limit = max(1, min(1000, int(request.limit or 200)))
     offset = max(0, int(request.offset or 0))
-    companies_selected = _normalize_text_list(request.companies)
+    companies_selected = _resolve_effective_companies(request)
     items_selected = _normalize_text_list(request.items)
     periods_selected = _normalize_text_list(request.periods)
     types_selected = _normalize_text_list(request.types)
@@ -2870,7 +3394,7 @@ def query_month_data_show(request: QueryRequest):
 @router.post("/monthly-data-show/query-comparison", response_model=QueryComparisonResponse, summary="月报数据同比/环比查询")
 def query_month_data_show_comparison(request: QueryRequest):
     _refresh_indicator_runtime()
-    companies_selected = _normalize_text_list(request.companies)
+    companies_selected = _resolve_effective_companies(request)
     items_selected = _normalize_text_list(request.items)
     periods_selected = _normalize_text_list(request.periods)
     types_selected = _normalize_text_list(request.types)

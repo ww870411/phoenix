@@ -1,3 +1,11 @@
+## 2026-12-17 月报查询工具升级商务风样式化 Excel 导出并修复单月窗口、导出锁及 AI 报告口径透传 (`queryToolExcelExport.js`, `MonthlyDataShowQueryToolView.vue`, `queryToolExcelExport.test.mjs`)
+- **`src/projects/monthly_data_show/utils/queryToolExcelExport.js`（新增）**：基于 `xlsx-js-style` 与共享基座 `../../daily_report_25_26/utils/styledExcelBase.js` 重构月报多 Sheet（`汇总信息`、`查询结果`、`对比明细`、`专业分析`、`气温日序同比`、`气温汇总`）导出渲染——文件命名自动携带 `_含北部三家单位` / `_不含北部三家单位`；各工作表顶部副标题条及「汇总信息」页筛选口径概览明确展示当前北部三家口径与双色状态徽章（并支持 4 月 5 日特殊取值日期说明）；加入通栏标题、板块强调条、深色筛选表头、斑马纹、`全口径` 行高亮、`对比明细` 双层合并分组表头、千分位数值及红绿涨跌百分比格式与长文本自适应行高。
+- **`src/projects/monthly_data_show/pages/MonthlyDataShowQueryToolView.vue`**：移除旧版无样式 `xlsx` 导出代码接入 `exportQueryToolExcel()`；修复 `buildPayload()` 单月请求改为发送月末日期 `toMonthEndDate(filters.dateMonthFrom)`（消除对比计算天数与气温窗口偏差）；引入 `lastQueriedSignature` 与 `lastQueriedFilterSummary` 在筛选变更后导出前自动同步刷新查询；`triggerAiReport()`、`downloadAiReport()` 与 `buildMonthlyChatContext()` 统一复用 `resolveNorthThreeScopeMeta()` 透传/标注北部三家口径。
+- **`src/projects/monthly_data_show/tests/queryToolExcelExport.test.mjs`（新增）**：补充导出单元测试覆盖 `include` / `exclude` 口径标识、商务样式、分组表头、数值格式与二进制回读（`node --test` 4 passed；`npm run build` 1121 modules，19.07s 通过）。
+
+## 2026-12-17 月报查询工具新增「含/不含北部三家单位」单选切换与公式弹窗适配 (`MonthlyDataShowQueryToolView.vue`)
+- **`src/projects/monthly_data_show/pages/MonthlyDataShowQueryToolView.vue`**：在口径多选框上方新增「含北部三家单位」（默认 `'include'`）/「不含北部三家单位」（`'exclude'`）单选条（`.scope-switch-bar`），切换至 `'exclude'` 时自动从 `orderedCompanies` 与 `filters.companies` 移除 `金州`、`北方`、`金普`；`buildPayload()` 与 `buildMonthlyChatContext()` 透传 `north_three_scope`；`calculatedFormulaRows` 扩展展示 `company_formulas` 中 `全口径` 与 `主城区` 的专属公式（`npm run build` 1120 modules，27.00s 通过）。
+
 ## 2026-12-14 新增「北部三家口径模式」全局配置页签及「数据查询与分析」局部口径联动 (`GlobalManagementView.vue`, `DataAnalysisView.vue`, `DataEntryView.vue`, `MonthlyCoalProgressCard.vue`, `api.js`)
 - **`src/projects/daily_report_25_26/pages/GlobalManagementView.vue` & `services/api.js`**：新增 `unit_scope` 独立标签页及「北部三家口径模式」概览卡片，接入 `getUnitScopeConfig()` / `saveUnitScopeConfig()` 管理「正常模式 / 停报模式 / 可比模式」、截断业务日期 `T` 与跨 `T` 分母计算原则；`getTemplate()` 支持透传 `bizDate`。
 - **`src/projects/daily_report_25_26/pages/DataAnalysisView.vue`**：在全局设为停报或可比模式时，在单位多选区上方展示「含北部三家单位」/「不含北部三家单位」局部单选切换（默认分别继承 `include` / `exclude`），切换至「不含」时实时隐藏并从 `selectedUnits` 剔除北部三家；批查、环比与智能报告请求统一携带 `north_three_scope`。

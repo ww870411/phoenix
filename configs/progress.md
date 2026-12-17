@@ -1,5 +1,60 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-17 深度审计修复单月对比天数 30 倍偏差、导出筛选一致性锁及 AI 报告口径漏传 (`workspace.py`, `MonthlyDataShowQueryToolView.vue`, `queryToolExcelExport.js`, `test_query_tool_scope.py`, `queryToolExcelExport.test.mjs`)
+- **缘由**：对月报查询与导出链路开展全面代码与实库审计后，发现并修复以下 4 项真实缺陷与遗漏：
+  1. **单月查询对比天数算成 1 天的 30 倍偏差 BUG**：原前端 `buildPayload()` 在未填截止月时发 `date_to = YYYY-MM-01`，且后端 `_resolve_compare_window()` / `_pick_temperature_date_range()` 未展开月末日期，导致「同比/环比/计划比」中依赖 `天数` 的 `供热设备利用率`、`发电设备利用率` 错按 1 天计算（在 `不含北部三家单位` 下 `全口径` 算得 `9.08`/`13.63`，与上方「查询结果」的 `0.30`/`0.45` 相差 30 倍），同时导致环比窗口退化为 1 天、平均气温日序仅返回每月 1 日；
+  2. **导出与筛选状态不同步风险**：原 `downloadXlsx()` 仅校验 `northThreeScope` 变化，若用户在修改月份/口径/指标/聚合开关后未先点「查询」即导出，会导致 `汇总信息` 筛选说明、第 1 页缓存与后续分页拉取口径不一致；
+  3. **AI 智能报告未体现北部三家口径**：`triggerAiReport()` 与 `downloadAiReport()` 未携带/标注 `north_three_scope`；
+  4. **导出汇总缺失 4 月 5 日特殊取值说明**：勾选「改用4月5日」时，导出的「汇总信息」页未列出 `currentValueDateNote` / `yoyValueDateNote` / `momValueDateNote`。
+- **改动点**：
+  - **后端（`backend/projects/monthly_data_show/api/workspace.py`）**：新增 `_normalize_monthly_single_day_end()` 并在 `_pick_temperature_date_range()` 与 `_resolve_compare_window()` 统一扩展月初单日请求至月末；`MonthlyAiReportStartPayload` 与 `_build_monthly_ai_payload()` 新增并传递 `north_three_scope` 口径说明；
+  - **前端（`MonthlyDataShowQueryToolView.vue`, `queryToolExcelExport.js`）**：`buildPayload()` 单月请求改为发送当月月末 `toMonthEndDate(filters.dateMonthFrom)`；引入 `lastQueriedSignature` / `lastQueriedFilterSummary` 确保修改任意条件后导出自动先刷新查询再导出；`triggerAiReport()`、`downloadAiReport()` 与 `buildMonthlyChatContext()` 统一复用 `resolveNorthThreeScopeMeta()` 传入并标注口径；`buildSummaryWorksheet()` 增加「特殊取值日期说明」提示行。
+  - **测试（`test_query_tool_scope.py`, `queryToolExcelExport.test.mjs`）**：新增单月窗口展开天数、`AI` 上下文口径与特殊日期说明测试用例。
+- **验证**：
+  - `python -m pytest backend/projects/monthly_data_show/tests/ -v`：**28 passed**；
+  - 实库全量对比验证（`2025-11-01` 全 88 项指标 `include` 与 `exclude` 双模式）：`query` 与 `query-comparison` 当期值 **0 偏差**（`mismatches=[]`），单月窗口正确展为 `2025-11-01 ~ 2025-11-30`；
+  - `node --test src/projects/monthly_data_show/tests/queryToolExcelExport.test.mjs src/projects/daily_report_25_26/tests/analysisExcelExport.test.mjs`：**4 passed**；
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 19.07s**（0 错误）。
+
+## 2026-12-17 月报查询工具 Excel 导出全面美化并显式标注「含/不含北部三家单位」口径 (`queryToolExcelExport.js`, `MonthlyDataShowQueryToolView.vue`, `queryToolExcelExport.test.mjs`)
+- **缘由**：原月报查询页「导出 XLSX」直接使用开源版 `xlsx` 输出无样式纯数据表（无边框、无底色、无分组层次与列宽行高调优），且未在导出的工作簿中体现当前「含北部三家单位 / 不含北部三家单位」统计口径。
+- **改动点**：
+  - **新增样式化导出模块（`frontend/src/projects/monthly_data_show/utils/queryToolExcelExport.js`）**：复用 `styledExcelBase.js` 商务风渲染基座（`xlsx-js-style`、`Microsoft YaHei` 字体），实现：
+    1. **双口径全链路体现**：文件名统一追加 `_含北部三家单位` / `_不含北部三家单位`（如 `月报查询分析_2025-11_不含北部三家单位.xlsx`）；所有工作表顶部副标题栏展示 `北部三家口径`；「汇总信息」页设置蓝底（含三家）/琥珀金（不含三家）状态徽章及完整筛选参数与窗口明细；
+    2. **专业商务视觉排版**：重构 `汇总信息`、`查询结果`、`对比明细`、`专业分析`、`气温日序同比`、`气温汇总` 全部 6 张工作表；增加通栏 Banner、副标题、蓝色强调条板块标题、深色表头（带 `!autofilter` 自动筛选）、斑马纹、`全口径` 行淡蓝高亮（`F0F9FF`）、`对比明细` 双层分组表头（基础信息 / 本期 / 同比 / 环比 / 月度计划 / 年度计划）、原生千分位与 `+0.00%;-0.00%;0.00%` 涨跌红绿着色及长文结论自适应行高；
+  - **查询页接入（`frontend/src/projects/monthly_data_show/pages/MonthlyDataShowQueryToolView.vue`）**：移除原无样式 `xlsx` 导出逻辑改用 `exportQueryToolExcel()`，并新增 `lastQueriedNorthThreeScope` 状态确保导出前口径与单选按钮一致（不一致时自动重新查询后再导出）。
+  - **前端单元测试（`frontend/src/projects/monthly_data_show/tests/queryToolExcelExport.test.mjs`）**：新增 2 条自动化校验用例覆盖双口径标注、徽章色、双层表头、数字精度格式及二进制回读。
+- **验证**：
+  - `node --test src/projects/monthly_data_show/tests/queryToolExcelExport.test.mjs`：**2 passed**；
+  - `node --test src/projects/daily_report_25_26/tests/analysisExcelExport.test.mjs`：**2 passed**；
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 20.71s**（0 错误）。
+
+## 2026-12-17 月报查询工具新增「含/不含北部三家单位」单选切换、全口径实时重聚与三项率值公式对齐 (`MonthlyDataShowQueryToolView.vue`, `workspace.py`, `indicator_config.py`, `indicator_config.json`, `test_query_tool_scope.py`)
+- **缘由**：
+  1. 锦州（实际系统对应为「金州」）、北方、金普三家单位拟出售出表，未来新月报不再包含三家子工作表且当期 `全口径` 不再含三家，但历史同期仍含三家；需要在 `monthly_data_show/query-tool` 中提供与日报分析页一致的「含北部三家单位」（默认）/「不含北部三家单位」单选切换，并在选择后者时全时段忽略截断日、重新实时聚合 `全口径`（不改动 `主城区` 计算、不考虑 `天然气炉`、`耗天然气量` 保留原全口径值）；
+  2. 对照 `configs/综合表26.11.xlsx` 核对计算公式，修正系统内 `供热标准煤耗率`、`发电水耗率`、`供热水耗率` 与参考表口径的差异。
+- **改动点**：
+  - **指标配置与解析（`backend_data/projects/monthly_data_show/indicator_config.json`, `backend/projects/monthly_data_show/services/indicator_config.py`）**：
+    - `供热标准煤耗率` 默认（含庄河）升级为 `{{供热耗标煤量}} * 1000 / ({{供热量}} - {{外购热量}})`，并配置 `company_formulas` 支持 `全口径`（扣减 `研究院::供热量`、`主城区电锅炉::供热量`、`外购热量`）与 `主城区`（保持原公式不变）；
+    - `发电水耗率`、`供热水耗率` 补充 `company_formulas` 对 `全口径` 的按厂分摊汇总说明，`_normalize_calculated_items()` 与 `load_indicator_runtime_config()` 同步解析跨公司依赖与公司级覆盖公式。
+  - **后端重聚与公式计算（`backend/projects/monthly_data_show/api/workspace.py`）**：
+    - `QueryRequest` 新增 `north_three_scope: str = "include"`（支持 `"include"` / `"exclude"`），由 `_resolve_north_three_scope()` 与 `_resolve_effective_companies()` 统一剔除 `金州`、`北方`、`金普`；
+    - 新增 `_expand_fetch_companies_and_items()`、`_synthesize_full_scope_monthly_rows()`、`_aggregate_rows_across_months()` 与 `_process_fetched_base_rows()`：在 `exclude` 且含 `全口径` 时，按“片区池 `['主城区', '庄河', '研究院']` 优先，主城区无数据行时回退底层池 `['北海', '北海水炉', '香海', '供热公司', '主城区电锅炉', '庄河', '研究院']`”逐月重聚 `全口径`（`耗天然气量` 保留原行、`主城区一次网电厂补水量` 映射 `主城区::一次网电厂补水量`、`入厂煤低位发热量` 按 `入厂煤量` 加权平均、`STOCK_LATEST_ITEMS` 跨月先合成再取最新月、屏蔽单厂专属内部项）；
+    - 更新 `_compute_calculated_indicator()`、`_compute_calculated_two_pass()`、`_build_calculated_rows()`，对 `全口径` 在 `include`/`exclude` 双模式下均按参考表公式计算 `供热标准煤耗率`、`发电水耗率`、`供热水耗率`，并自动补拉所需分厂依赖；全链路覆盖 `_fetch_cycle_query_rows()`（含穿透历史）、`_fetch_compare_map()`、`_fetch_plan_value_map()`、`_fetch_annual_plan_value_map()` 与 `_chat_build_query_request()`。
+  - **前端改造（`frontend/src/projects/monthly_data_show/pages/MonthlyDataShowQueryToolView.vue`）**：
+    - 在口径多选框上方新增 `.scope-switch-bar`（「含北部三家单位」默认 / 「不含北部三家单位」）；切至「不含」时过滤 `orderedCompanies` 并清理已选三家；`buildPayload()` 与 `buildMonthlyChatContext()` 透传 `north_three_scope`；`calculatedFormulaRows` 在公式弹窗一并展示公司级覆盖公式。
+  - **单元测试（`backend/projects/monthly_data_show/tests/test_query_tool_scope.py`）**：
+    - 新增 3 项单元测试验证片区优先/底层兜底重聚、耗天然气量保留、状态量最新月与发热量加权、以及 `全口径`/`庄河`/`主城区` 率值公式精度。
+  - **2026-12-17 补充调整（`供热厂用电率` 热电分母收口与 `关联交易量` 双模式映射至全口径）**：
+    - `backend_data/projects/monthly_data_show/indicator_config.json` & `backend/projects/monthly_data_show/services/indicator_config.py` & `workspace.py`：
+      1. `全口径::供热厂用电率` 分母由 `全口径::供热量` 收口为热电联产机组供热量之和（`exclude` 模式取 `北海::供热量 + 香海::供热量`，`include` 模式取 `北海 + 香海 + 金州 + 北方` 的供热量，不含水炉及其他口径），同步通过 `_expand_fetch_companies_and_items()` 自动补拉分厂供热量；
+      2. 将 `关联交易量(蒸汽)`（吨）与 `关联交易量(高温水)`（吉焦）移出 `NON_FULL_SCOPE_ITEMS` 并纳入 `FULL_SCOPE_RELATED_PARTY_ITEMS`，新增 `_attach_full_scope_related_party_rows()` 使「含/不含北部三家单位」双模式下查询 `全口径` 时均直接映射自 `股份本部` 同名指标及单位；
+      3. 同步更新 `backend/projects/monthly_data_show/tests/test_query_tool_scope.py` 与可打印对照表 `outputs/月报全口径实时聚合指标公式对照表.html`。
+- **验证**：
+  - `python -m pytest backend/projects/monthly_data_show/tests/ -v`：**27 passed**；
+  - 实库抽样验证（`2025-11-01` `query_month_data_show` 与 `query_month_data_show_comparison`）：`include` 模式下 `全口径` 的 `供热标准煤耗率=39.57528591`、`发电水耗率=5.97791482`、`供热水耗率=0.23110422` 与 `综合表26.11.xlsx` 缓存值吻合，`供热厂用电率=13.28868808`（`exclude` 模式 `13.65765525`），`关联交易量(蒸汽)=-6425.0 吨`、`关联交易量(高温水)=7359.0 吉焦` 在双模式下均一致输出；
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1120 modules transformed，built in 27.00s**（0 错误）。
+
 ## 2026-12-14 实现生产日报北部三家单位口径三态开关、解除防漏报拦截与数据分析局部联动 (`unit_scope.py`, `global_management.py`, `daily_engine.py`, `analysis_engine.py`, `daily_brief.py`, `dynamic_plan_actuals.py`, `monthly_coal_progress.py`, `period_report.py`, `network_water_service.py`, `dashboard_expression.py`, `runtime_expression.py`, `legacy_full.py`, `GlobalManagementView.vue`, `DataAnalysisView.vue`, `DataEntryView.vue`)
 - **缘由**：
   1. 集团金州、北方、金普三家单位（`JinZhou` / `BeiFang` / `JinPu`）因股权剥离拟于业务日 `T` 起不再参与集团填报与汇总，且需同时满足“不删改数据库记录”以及“真实展示 vs 同口径对比”双重要求；

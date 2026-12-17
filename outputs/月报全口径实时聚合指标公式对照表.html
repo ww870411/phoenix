@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>月报“全口径”实时聚合各指标公式对照表（不含北部三家单位）</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 11mm 12mm 12mm 12mm;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #f1f5f9;
+      color: #0f172a;
+      font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "SimSun", sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .toolbar {
+      width: 210mm;
+      margin: 12px auto 0 auto;
+      padding: 10px 16px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+    }
+
+    .toolbar-tip {
+      font-size: 12px;
+      color: #475569;
+    }
+
+    .print-btn {
+      padding: 7px 16px;
+      background: #1d4ed8;
+      color: #ffffff;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .print-btn:hover {
+      background: #1e40af;
+    }
+
+    .sheet {
+      width: 210mm;
+      min-height: 297mm;
+      margin: 12px auto 24px auto;
+      padding: 11mm 12mm 12mm 12mm;
+      background: #ffffff;
+      box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+
+    .doc-header {
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+    }
+
+    .doc-title {
+      margin: 0 0 4px 0;
+      font-size: 17pt;
+      font-weight: 700;
+      color: #0f172a;
+      letter-spacing: 0.4px;
+    }
+
+    .doc-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px 14px;
+      font-size: 8.5pt;
+      color: #334155;
+    }
+
+    .rule-summary {
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-left: 3px solid #1e40af;
+      font-size: 8.8pt;
+      line-height: 1.5;
+    }
+
+    .rule-summary p {
+      margin: 0 0 3px 0;
+    }
+
+    .rule-summary p:last-child {
+      margin-bottom: 0;
+    }
+
+    .section-title {
+      margin: 12px 0 5px 0;
+      padding: 3px 8px;
+      background: #e2e8f0;
+      color: #0f172a;
+      font-size: 10pt;
+      font-weight: 700;
+      border-left: 3px solid #0f172a;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      margin-bottom: 8px;
+      font-size: 8.5pt;
+    }
+
+    thead {
+      display: table-header-group;
+    }
+
+    tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    th, td {
+      border: 1px solid #94a3b8;
+      padding: 4px 6px;
+      vertical-align: top;
+      word-break: break-word;
+    }
+
+    th {
+      background: #f1f5f9;
+      color: #0f172a;
+      font-weight: 700;
+      text-align: left;
+      font-size: 8.5pt;
+    }
+
+    .col-idx { width: 28px; text-align: center; }
+    .col-name { width: 118px; font-weight: 600; }
+    .col-unit { width: 58px; text-align: center; }
+    .col-scope { width: 148px; }
+    .col-formula { width: auto; }
+    .col-check { width: 42px; text-align: center; }
+
+    .td-center {
+      text-align: center;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 1px 4px;
+      border-radius: 3px;
+      font-size: 7.5pt;
+      font-weight: 600;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #1e293b;
+      margin-bottom: 2px;
+    }
+
+    .badge-area {
+      border-color: #93c5fd;
+      background: #eff6ff;
+      color: #1e40af;
+    }
+
+    .badge-detail {
+      border-color: #c4b5fd;
+      background: #f5f3ff;
+      color: #5b21b6;
+    }
+
+    .badge-calc {
+      border-color: #fcd34d;
+      background: #fffbeb;
+      color: #92400e;
+    }
+
+    .badge-special {
+      border-color: #fca5a5;
+      background: #fef2f2;
+      color: #991b1b;
+    }
+
+    .formula-main {
+      font-family: "Consolas", "Microsoft YaHei", monospace;
+      color: #0f172a;
+    }
+
+    .sub-note {
+      display: block;
+      margin-top: 2px;
+      font-size: 7.8pt;
+      color: #475569;
+    }
+
+    .checkbox-box {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      border: 1.2px solid #334155;
+      border-radius: 2px;
+      vertical-align: middle;
+    }
+
+    .footnotes {
+      margin-top: 8px;
+      padding: 7px 9px;
+      border: 1px dashed #94a3b8;
+      background: #fafafa;
+      font-size: 8.2pt;
+      color: #334155;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .footnotes ul {
+      margin: 3px 0 0 0;
+      padding-left: 16px;
+    }
+
+    .footnotes li {
+      margin-bottom: 2px;
+    }
+
+    @media print {
+      html, body {
+        background: #ffffff;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .sheet {
+        width: auto;
+        min-height: auto;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+      }
+      .doc-title {
+        font-size: 15pt;
+      }
+      table {
+        font-size: 8.2pt;
+      }
+      th, td {
+        padding: 3.5px 5px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar no-print">
+    <div class="toolbar-tip">
+      已按标准 A4 纵向（210mm × 297mm）排版，建议打印缩放设为“默认/100%”，勾选“背景图形”以保留标签底色。
+    </div>
+    <button class="print-btn" type="button" onclick="window.print()">打印 / 另存为 PDF</button>
+  </div>
+
+  <main class="sheet">
+    <header class="doc-header">
+      <h1 class="doc-title">月报“全口径”实时聚合各指标公式对照表</h1>
+      <div class="doc-meta">
+        <span><strong>适用模式：</strong>月报查询工具 → 口径切换为「不含北部三家单位」（剔除：金州、北方、金普）</span>
+        <span><strong>适用范围：</strong>实际值 / 同比 / 环比 / 本月计划 / 本年计划 / 向前穿透</span>
+        <span><strong>整理日期：</strong>2026-12-17</span>
+      </div>
+    </header>
+
+    <section class="rule-summary">
+      <p><strong>1. 留存单位范围：</strong>剔除 <code>金州</code>、<code>北方</code>、<code>金普</code>（不改变 <code>主城区</code> 计算，不考虑 <code>天然气炉</code>）。</p>
+      <p><strong>2. 两级聚合池自动判定（按单月逐指标判定）：</strong>
+        <span class="badge badge-area">片区池</span> 当期 <code>主城区</code> 存在非空值时，取 <strong>主城区 + 庄河 + 研究院</strong>（保留主城区已并入的天然气炉/中水/售汽等口径）；
+        <span class="badge badge-detail">底层池</span> 当期 <code>主城区</code> 无该指标或为空时，自动下沉取 <strong>北海 + 北海水炉 + 香海 + 供热公司 + 主城区电锅炉 + 庄河 + 研究院</strong>。
+      </p>
+      <p><strong>3. 跨多月规则：</strong>普通流量指标按月求和；<strong>存量/能力指标</strong>（收费面积、库存煤、设备容量、移动蓄能面积）先按月合成当月全口径总和，再取时间窗口内<strong>最新有效月份</strong>；<strong>入厂煤低位发热量</strong>跨单位、跨月均按 <code>入厂煤量</code> 加权平均；<strong>计算指标</strong>先聚基础量，再按公式重算（不直接加减率值）。</p>
+    </section>
+
+    <div class="section-title">一、产销与面积能力类基础指标（13 项）</div>
+    <table>
+      <thead>
+        <tr>
+          <th class="col-idx">序</th>
+          <th class="col-name">指标名称</th>
+          <th class="col-unit">单位</th>
+          <th class="col-scope">聚合口径 / 参与单位</th>
+          <th class="col-formula">实时聚合与计算公式（含跨月规则）</th>
+          <th class="col-check">核对</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="td-center">1</td>
+          <td class="col-name">发电量</td>
+          <td class="td-center">万千瓦时</td>
+          <td><span class="badge badge-area">片区池</span><br />主城区（即北海 + 香海）</td>
+          <td><span class="formula-main">主城区::发电量 + 庄河::发电量(无) + 研究院::发电量(无)</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="col-idx td-center">2</td>
+          <td class="col-name">售电量</td>
+          <td class="td-center">万千瓦时</td>
+          <td><span class="badge badge-area">片区池</span><br />主城区（即北海 + 香海）</td>
+          <td><span class="formula-main">主城区::售电量 + 庄河::售电量(无) + 研究院::售电量(无)</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">3</td>
+          <td class="col-name">供热量</td>
+          <td class="td-center">吉焦</td>
+          <td><span class="badge badge-area">片区池</span><br />主城区 + 庄河 + 研究院</td>
+          <td><span class="formula-main">主城区::供热量 + 庄河::供热量 + 研究院::供热量</span><span class="sub-note">主城区已含北海、北海水炉、香海、主城区电锅炉（及原表计入的天然气炉）；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">4</td>
+          <td class="col-name">低真空供热量</td>
+          <td class="td-center">吉焦</td>
+          <td><span class="badge badge-area">片区池</span><br />主城区（即香海）</td>
+          <td><span class="formula-main">主城区::低真空供热量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">5</td>
+          <td class="col-name">高温水网供热量</td>
+          <td class="td-center">吉焦</td>
+          <td><span class="badge badge-area">片区池</span><br />主城区</td>
+          <td><span class="formula-main">主城区::高温水网供热量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">6</td>
+          <td class="col-name">供汽量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span><br />主城区（北海 + 香海）</td>
+          <td><span class="formula-main">主城区::供汽量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">7</td>
+          <td class="col-name">售汽量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span><br />主城区</td>
+          <td><span class="formula-main">主城区::售汽量</span><span class="sub-note">5 家分厂表无此明细，仅主城区有，由片区池完整保留；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">8</td>
+          <td class="col-name">高温水销售量</td>
+          <td class="td-center">吉焦</td>
+          <td><span class="badge badge-area">片区池</span><br />主城区</td>
+          <td><span class="formula-main">主城区::高温水销售量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">9</td>
+          <td class="col-name">移动蓄能售热量</td>
+          <td class="td-center">吉焦</td>
+          <td><span class="badge badge-detail">底层池</span><br />庄河</td>
+          <td><span class="formula-main">庄河::移动蓄能售热量</span><span class="sub-note">主城区无此项，自动取留存分厂（庄河）；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">10</td>
+          <td class="col-name">期末供暖收费面积</td>
+          <td class="td-center">平方米</td>
+          <td><span class="badge badge-area">片区池</span><br />主城区 + 庄河 + 研究院</td>
+          <td><span class="formula-main">单月 = 主城区::期末供暖收费面积 + 庄河::期末供暖收费面积 + 研究院::期末供暖收费面积</span><span class="sub-note">跨月：先按月合成当月全口径总面积，再取窗口内最新有效月份值</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">11</td>
+          <td class="col-name">移动蓄能面积</td>
+          <td class="td-center">平方米</td>
+          <td><span class="badge badge-detail">底层池</span><br />庄河</td>
+          <td><span class="formula-main">单月 = 庄河::移动蓄能面积</span><span class="sub-note">跨月：先按月合成，再取窗口内最新有效月份值</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">12</td>
+          <td class="col-name">发电设备容量</td>
+          <td class="td-center">万千瓦</td>
+          <td><span class="badge badge-detail">底层池</span><br />北海 + 香海</td>
+          <td><span class="formula-main">单月 = 北海::发电设备容量(10) + 香海::发电设备容量(10) = 20</span><span class="sub-note">原全口径未存此项，重聚后补充产出；跨月：取最新有效月份值</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">13</td>
+          <td class="col-name">锅炉设备容量</td>
+          <td class="td-center">兆瓦</td>
+          <td><span class="badge badge-detail">底层池</span><br />北海 + 北海水炉 + 香海 + 主城区电锅炉 + 庄河 + 研究院</td>
+          <td><span class="formula-main">单月 = 北海(577) + 北海水炉(348) + 香海(528) + 主城区电锅炉(0.55) + 庄河(14) + 研究院(13.1888)</span><span class="sub-note">不考虑天然气炉（217 MW），上述合计 1480.7388 MW；跨月：取最新有效月份值</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="section-title">二、燃料、水电、辅料及关联交易类基础指标（40 项）</div>
+    <table>
+      <thead>
+        <tr>
+          <th class="col-idx">序</th>
+          <th class="col-name">指标名称</th>
+          <th class="col-unit">单位</th>
+          <th class="col-scope">聚合口径 / 参与单位</th>
+          <th class="col-formula">实时聚合与计算公式（含跨月规则）</th>
+          <th class="col-check">核对</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="td-center">14</td>
+          <td class="col-name">生产耗原煤量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区 + 庄河</td>
+          <td><span class="formula-main">主城区::生产耗原煤量 + 庄河::生产耗原煤量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">15</td>
+          <td class="col-name">耗标煤总量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区 + 庄河</td>
+          <td><span class="formula-main">主城区::耗标煤总量 + 庄河::耗标煤总量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">16</td>
+          <td class="col-name">发电耗标煤量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::发电耗标煤量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">17</td>
+          <td class="col-name">供热耗标煤量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区 + 庄河</td>
+          <td><span class="formula-main">主城区::供热耗标煤量 + 庄河::供热耗标煤量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">18</td>
+          <td class="col-name">煤折标煤量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区 + 庄河</td>
+          <td><span class="formula-main">主城区::煤折标煤量 + 庄河::煤折标煤量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">19</td>
+          <td class="col-name">外购热量</td>
+          <td class="td-center">吉焦</td>
+          <td><span class="badge badge-detail">底层池</span> 庄河</td>
+          <td><span class="formula-main">庄河::外购热量</span><span class="sub-note">主城区无此项，由底层池取庄河；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">20</td>
+          <td class="col-name">供暖耗热量</td>
+          <td class="td-center">吉焦</td>
+          <td><span class="badge badge-area">片区池</span> 主城区 + 庄河 + 研究院</td>
+          <td><span class="formula-main">主城区::供暖耗热量 + 庄河::供暖耗热量 + 研究院::供暖耗热量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">21</td>
+          <td class="col-name">耗水量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区 + 庄河 + 研究院</td>
+          <td><span class="formula-main">主城区::耗水量 + 庄河::耗水量 + 研究院::耗水量</span><span class="sub-note">主城区已含北海、北海水炉、香海、供热公司、主城区电锅炉；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">22</td>
+          <td class="col-name">电厂耗水量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-detail">底层池</span> 北海 + 北海水炉 + 香海</td>
+          <td><span class="formula-main">北海::电厂耗水量 + 北海水炉::电厂耗水量 + 香海::电厂耗水量</span><span class="sub-note">主城区无此同名项，回退底层池汇总电厂耗水；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">23</td>
+          <td class="col-name">热网耗水量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区 + 庄河 + 研究院</td>
+          <td><span class="formula-main">主城区::热网耗水量 + 庄河::热网耗水量 + 研究院::热网耗水量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">24</td>
+          <td class="col-name">主城区一次网电厂补水量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-special">别名映射</span> 主城区</td>
+          <td><span class="formula-main">主城区::一次网电厂补水量</span><span class="sub-note">主城区内指标名为“一次网电厂补水量”，全口径映射回“主城区一次网电厂补水量”；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">25</td>
+          <td class="col-name">一次网电厂补水量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::一次网电厂补水量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">26</td>
+          <td class="col-name">耗再生水量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-detail">底层池</span> 北海 + 北海水炉</td>
+          <td><span class="formula-main">北海::耗再生水量 + 北海水炉::耗再生水量</span><span class="sub-note">主城区未单列此项，回退底层池汇总；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">27</td>
+          <td class="col-name">耗井水量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-detail">无留存单位</span></td>
+          <td><span class="formula-main">空（无数据输出）</span><span class="sub-note">该项仅在已出售单位「北方」存在，剔除后无留存数据</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">28</td>
+          <td class="col-name">外购电量</td>
+          <td class="td-center">万千瓦时</td>
+          <td><span class="badge badge-area">片区池</span> 主城区 + 庄河 + 研究院</td>
+          <td><span class="formula-main">主城区::外购电量 + 庄河::外购电量 + 研究院::外购电量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">29</td>
+          <td class="col-name">热网耗电量</td>
+          <td class="td-center">万千瓦时</td>
+          <td><span class="badge badge-area">片区池</span> 主城区 + 庄河 + 研究院</td>
+          <td><span class="formula-main">主城区::热网耗电量 + 庄河::热网耗电量 + 研究院::热网耗电量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">30</td>
+          <td class="col-name">耗电量</td>
+          <td class="td-center">万千瓦时</td>
+          <td><span class="badge badge-detail">底层池</span> 北海 + 北海水炉 + 香海 + 供热公司 + 主城区电锅炉 + 庄河 + 研究院</td>
+          <td><span class="formula-main">∑(上述 7 家留存分厂::耗电量)</span><span class="sub-note">原全口径未存此项，重聚后补充产出；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">31</td>
+          <td class="col-name">综合厂用电量</td>
+          <td class="td-center">万千瓦时</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::综合厂用电量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">32</td>
+          <td class="col-name">发电厂用电量</td>
+          <td class="td-center">万千瓦时</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::发电厂用电量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">33</td>
+          <td class="col-name">供热厂用电量</td>
+          <td class="td-center">万千瓦时</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::供热厂用电量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">34</td>
+          <td class="col-name">非生产厂用电量</td>
+          <td class="td-center">万千瓦时</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::非生产厂用电量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">35</td>
+          <td class="col-name">耗油量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::耗油量</span><span class="sub-note">“锅炉耗柴油量”在提取入库阶段已统一更名为“耗油量”；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">36</td>
+          <td class="col-name">入厂煤量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-detail">底层池</span> 北海 + 香海 + 庄河</td>
+          <td><span class="formula-main">北海::入厂煤量 + 香海::入厂煤量 + 庄河::入厂煤量</span><span class="sub-note">原全口径未存此项，重聚后补充产出；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">37</td>
+          <td class="col-name">入厂煤低位发热量</td>
+          <td class="td-center">千焦/千克</td>
+          <td><span class="badge badge-special">加权平均</span> 北海、香海（及有值分厂）</td>
+          <td><span class="formula-main">∑(各留存分厂 入厂煤量 × 入厂煤低位发热量) / ∑(各留存分厂 入厂煤量)</span><span class="sub-note">跨月：同样按各月各厂入厂煤量加权平均；入厂煤量合计为 0 时返回 0</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">38</td>
+          <td class="col-name">期末库存煤量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-detail">底层池</span> 北海 + 香海 + 庄河</td>
+          <td><span class="formula-main">单月 = 北海::期末库存煤量 + 香海::期末库存煤量 + 庄河::期末库存煤量</span><span class="sub-note">原全口径未存此项，重聚后补充产出；跨月：先按月合成，再取窗口内最新有效月份值</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">39</td>
+          <td class="col-name">耗天然气量</td>
+          <td class="td-center">立方米</td>
+          <td><span class="badge badge-special">保留原值</span> 全口径</td>
+          <td><span class="formula-main">直接读取历史“全口径::耗天然气量”原行，不做实时重聚</span><span class="sub-note">按确认要求特殊保留；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">40</td>
+          <td class="col-name">脱硫脱硝耗水量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::脱硫脱硝耗水量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">41</td>
+          <td class="col-name">脱硫脱硝耗电量</td>
+          <td class="td-center">万千瓦时</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::脱硫脱硝耗电量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">42</td>
+          <td class="col-name">耗氨水量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::耗氨水量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">43</td>
+          <td class="col-name">耗石灰石粉量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::耗石灰石粉量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">44</td>
+          <td class="col-name">耗石灰石量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-detail">无留存单位</span></td>
+          <td><span class="formula-main">空（无数据输出）</span><span class="sub-note">该项仅在已出售单位「北方」存在，剔除后无留存数据</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">45</td>
+          <td class="col-name">耗酸量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::耗酸量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">46</td>
+          <td class="col-name">耗碱量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::耗碱量</span><span class="sub-note">跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">47</td>
+          <td class="col-name">耗氧化镁量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-detail">底层池</span> 庄河</td>
+          <td><span class="formula-main">庄河::耗氧化镁量</span><span class="sub-note">金普已剔除，仅留庄河；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">48</td>
+          <td class="col-name">耗脱硝剂量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-detail">底层池</span> 庄河</td>
+          <td><span class="formula-main">庄河::耗脱硝剂量</span><span class="sub-note">金普已剔除，仅留庄河；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">49</td>
+          <td class="col-name">耗钢球量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-detail">底层池</span> 北海</td>
+          <td><span class="formula-main">北海::耗钢球量</span><span class="sub-note">主城区未单列此项，回退底层池取北海；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">50</td>
+          <td class="col-name">耗阻垢剂量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::耗阻垢剂量</span><span class="sub-note">主城区已含北海、香海（及原表计入的中水）；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">51</td>
+          <td class="col-name">耗杀菌剂量</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-area">片区池</span> 主城区</td>
+          <td><span class="formula-main">主城区::耗杀菌剂量</span><span class="sub-note">主城区已含北海、香海（及原表计入的中水）；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">52</td>
+          <td class="col-name">关联交易量(蒸汽)</td>
+          <td class="td-center">吨</td>
+          <td><span class="badge badge-special">同口径映射</span> 股份本部</td>
+          <td><span class="formula-main">股份本部::关联交易量(蒸汽)</span><span class="sub-note">含/不含北部三家模式下均直接映射自股份本部（单位：吨）；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">53</td>
+          <td class="col-name">关联交易量(高温水)</td>
+          <td class="td-center">吉焦</td>
+          <td><span class="badge badge-special">同口径映射</span> 股份本部</td>
+          <td><span class="formula-main">股份本部::关联交易量(高温水)</span><span class="sub-note">含/不含北部三家模式下均直接映射自股份本部（单位：吉焦）；跨月：求和</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="section-title">三、计算指标（20 项，先按上表合成全口径基础量，再实时套公式重算）</div>
+    <table>
+      <thead>
+        <tr>
+          <th class="col-idx">序</th>
+          <th class="col-name">指标名称</th>
+          <th class="col-unit">单位</th>
+          <th class="col-scope">计算类型 / 依赖口径</th>
+          <th class="col-formula">全口径实时计算公式（分母为 0 或缺失时按 0 处理）</th>
+          <th class="col-check">核对</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="td-center">54</td>
+          <td class="col-name">供暖热耗率</td>
+          <td class="td-center">吉焦/平方米</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::供暖耗热量 / 全口径::期末供暖收费面积</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">55</td>
+          <td class="col-name">供暖水耗率</td>
+          <td class="td-center">千克/平方米</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::热网耗水量 × 1000 / 全口径::期末供暖收费面积</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">56</td>
+          <td class="col-name">供暖电耗率</td>
+          <td class="td-center">千瓦时/平方米</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::热网耗电量 × 10000 / 全口径::期末供暖收费面积</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">57</td>
+          <td class="col-name">供暖标准煤耗率</td>
+          <td class="td-center">千克/平方米</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::供热耗标煤量 × 1000 / 全口径::期末供暖收费面积</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">58</td>
+          <td class="col-name">综合厂用电率</td>
+          <td class="td-center">%</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::综合厂用电量 / 全口径::发电量</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">59</td>
+          <td class="col-name">发电厂用电率</td>
+          <td class="td-center">%</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::发电厂用电量 / 全口径::发电量</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">60</td>
+          <td class="col-name">供热厂用电率</td>
+          <td class="td-center">千瓦时/吉焦</td>
+          <td><span class="badge badge-special">热电分母</span><br />全口径、北海、香海</td>
+          <td><span class="formula-main">全口径::供热厂用电量 × 10000 / (北海::供热量 + 香海::供热量)</span><span class="sub-note">不含水炉及其他口径供热量；若切回“含北部三家”模式，分母同步含金州、北方供热量</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">61</td>
+          <td class="col-name">全厂热效率</td>
+          <td class="td-center">%</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">(全口径::供热量 - 全口径::外购热量 + 全口径::售电量 × 36) / (全口径::耗标煤总量 × 29.308)</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">62</td>
+          <td class="col-name">热电比</td>
+          <td class="td-center">%</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::供热量 / (全口径::售电量 × 36)</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">63</td>
+          <td class="col-name">热分摊比</td>
+          <td class="td-center">%</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::供热耗标煤量 / 全口径::耗标煤总量</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">64</td>
+          <td class="col-name">发电标准煤耗率</td>
+          <td class="td-center">克/千瓦时</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::发电耗标煤量 × 100 / 全口径::发电量</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">65</td>
+          <td class="col-name">供电标准煤耗率</td>
+          <td class="td-center">克/千瓦时</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::发电耗标煤量 × 100 / (全口径::发电量 - 全口径::发电厂用电量)</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">66</td>
+          <td class="col-name">供热标准煤耗率</td>
+          <td class="td-center">千克/吉焦</td>
+          <td><span class="badge badge-special">对齐26.11表</span><br />全口径、研究院、主城区电锅炉</td>
+          <td><span class="formula-main">全口径::供热耗标煤量 × 1000 / (全口径::供热量 - 研究院::供热量 - 主城区电锅炉::供热量 - 全口径::外购热量)</span><span class="sub-note">注：扣减纯电供热（研究院、主城区电锅炉）及外购热量（庄河），不改主城区公式</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">67</td>
+          <td class="col-name">发电水耗率</td>
+          <td class="td-center">吨/万千瓦时</td>
+          <td><span class="badge badge-special">对齐26.11表</span><br />北海、香海</td>
+          <td><span class="formula-main">[ ∑<sub>c∈{北海, 香海}</sub> (c::耗水量 - c::供汽量 - c::热网耗水量) × (1 - c::供热耗标煤量 / c::耗标煤总量) ] / 全口径::发电量</span><span class="sub-note">先按留存发电厂分摊各厂发电耗水量并求和，再除以全口径发电量</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">68</td>
+          <td class="col-name">供热水耗率</td>
+          <td class="td-center">吨/吉焦</td>
+          <td><span class="badge badge-special">对齐26.11表</span><br />热电厂：{北海, 香海}<br />纯热源：{北海水炉, 庄河, 研究院, 主城区电锅炉}</td>
+          <td><span class="formula-main">{ ∑<sub>c∈{北海, 香海}</sub> [(c::耗水量 - c::供汽量 - c::热网耗水量) × (c::供热耗标煤量 / c::耗标煤总量) + c::供汽量 + c::热网耗水量] + ∑<sub>s∈{北海水炉, 庄河, 研究院, 主城区电锅炉}</sub> s::耗水量 } / 全口径::供热量</span><span class="sub-note">按参考表口径，分子不含「供热公司」热网补水</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">69</td>
+          <td class="col-name">发电设备利用率</td>
+          <td class="td-center">%</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::发电量 / 全口径::发电设备容量 / (天数 × 24)</span><span class="sub-note">全口径::发电设备容量 = 北海(10) + 香海(10) = 20 万千瓦；天数按单月实际日历天数或查询区间天数</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">70</td>
+          <td class="col-name">供热设备利用率</td>
+          <td class="td-center">%</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">(全口径::供热量 - 全口径::外购热量) × 1000 / 全口径::锅炉设备容量 / (天数 × 24 × 3600)</span><span class="sub-note">全口径::锅炉设备容量为留存 6 单元合计 1480.7388 兆瓦（不含天然气炉）</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">71</td>
+          <td class="col-name">入炉煤低位发热量</td>
+          <td class="td-center">千焦/千克</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">(全口径::耗标煤总量 - 1.4571 × 全口径::耗油量) × 29308 / 全口径::生产耗原煤量</span><span class="sub-note">等价于“煤折标煤量 × 29308 / 生产耗原煤量”</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">72</td>
+          <td class="col-name">供热用电率</td>
+          <td class="td-center">千瓦时/吉焦</td>
+          <td><span class="badge badge-calc">全口径重算</span></td>
+          <td><span class="formula-main">全口径::耗电量 × 10000 / 全口径::供热量</span><span class="sub-note">全口径::耗电量由 7 家留存底层分厂重聚产出</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">73</td>
+          <td class="col-name">蒸汽平均焓</td>
+          <td class="td-center">千焦/千克</td>
+          <td><span class="badge badge-detail">不入全口径</span></td>
+          <td><span class="formula-main">仅针对「供热公司」计算，全口径不输出此项</span></td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="section-title">四、特殊公共项与不参与“全口径”合成的口径专属项</div>
+    <table>
+      <thead>
+        <tr>
+          <th class="col-idx">序</th>
+          <th class="col-name">指标名称</th>
+          <th class="col-unit">单位</th>
+          <th class="col-scope">所属口径</th>
+          <th class="col-formula">处理说明</th>
+          <th class="col-check">核对</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="td-center">74</td>
+          <td class="col-name">平均气温</td>
+          <td class="td-center">℃</td>
+          <td>公共气象口径</td>
+          <td>独立公共温度序列（仅采暖季 11月1日–4月5日 有效），不按公司拆分、不受三家单位切换影响。</td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">75</td>
+          <td class="col-name">集团购入及香海生产项（3项）</td>
+          <td class="td-center">吉焦</td>
+          <td>集团本部</td>
+          <td>包含：<code>自股份公司购入量(蒸汽)</code>、<code>自股份公司购入量(高温水)</code>、<code>香海热电厂生产</code>。属集团本部专属明细，不合成全口径。</td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">76</td>
+          <td class="col-name">供热公司站网拆分项（7项）</td>
+          <td class="td-center">吉焦 / 吨 / 吨·m⁻²</td>
+          <td>供热公司</td>
+          <td>包含：<code>各热力站耗热量</code>、<code>总耗热量</code>、<code>供暖耗汽量</code>、<code>供暖汽耗率</code>、<code>低真空供暖耗热量</code>、<code>高温水供暖耗热量</code>、<code>水源热泵供暖耗热量</code>。仅供热公司内部明细，不合成全口径。</td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+        <tr>
+          <td class="td-center">77</td>
+          <td class="col-name">单厂局部专属项（3项）</td>
+          <td class="td-center">吉焦 / 万kWh / m²</td>
+          <td>北海 / 香海 / 北海水炉 / 金普</td>
+          <td>包含：<code>首站供热量</code>（北海/香海）、<code>耗厂用电量</code>（北海水炉）、<code>高温水面积</code>（原金普扣减用）。不合成全口径。</td>
+          <td class="td-center"><span class="checkbox-box"></span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="footnotes">
+      <strong>对照检查注意事项：</strong>
+      <ul>
+        <li><strong>关于「供热公司」与「热网耗水量」：</strong>在重聚全口径基础量时，<code>全口径::热网耗水量</code> 与 <code>全口径::耗水量</code> 均通过 <code>主城区</code> 包含 <code>供热公司</code>；而在计算 <code>全口径::供热水耗率</code> 时，严格按《综合表26.11.xlsx》公式取各热源厂之和（不包含 <code>供热公司</code>）。</li>
+        <li><strong>关于「供热量」与「耗阻垢剂量/耗杀菌剂量」：</strong>因优先采用 <code>主城区</code> 行，历史及当期 <code>主城区</code> 表内已计入的少量天然气炉供热量/供汽量/耗水量及中水药剂量会继续保留在 <code>全口径</code> 中，但不单独从 <code>天然气炉</code> 表取装机容量（217 MW）。</li>
+        <li><strong>关于「含北部三家单位」默认模式：</strong>切换回默认模式后，常规基础指标恢复直读全口径原行，<code>关联交易量(蒸汽)</code>、<code>关联交易量(高温水)</code> 同样映射自 <code>股份本部</code>，第 60、66、67、68 项（<code>供热厂用电率</code>、<code>供热标准煤耗率</code>、<code>发电水耗率</code>、<code>供热水耗率</code>）按含北部三家热电/供热厂的对应分摊口径实时计算。</li>
+      </ul>
+    </div>
+  </main>
+</body>
+</html>
