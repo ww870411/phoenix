@@ -240,6 +240,37 @@
         <div class="dashboard-header__titles">
           <div class="dashboard-header__title">大连洁净能源集团生产日报</div>
           <div class="dashboard-header__subtitle">Daily Production Report &amp; Dashboard</div>
+          <div
+            class="dashboard-scope-group"
+            role="radiogroup"
+            :aria-label="`北部三家单位统计口径（全局：${globalUnitScopeLabel}）`"
+            :title="`全局默认模式：${globalUnitScopeLabel}${hasGlobalCutoffDate ? '（截断日 T=' + globalUnitCutoffDate + '）' : ''}。含北部三家对应正常/停报模式（始终展示三家图形），不含北部三家对应可比模式。`"
+          >
+            <span class="dashboard-scope-group__label">统计口径</span>
+            <div class="dashboard-scope-group__options">
+              <label
+                v-for="opt in northThreeScopeOptions"
+                :key="opt.value"
+                class="dashboard-scope-chip"
+                :class="{ 'is-selected': northThreeScope === opt.value }"
+                :title="opt.desc"
+              >
+                <input
+                  type="radio"
+                  name="dashboardNorthThreeScope"
+                  :value="opt.value"
+                  v-model="northThreeScope"
+                />
+                <span>{{ opt.label }}</span>
+              </label>
+            </div>
+            <span class="dashboard-scope-group__meta">
+              全局：{{ globalUnitScopeLabel }}
+              <template v-if="hasGlobalCutoffDate && globalUnitScopeMode !== 'normal'">
+                · T={{ globalUnitCutoffDate }}
+              </template>
+            </span>
+          </div>
         </div>
       </div>
       <div class="dashboard-header__actions">
@@ -841,6 +872,8 @@
           ref="networkWaterCardRef"
           :project-key="projectKey"
           :biz-date="pushDateValue || dashboardData.meta.pushDate"
+          :north-three-scope="northThreeScope"
+          :cache-epoch="scopeCacheEpoch"
         />
       </section>
 
@@ -949,6 +982,8 @@
             :biz-date="dashboardData.meta.pushDate"
             :phase="coalStdPhaseMode"
             :comparison-rows="coalStdTableData"
+            :north-three-scope="northThreeScope"
+            :cache-epoch="scopeCacheEpoch"
             @loading="isStaticCoalPlanLoading = $event"
           >
             <EChart :option="coalStdOpt" height="340px" />
@@ -1032,6 +1067,7 @@ import {
   getCachePublishStatus,
   getDashboardBizDate,
   getDashboardData,
+  getUnitScopeConfig,
   importTemperatureData,
   commitTemperatureData,
   getSpotElectricitySummary,
@@ -1502,6 +1538,42 @@ const effectiveBizDate = computed(() => {
 })
 
 const projectKey = 'daily_report_25_26'
+const globalUnitScopeMode = ref('normal')
+const globalUnitCutoffDate = ref('')
+const northThreeScope = ref('include')
+const northThreeScopeInitialized = ref(false)
+const northThreeScopeOptions = [
+  {
+    value: 'include',
+    label: '含北部三家单位',
+    desc: '始终展示北部三家单位图形（正常模式全期计入；停报模式自 T 日起本期数据及暖收入记为 0，累计保留 T 前历史且按期末面积计算）',
+  },
+  {
+    value: 'exclude',
+    label: '不含北部三家单位',
+    desc: '对应可比模式：自始按留存 5 家计算（含去年同期）并隐藏北部三家单位',
+  },
+]
+const hasGlobalCutoffDate = computed(() => Boolean(String(globalUnitCutoffDate.value || '').trim()))
+const normalizeGlobalMode = (val) => {
+  const clean = typeof val === 'string' ? val.trim() : ''
+  if (clean === 'stop_report' || clean === 'comparable' || clean === 'normal') return clean
+  return 'normal'
+}
+const defaultScopeForGlobalMode = (mode) => (normalizeGlobalMode(mode) === 'comparable' ? 'exclude' : 'include')
+const normalizeScopeValue = (val) => {
+  const clean = typeof val === 'string' ? val.trim() : ''
+  return clean === 'exclude' || clean === 'comparable' ? 'exclude' : 'include'
+}
+const globalUnitScopeLabel = computed(() => {
+  const mode = normalizeGlobalMode(globalUnitScopeMode.value)
+  if (mode === 'comparable') return '可比模式'
+  if (mode === 'stop_report') return '停报模式'
+  return '正常模式'
+})
+const northThreeScopeLabel = computed(() => {
+  return northThreeScope.value === 'exclude' ? '不含北部三家单位' : '含北部三家单位'
+})
 let suppressDashboardWatchDepth = 0
 // 初始化查询业务日期期间也显示占位，避免先闪出空页面和选日提示。
 const isLoading = ref(true)
@@ -1515,7 +1587,9 @@ const dashboardBootstrapState = reactive({
 const DASHBOARD_DEBOUNCE_MS = 450
 let dashboardLoadTimer = null
 const dashboardCache = new Map()
+const scopeCacheEpoch = ref(0)
 let dashboardAbortController = null
+let dashboardPrefetchController = null
 // 切日期时立即作废旧请求，不能等防抖结束后才取消。
 const invalidateDashboardRequest = () => {
   dashboardRequestId += 1
@@ -1523,6 +1597,13 @@ const invalidateDashboardRequest = () => {
   dashboardAbortController = null
   return dashboardRequestId
 }
+const abortPrefetchRequests = () => {
+  dashboardPrefetchController?.abort()
+  dashboardPrefetchController = null
+  coalPlanPrefetchController?.abort()
+  coalPlanPrefetchController = null
+}
+const getAlternateScope = (scope) => (normalizeScopeValue(scope) === 'exclude' ? 'include' : 'exclude')
 const clearDashboardData = () => {
   dashboardData.sections = {}
   dashboardData.meta.showDate = ''
@@ -1530,11 +1611,39 @@ const clearDashboardData = () => {
   dashboardData.meta.generatedAt = ''
 }
 const DASHBOARD_DEFAULT_CACHE_KEY = '__latest__'
-const getDashboardCacheKey = (value) => {
-  if (typeof value === 'string' && value.trim()) {
-    return value.trim()
+const getDashboardCacheKey = (value, scope = northThreeScope.value) => {
+  const datePart = typeof value === 'string' && value.trim() ? value.trim() : DASHBOARD_DEFAULT_CACHE_KEY
+  return `${datePart}::${normalizeScopeValue(scope)}`
+}
+const cacheDashboardPayload = (showDate, scope, payload) => {
+  if (!payload || typeof payload !== 'object') return
+  const normScope = normalizeScopeValue(scope)
+  dashboardCache.set(getDashboardCacheKey(showDate, normScope), payload)
+  const resolved = typeof payload.push_date === 'string' ? payload.push_date.trim() : ''
+  if (resolved) {
+    dashboardCache.set(getDashboardCacheKey(resolved, normScope), payload)
   }
-  return DASHBOARD_DEFAULT_CACHE_KEY
+}
+const prefetchAlternateDashboardScope = (showDate, currentScope, resolvedDate = '') => {
+  if (dashboardDisposed) return
+  const targetDate = (showDate || resolvedDate || '').trim()
+  const altScope = getAlternateScope(currentScope)
+  const altKey = getDashboardCacheKey(targetDate, altScope)
+  if (dashboardCache.has(altKey)) return
+
+  dashboardPrefetchController?.abort()
+  const controller = new AbortController()
+  dashboardPrefetchController = controller
+  getDashboardData(projectKey, {
+    showDate: targetDate,
+    northThreeScope: altScope,
+    signal: controller.signal,
+  })
+    .then((altPayload) => {
+      if (dashboardDisposed || dashboardPrefetchController !== controller || controller.signal.aborted) return
+      cacheDashboardPayload(targetDate, altScope, altPayload)
+    })
+    .catch(() => {})
 }
 
 const dashboardData = reactive({
@@ -1639,6 +1748,22 @@ const resetTemperatureImportStatus = () => {
 }
 
 const assignDashboardPayload = (payload, { showDate }) => {
+  if (payload && typeof payload === 'object') {
+    const scopeCfg = payload?.unit_scope
+    if (scopeCfg && typeof scopeCfg === 'object') {
+      const scopeMode = normalizeGlobalMode(scopeCfg.mode)
+      globalUnitScopeMode.value = scopeMode
+      if (typeof scopeCfg.cutoff_date === 'string') {
+        globalUnitCutoffDate.value = scopeCfg.cutoff_date.trim()
+      }
+      if (!northThreeScopeInitialized.value) {
+        northThreeScope.value = normalizeScopeValue(
+          payload.default_north_three_scope ?? defaultScopeForGlobalMode(scopeMode)
+        )
+        northThreeScopeInitialized.value = true
+      }
+    }
+  }
   const allowBizDateSync = !showDate && !bizDateInput.value
   if (payload?.push_date && allowBizDateSync) {
     setBizDateInputSilently(payload.push_date)
@@ -1759,7 +1884,8 @@ async function loadDashboardData(showDate = '', options = {}) {
   }
   const requestId = invalidateDashboardRequest()
   const normalizedShowDate = typeof showDate === 'string' ? showDate.trim() : ''
-  const cacheKey = getDashboardCacheKey(normalizedShowDate)
+  const activeScope = normalizeScopeValue(options.northThreeScope ?? northThreeScope.value)
+  const cacheKey = getDashboardCacheKey(normalizedShowDate, activeScope)
   const allowCache = options.allowCache !== false
   const cachedPayload = allowCache ? dashboardCache.get(cacheKey) : undefined
 
@@ -1768,6 +1894,7 @@ async function loadDashboardData(showDate = '', options = {}) {
   if (cachedPayload) {
     assignDashboardPayload(cachedPayload, { showDate: normalizedShowDate })
     isLoading.value = false
+    prefetchAlternateDashboardScope(normalizedShowDate, activeScope, cachedPayload?.push_date || '')
     return
   }
 
@@ -1779,11 +1906,13 @@ async function loadDashboardData(showDate = '', options = {}) {
   try {
     const payload = await getDashboardData(projectKey, {
       showDate: normalizedShowDate,
+      northThreeScope: activeScope,
       signal: controller.signal,
     })
     if (dashboardDisposed || requestId !== dashboardRequestId || controller.signal.aborted) return
-    dashboardCache.set(cacheKey, payload)
+    cacheDashboardPayload(normalizedShowDate, activeScope, payload)
     assignDashboardPayload(payload, { showDate: normalizedShowDate })
+    prefetchAlternateDashboardScope(normalizedShowDate, activeScope, payload?.push_date || '')
   } catch (err) {
     if (requestId !== dashboardRequestId || dashboardDisposed || err?.name === 'AbortError') {
       return
@@ -1805,9 +1934,16 @@ function handleCacheManagerStarted(snapshot) {
   if (snapshot?.status === 'running') startCacheJobPolling()
 }
 
+function clearLocalDashboardCaches() {
+  abortPrefetchRequests()
+  dashboardCache.clear()
+  coalPlanCache.clear()
+  scopeCacheEpoch.value += 1
+}
+
 async function handleManagedCacheChanged() {
   // 服务端区间变化后丢弃本页面记忆的所有日期，防止再次切换到已清除的旧快照。
-  dashboardCache.clear()
+  clearLocalDashboardCaches()
   await loadDashboardData(selectedShowDate.value, { allowCache: false })
 }
 
@@ -1832,7 +1968,7 @@ async function handleDisableDashboardCache() {
   cacheActionMessage.value = ''
   try {
     await disableDashboardCache(projectKey)
-    dashboardCache.clear()
+    clearLocalDashboardCaches()
     cacheActionMessage.value = '缓存已禁用'
     await loadDashboardData(selectedShowDate.value, { allowCache: false })
   } catch (err) {
@@ -1906,7 +2042,7 @@ function handleConfirmTemperatureImport() {
       setCacheActionMessage(`✨ ${summaryMsg}`, 4500)
 
       // 服务端已更新气温版本，丢弃页面所有旧日期快照后重取。
-      dashboardCache.clear()
+      clearLocalDashboardCaches()
       loadDashboardData(selectedShowDate.value, { allowCache: false })
       if (effectiveBizDate.value) {
         loadCoalPlanComparison(effectiveBizDate.value)
@@ -1961,6 +2097,7 @@ watch(
 onBeforeUnmount(() => {
   dashboardDisposed = true
   invalidateDashboardRequest()
+  abortPrefetchRequests()
   if (dashboardLoadTimer) {
     clearTimeout(dashboardLoadTimer)
     dashboardLoadTimer = null
@@ -3710,8 +3847,23 @@ const bootstrapDashboard = async () => {
   }
   dashboardBootstrapState.initialized = true
   try {
-    const payload = await getDashboardBizDate(projectKey)
+    const [dateResult, scopeResult] = await Promise.allSettled([
+      getDashboardBizDate(projectKey),
+      getUnitScopeConfig(projectKey),
+    ])
     if (dashboardDisposed) return
+    if (scopeResult.status === 'fulfilled' && scopeResult.value) {
+      const mode = normalizeGlobalMode(scopeResult.value.mode)
+      globalUnitScopeMode.value = mode
+      globalUnitCutoffDate.value =
+        typeof scopeResult.value.cutoff_date === 'string'
+          ? scopeResult.value.cutoff_date.trim()
+          : ''
+      northThreeScope.value = defaultScopeForGlobalMode(mode)
+    }
+    northThreeScopeInitialized.value = true
+
+    const payload = dateResult.status === 'fulfilled' ? dateResult.value : null
     // 用户已在初始化请求期间选日时，保留用户选择。
     if (bizDateInput.value) return loadDashboardData(bizDateInput.value)
     const date =
@@ -3724,10 +3876,17 @@ const bootstrapDashboard = async () => {
       return
     }
   } catch (err) {
-    console.warn('[dashboard] 获取业务日期失败', err)
+    console.warn('[dashboard] 获取业务日期或口径配置失败', err)
+  } finally {
+    northThreeScopeInitialized.value = true
   }
   await loadDashboardData()
 }
+
+watch(northThreeScope, (nextScope, prevScope) => {
+  if (!northThreeScopeInitialized.value || nextScope === prevScope) return
+  loadDashboardData(selectedShowDate.value || pushDateValue.value || '')
+})
 
 const useTempOption = (series, highlightDate) => {
   const highlightKey = normalizeDateKey(highlightDate)
@@ -5133,6 +5292,7 @@ const downloadPDF = async () => {
           '.collapse-btn',
           '.card-collapse-toolbar',
           '.pdf-export-loading-mask',
+          '.dashboard-scope-chip:not(.is-selected)',
         ]
         hideSelectors.forEach((sel) => {
           clonedDocument.querySelectorAll(sel).forEach((el) => {
@@ -5161,12 +5321,12 @@ const downloadPDF = async () => {
     pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight)
     const targetBizDate = effectiveBizDate.value || bizDateInput.value || ''
     const formattedDate = targetBizDate.replace(/-/g, '.')
-    pdf.save(`${formattedDate} 洁净能源集团生产日报数据看板.pdf`)
+    pdf.save(`${formattedDate} 洁净能源集团生产日报数据看板（${northThreeScopeLabel.value}）.pdf`)
     recordDailyReportOperationLog(projectKey, {
       action_type: 'EXPORT_DASHBOARD_PDF',
-      action_desc: `导出 ${formattedDate || '当前'} 洁净能源集团生产日报数据看板标准 PDF`,
+      action_desc: `导出 ${formattedDate || '当前'} 洁净能源集团生产日报数据看板标准 PDF（${northThreeScopeLabel.value}）`,
       resource_id: `dashboard:${targetBizDate || 'latest'}`,
-      after_value: { biz_date: targetBizDate, mode: 'standard_wide_pdf' },
+      after_value: { biz_date: targetBizDate, north_three_scope: northThreeScope.value, mode: 'standard_wide_pdf' },
     })
   } catch (err) {
     console.error('导出标准看板 PDF 失败:', err)
@@ -5282,14 +5442,43 @@ const isStaticCoalPlanLoading = ref(false)
 const isCoalPlanLoading = ref(false)
 const coalPlanError = ref('')
 let coalPlanRequestId = 0
+const coalPlanCache = new Map()
+let coalPlanPrefetchController = null
+
+function prefetchAlternateCoalPlan(targetDate, currentScope) {
+  if (dashboardDisposed || !targetDate || targetDate < DYNAMIC_PLAN_START_DATE) return
+  const altScope = getAlternateScope(currentScope)
+  const altKey = `${targetDate}::${altScope}`
+  if (coalPlanCache.has(altKey)) return
+
+  coalPlanPrefetchController?.abort()
+  const controller = new AbortController()
+  coalPlanPrefetchController = controller
+  fetchCoalPlanComparison({
+    projectKey,
+    bizDate: targetDate,
+    company: 'Group',
+    northThreeScope: altScope,
+    signal: controller.signal,
+  })
+    .then((res) => {
+      if (dashboardDisposed || coalPlanPrefetchController !== controller || controller.signal.aborted) return
+      if (res && res.ok) {
+        coalPlanCache.set(altKey, res)
+      }
+    })
+    .catch(() => {})
+}
 
 async function loadCoalPlanComparison(dateStr) {
   const requestId = ++coalPlanRequestId
   const targetDate = (dateStr || effectiveBizDate.value || '').trim()
-  coalPlanComparisonData.value = null
   coalPlanError.value = ''
   isCoalPlanLoading.value = false
-  if (!targetDate) return
+  if (!targetDate) {
+    coalPlanComparisonData.value = null
+    return
+  }
 
   // 历史日期（早于 2026-11-01）不发起多余请求，直接设为非期间状态
   if (targetDate < DYNAMIC_PLAN_START_DATE) {
@@ -5301,16 +5490,29 @@ async function loadCoalPlanComparison(dateStr) {
     return
   }
 
+  const activeScope = normalizeScopeValue(northThreeScope.value)
+  const cacheKey = `${targetDate}::${activeScope}`
+  const cached = coalPlanCache.get(cacheKey)
+  if (cached) {
+    coalPlanComparisonData.value = cached
+    prefetchAlternateCoalPlan(targetDate, activeScope)
+    return
+  }
+
+  coalPlanComparisonData.value = null
   isCoalPlanLoading.value = true
   try {
     const res = await fetchCoalPlanComparison({
       projectKey,
       bizDate: targetDate,
       company: 'Group',
+      northThreeScope: activeScope,
     })
     if (dashboardDisposed || requestId !== coalPlanRequestId) return
     if (res && res.ok) {
+      coalPlanCache.set(cacheKey, res)
       coalPlanComparisonData.value = res
+      prefetchAlternateCoalPlan(targetDate, activeScope)
     } else {
       throw new Error(res?.message || '计划数据响应异常')
     }
@@ -5325,8 +5527,9 @@ async function loadCoalPlanComparison(dateStr) {
 }
 
 watch(
-  () => effectiveBizDate.value,
-  (newDate) => {
+  () => [effectiveBizDate.value, northThreeScope.value],
+  ([newDate]) => {
+    if (!newDate) return
     loadCoalPlanComparison(newDate)
   },
   { immediate: true, flush: 'sync' },
@@ -5882,8 +6085,10 @@ watch(
 @media (min-width: 768px) {
   .dashboard-header {
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: flex-end;
     justify-content: space-between;
+    gap: 16px;
   }
 }
 
@@ -5891,6 +6096,7 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 
 @media (min-width: 768px) {
@@ -5913,6 +6119,7 @@ watch(
   font-weight: 700;
   letter-spacing: -0.02em;
   color: #1f2937;
+  line-height: 1.2;
 }
 
 @media (min-width: 1024px) {
@@ -5935,6 +6142,89 @@ watch(
   padding: 12px 16px;
   border-radius: 12px;
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+}
+
+.dashboard-scope-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.dashboard-scope-group__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.dashboard-scope-group__options {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dashboard-scope-group__meta {
+  font-size: 12px;
+  color: #64748b;
+  white-space: nowrap;
+  padding-left: 6px;
+  border-left: 1px solid #e2e8f0;
+}
+
+.dashboard-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.16s ease;
+}
+
+.dashboard-scope-chip input[type="radio"] {
+  margin: 0;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.dashboard-scope-chip:hover:not(.is-disabled) {
+  border-color: #93c5fd;
+  color: #1e40af;
+}
+
+.dashboard-scope-chip.is-disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+  background: #f8fafc;
+}
+
+.dashboard-scope-chip.is-disabled input[type="radio"] {
+  cursor: not-allowed;
+}
+
+.dashboard-scope-chip.is-selected {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.14);
 }
 
 .dashboard-cache-controls {
@@ -8510,7 +8800,8 @@ watch(
 .dashboard-page--export-standard .dashboard-cache-toast,
 .dashboard-page--export-standard .collapse-btn,
 .dashboard-page--export-standard .card-collapse-toolbar,
-.dashboard-page--export-standard .pdf-export-loading-mask {
+.dashboard-page--export-standard .pdf-export-loading-mask,
+.dashboard-page--export-standard .dashboard-scope-chip input[type='radio'] {
   display: none !important;
 }
 
@@ -8752,6 +9043,17 @@ watch(
 
   .dashboard-page:not(.dashboard-page--export-standard) .dashboard-header__subtitle {
     font-size: 12px;
+  }
+
+  .dashboard-page:not(.dashboard-page--export-standard) .dashboard-scope-group {
+    width: 100%;
+    padding: 6px 10px;
+    box-sizing: border-box;
+  }
+
+  .dashboard-page:not(.dashboard-page--export-standard) .dashboard-scope-group__meta {
+    padding-left: 0;
+    border-left: none;
   }
 
   .dashboard-page:not(.dashboard-page--export-standard) .dashboard-header__actions {

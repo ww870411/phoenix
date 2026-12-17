@@ -1,3 +1,18 @@
+## 2026-12-17 数据看板全链路实现双口径静默预取与本地缓存零等待切换 (`DashBoard.vue`, `MonthlyCoalProgressCard.vue`, `NetworkWaterDumbbellCard.vue`, `api.js`)
+- **`src/projects/daily_report_25_26/services/api.js`**：为 `fetchCoalPlanComparison()` 增加可选 `signal` 参数以支持后台预取可取消控制。
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：新增 `cacheDashboardPayload()`、`prefetchAlternateDashboardScope()`、`coalPlanCache`、`prefetchAlternateCoalPlan()` 与 `clearLocalDashboardCaches()`（通过 `scopeCacheEpoch` 联动子卡片清缓存）；同日期首次渲染或切日完成后，在后台用独立 `AbortController` 静默预取另一口径主看板及动态标煤计划数据写入缓存。
+- **`src/projects/daily_report_25_26/components/MonthlyCoalProgressCard.vue` & `NetworkWaterDumbbellCard.vue`**：新增 `cacheEpoch` prop 及 `progressCache` / `dumbbellCache` 双口径缓存与 `prefetchAlternate()`，实现同日期内切换「含 / 不含北部三家单位」时主看板与全部子卡片零等待即时重绘（`vite build` 1121 modules，27.18s 通过）。
+
+## 2026-12-17 数据看板维持「含/不含北部三家单位」两项联动并移除全局分母三选一配置 (`DashBoard.vue`, `GlobalManagementView.vue`, `MonthlyCoalProgressCard.vue`, `api.js`)
+- **`src/projects/daily_report_25_26/pages/GlobalManagementView.vue`**：移除停报模式下「跨 T 日累计单耗分母原则（最大 / 最小 / 按日加权）」单选配置，改为统一说明按**期末面积口径**（`< T` 按 8 家、`≥ T` 按 5 家、同期按 8 家）及始终保留三家图形与 `< T` 历史累计分子，默认提交 `stop_denom_mode='end_period'`。
+- **`src/projects/daily_report_25_26/services/api.js`**：提取 `normalizeNorthThreeScopeParam()` 统一校验并透传 `include` / `exclude` / `normal` / `stop_report` / `comparable` 至看板、补水哑铃图及标煤计划对比/月进度接口。
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue` & `components/MonthlyCoalProgressCard.vue`**：看板顶部维持「含北部三家单位（`include`，继承正常/停报模式并始终保留三家图形）/ 不含北部三家单位（`exclude`，对应可比模式自始剔除）」两项胶囊单选（`normal`/`stop_report` 默认前者，`comparable` 默认后者），并在元数据提示显示全局模式与 `T` 日；`MonthlyCoalProgressCard.vue` 按后端 `hide_north_three` 控制表格三家行隐显（`vite build` 1121 modules，21.92s 通过）。
+
+## 2026-12-17 生产日报数据看板接入「含/不含北部三家单位」单选切换并跟随全局口径默认生效 (`DashBoard.vue`, `MonthlyCoalProgressCard.vue`, `NetworkWaterDumbbellCard.vue`, `api.js`)
+- **`src/projects/daily_report_25_26/services/api.js`**：为 `getDashboardData()`、`getDashboardNetworkWaterDumbbell()`、`fetchMonthlyCoalProgress()` 与 `fetchCoalPlanComparison()` 增加可选 `northThreeScope` 查询参数透传（保留原 `AbortSignal` 传参兼容）。
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：在左侧主标题与副标题（`.dashboard-header__titles`）下方新增独立成行的「含北部三家单位 / 不含北部三家单位」胶囊单选条（`.dashboard-scope-group`）与全局模式提示，避免挤压右侧业务日期及缓存工具条造成版头折行变形（并支持 `.dashboard-header` 中屏平滑换行）；在 `bootstrapDashboard()` 初始化时并行请求 `getDashboardBizDate()` 与 `getUnitScopeConfig()` 并按“正常模式/停报模式默认含、可比模式默认不含”先锁定默认选项再拉取看板数据；本地 `dashboardCache` 键按 `date::scope` 隔离，切换单选同步刷新主看板、标煤动态分解计划对比及 PDF 标准版导出口径标注（导出 PDF 时自动隐藏未选中项与单选圆点，仅保留当前生效口径徽章并于文件名附带口径）。
+- **`src/projects/daily_report_25_26/components/MonthlyCoalProgressCard.vue` & `NetworkWaterDumbbellCard.vue`**：新增 `northThreeScope` prop 并接入监听，实现标煤静态月/供暖期完成率卡片与热网耗水量哑铃图的实时口径联动（`npm run build` 1121 modules，32.61s 通过）。
+
 ## 2026-12-17 月报查询工具升级商务风样式化 Excel 导出并修复单月窗口、导出锁及 AI 报告口径透传 (`queryToolExcelExport.js`, `MonthlyDataShowQueryToolView.vue`, `queryToolExcelExport.test.mjs`)
 - **`src/projects/monthly_data_show/utils/queryToolExcelExport.js`（新增）**：基于 `xlsx-js-style` 与共享基座 `../../daily_report_25_26/utils/styledExcelBase.js` 重构月报多 Sheet（`汇总信息`、`查询结果`、`对比明细`、`专业分析`、`气温日序同比`、`气温汇总`）导出渲染——文件命名自动携带 `_含北部三家单位` / `_不含北部三家单位`；各工作表顶部副标题条及「汇总信息」页筛选口径概览明确展示当前北部三家口径与双色状态徽章（并支持 4 月 5 日特殊取值日期说明）；加入通栏标题、板块强调条、深色筛选表头、斑马纹、`全口径` 行高亮、`对比明细` 双层合并分组表头、千分位数值及红绿涨跌百分比格式与长文本自适应行高。
 - **`src/projects/monthly_data_show/pages/MonthlyDataShowQueryToolView.vue`**：移除旧版无样式 `xlsx` 导出代码接入 `exportQueryToolExcel()`；修复 `buildPayload()` 单月请求改为发送月末日期 `toMonthEndDate(filters.dateMonthFrom)`（消除对比计算天数与气温窗口偏差）；引入 `lastQueriedSignature` 与 `lastQueriedFilterSummary` 在筛选变更后导出前自动同步刷新查询；`triggerAiReport()`、`downloadAiReport()` 与 `buildMonthlyChatContext()` 统一复用 `resolveNorthThreeScopeMeta()` 透传/标注北部三家口径。

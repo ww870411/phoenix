@@ -634,17 +634,30 @@ def get_cumulative_actuals_endpoint(payload: CumulativeActualRequest):
 
 
 @public_router.get('/dynamic_plan/monthly_coal_progress', summary='静态月度及供暖期标煤计划完成情况')
-def get_monthly_coal_progress_endpoint(biz_date: date = Query(...)):
+def get_monthly_coal_progress_endpoint(
+    biz_date: date = Query(...),
+    north_three_scope: str = Query(default="", description="北部三家口径覆盖：include / exclude；留空继承全局配置"),
+):
     """增量返回供暖期：分母为全月/全期静态计划，实际截止业务日，不用动态分解。"""
     from backend.projects.daily_report_25_26.services.monthly_coal_progress import get_monthly_coal_progress
+    from backend.services.heating_metrics.unit_scope import normalize_north_three_scope, resolve_scope_policy
+    policy = resolve_scope_policy(north_three_scope=normalize_north_three_scope(north_three_scope))
     with SessionLocal() as session:
-        return get_monthly_coal_progress(session, biz_date.isoformat(), STANDARD_UNITS, ROLLUP_HIERARCHY, include_season=True)
+        return get_monthly_coal_progress(
+            session,
+            biz_date.isoformat(),
+            STANDARD_UNITS,
+            ROLLUP_HIERARCHY,
+            include_season=True,
+            scope_policy=policy,
+        )
 
 
 @public_router.get("/dynamic_plan/coal_plan_comparison", summary="看板核心指标卡片：标煤耗量动态分解计划对比")
 async def get_coal_plan_comparison_endpoint(
     biz_date: str = Query(..., description="业务日期，形如 YYYY-MM-DD"),
     company: str = Query("Group", description="统计口径代号，默认为 Group"),
+    north_three_scope: str = Query(default="", description="北部三家口径覆盖：include / exclude；留空继承全局配置"),
 ):
     """
     为数据看板顶部卡片提供标煤耗量动态分解计划对比数据：
@@ -652,9 +665,15 @@ async def get_coal_plan_comparison_endpoint(
     2. 供暖期截至当天的动态累计计划值与全期总计划
     """
     from backend.services.dynamic_decomposition_service import get_coal_plan_comparison
+    from backend.services.heating_metrics.unit_scope import normalize_north_three_scope
     session = SessionLocal()
     try:
-        return get_coal_plan_comparison(company=company, biz_date_str=biz_date, session=session)
+        return get_coal_plan_comparison(
+            company=company,
+            biz_date_str=biz_date,
+            session=session,
+            north_three_scope=normalize_north_three_scope(north_three_scope),
+        )
     except Exception as exc:
         return {"ok": False, "message": f"计算标煤计划对比异常: {str(exc)}"}
     finally:

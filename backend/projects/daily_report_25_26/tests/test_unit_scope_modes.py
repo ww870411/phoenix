@@ -79,13 +79,13 @@ def test_unit_scope_config_validation_and_persistence(tmp_path):
         saved = save_unit_scope_config(
             'stop_report',
             '2026-12-16',
-            'weighted',
+            'end_period',
             project_key='daily_report_25_26',
             updated_by='admin',
         )
         assert saved['mode'] == 'stop_report'
         assert saved['cutoff_date'] == '2026-12-16'
-        assert saved['stop_denom_mode'] == 'weighted'
+        assert saved['stop_denom_mode'] == 'end_period'
         assert get_unit_scope_config('daily_report_25_26')['mode'] == 'stop_report'
 
 
@@ -126,7 +126,7 @@ def test_global_management_unit_scope_api_auth():
 
 
 def test_daily_engine_stop_report_truncation_and_denominators():
-    """停报模式：>=T 当日脏数据清零，单日分母为5家，同期保持8家，跨T支持 max/min/weighted。"""
+    """停报模式：>=T 当日脏数据清零，按期末面积口径计算（>=T 按5家，T前按8家），累计分子保留T前实际，同期保持8家。"""
     const_pair = _const_pair()
     raw_rows = []
     for day in range(1, 21):
@@ -136,7 +136,7 @@ def test_daily_engine_stop_report_truncation_and_denominators():
             raw_rows.append(_make_raw('GongRe', d, 'consumption_station_heat', 100.0, 'GJ'))
             raw_rows.append(_make_raw('JinZhou', d, 'amount_heat_supply', 100.0, 'GJ'))
 
-    def _run_with_denom(denom):
+    def _run_for_date(biz_str, denom='end_period'):
         policy = _policy('stop_report', '2026-12-16', denom)
         with patch('backend.services.heating_metrics.daily_engine.resolve_scope_policy', return_value=policy):
             sess = MagicMock()
@@ -187,32 +187,39 @@ def test_daily_engine_stop_report_truncation_and_denominators():
             sess.execute.side_effect = fake_exec
             eng = DailyDashboardEngine(sess)
             with patch.object(eng, 'fetch_constants', return_value=const_pair):
-                basics = eng.compute_sum_basic_data('2026-12-20')
-                groups = eng.compute_groups('2026-12-20')
+                basics = eng.compute_sum_basic_data(biz_str)
+                groups = eng.compute_groups(biz_str)
             return basics, groups
 
-    basics_max, groups_max = _run_with_denom('max')
-    jz_heat = next(r for r in basics_max if r['company'] == 'JinZhou' and r['item'] == 'amount_heat_supply')
+    # >= T: 截断三家当日(清零)与>=T暖收入，保留<T历史累计分子(3500)，期末面积为5家(140)
+    basics_after, groups_after = _run_for_date('2026-12-20', 'end_period')
+    jz_heat = next(r for r in basics_after if r['company'] == 'JinZhou' and r['item'] == 'amount_heat_supply')
     assert jz_heat['value_biz_date'] == 0.0
     assert jz_heat['sum_month_biz'] == 1500.0
     assert jz_heat['value_peer_date'] == 100.0
-    jz_income = next(r for r in basics_max if r['company'] == 'JinZhou' and r['item'] == 'eco_heating_supply_income')
+    jz_income = next(r for r in basics_after if r['company'] == 'JinZhou' and r['item'] == 'eco_heating_supply_income')
     assert jz_income['value_biz_date'] == 0.0
     assert jz_income['sum_month_biz'] == 15.0
 
-    rate_max = next(r for r in groups_max if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
-    assert abs(float(rate_max['value_biz_date']) - (100.0 / 140.0)) < 1e-6
-    assert abs(float(rate_max['value_peer_date']) - (200.0 / 200.0)) < 1e-6
-    assert abs(float(rate_max['sum_month_biz']) - (3500.0 / 200.0)) < 1e-6
-    assert abs(float(rate_max['sum_month_peer']) - (4000.0 / 200.0)) < 1e-6
+    rate_after = next(r for r in groups_after if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
+    assert abs(float(rate_after['value_biz_date']) - (100.0 / 140.0)) < 1e-6
+    assert abs(float(rate_after['value_peer_date']) - (200.0 / 200.0)) < 1e-6
+    assert abs(float(rate_after['sum_month_biz']) - (3500.0 / 140.0)) < 1e-6
+    assert abs(float(rate_after['sum_month_peer']) - (4000.0 / 200.0)) < 1e-6
 
-    _, groups_min = _run_with_denom('min')
-    rate_min = next(r for r in groups_min if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
-    assert abs(float(rate_min['sum_month_biz']) - (3500.0 / 140.0)) < 1e-6
+    # 旧配置遗留 max / min / weighted 在停报模式下也应统一使用期末 5 家面积 (140)
+    for legacy_denom in ('max', 'min', 'weighted'):
+        _, groups_legacy = _run_for_date('2026-12-20', legacy_denom)
+        rate_legacy = next(r for r in groups_legacy if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
+        assert abs(float(rate_legacy['sum_month_biz']) - (3500.0 / 140.0)) < 1e-6
 
-    _, groups_weighted = _run_with_denom('weighted')
-    rate_weighted = next(r for r in groups_weighted if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
-    assert abs(float(rate_weighted['sum_month_biz']) - (3500.0 / 185.0)) < 1e-6
+    # < T: 期末日期在T之前，三家均正常展示且分母保持8家面积(200)
+    basics_before, groups_before = _run_for_date('2026-12-15', 'end_period')
+    jz_before = next(r for r in basics_before if r['company'] == 'JinZhou' and r['item'] == 'amount_heat_supply')
+    assert jz_before['value_biz_date'] == 100.0
+    rate_before = next(r for r in groups_before if r['company'] == 'Group' and r['item'] == 'rate_heat_per_10k_m2')
+    assert abs(float(rate_before['value_biz_date']) - (200.0 / 200.0)) < 1e-6
+    assert abs(float(rate_before['sum_month_biz']) - (3000.0 / 200.0)) < 1e-6
 
 
 def test_analysis_engine_comparable_and_local_override():
@@ -276,8 +283,14 @@ def test_monthly_coal_progress_stop_and_comparable_plan_rollup():
         {'company': 'JinPu', 'value': 20, 'unit': '吨', 'dates': [f'2026-12-{d:02d}' for d in range(1, 16)]},
     ]
 
-    stop_policy = _policy('stop_report', '2026-12-16', 'max')
+    stop_policy = _policy('stop_report', '2026-12-16', 'end_period')
+    dec_before = build_monthly_coal_progress('2026-12-15', plan_rows, dec_actuals, units, hierarchy, scope_policy=stop_policy)
+    assert dec_before['hide_north_three'] is False
+    assert any(i['company'] == 'JinZhou' for i in dec_before['items'])
+
     dec_res = build_monthly_coal_progress('2026-12-20', plan_rows, dec_actuals, units, hierarchy, scope_policy=stop_policy)
+    assert dec_res['hide_north_three'] is False
+    assert any(i['company'] == 'JinZhou' for i in dec_res['items'])
     dec_grp = next(i for i in dec_res['items'] if i['company'] == 'Group')
     assert dec_grp['plan_value'] == 1000.0
     assert dec_grp['actual_value'] == 420.0
@@ -286,14 +299,22 @@ def test_monthly_coal_progress_stop_and_comparable_plan_rollup():
     jan_days = [f'2027-01-{d:02d}' for d in range(1, 6)]
     jan_actuals = [{'company': c, 'value': 50, 'unit': '吨', 'dates': jan_days} for c in ('BeiHai', 'XiangHai', 'ZhuangHe')]
     jan_res = build_monthly_coal_progress('2027-01-05', plan_rows, jan_actuals, units, hierarchy, scope_policy=stop_policy)
+    assert jan_res['hide_north_three'] is False
+    jan_jz = next(i for i in jan_res['items'] if i['company'] == 'JinZhou')
+    assert jan_jz['actual_value'] == 0.0
     jan_grp = next(i for i in jan_res['items'] if i['company'] == 'Group')
     assert jan_grp['plan_value'] == 500.0  # 忽略Group直报1000，按留存5家(200+200+100)相加
     assert jan_grp['status'] == 'ready'
-    jan_jz = next(i for i in jan_res['items'] if i['company'] == 'JinZhou')
-    assert jan_jz['actual_value'] == 0.0
 
-    comp_policy = _policy('comparable', '2026-12-16', 'max')
+    normal_policy = _policy('normal', '2026-12-16', 'end_period')
+    normal_res = build_monthly_coal_progress('2027-01-05', plan_rows, jan_actuals, units, hierarchy, scope_policy=normal_policy)
+    assert normal_res['hide_north_three'] is False
+    norm_jz = next(i for i in normal_res['items'] if i['company'] == 'JinZhou')
+    assert norm_jz['status'] == 'missing_actual'
+
+    comp_policy = _policy('comparable', '2026-12-16', 'end_period')
     comp_res = build_monthly_coal_progress('2026-12-20', plan_rows, dec_actuals, units, hierarchy, scope_policy=comp_policy)
+    assert comp_res['hide_north_three'] is True
     assert all(i['company'] not in ('JinZhou', 'BeiFang', 'JinPu') for i in comp_res['items'])
     comp_grp = next(i for i in comp_res['items'] if i['company'] == 'Group')
     assert comp_grp['plan_value'] == 500.0
@@ -419,3 +440,201 @@ def test_workflow_coal_sheet_and_display_filtering():
         q_before = _json.loads(_run_coal_query('2026-12-15').body)['rows']
         assert [r[0] for r in q_after] == ['北海热电厂', '香海热电厂', '庄河环海']
         assert len(q_before) == 6
+
+
+def test_dashboard_north_three_scope_default_and_cache_bypass():
+    """验证数据看板二态默认口径规则及切换 include/exclude 时绕过缓存实时重算。"""
+    from backend.projects.daily_report_25_26.api import dashboard as dash_api
+    from backend.services.heating_metrics.unit_scope import build_scope_signature, default_north_three_scope_for_mode
+
+    assert default_north_three_scope_for_mode('normal') == 'include'
+    assert default_north_three_scope_for_mode('stop_report') == 'include'
+    assert default_north_three_scope_for_mode('comparable') == 'exclude'
+
+    app = FastAPI()
+    app.include_router(dash_api.public_router)
+    client = TestClient(app)
+
+    normal_cfg = {'mode': 'normal', 'cutoff_date': '2026-12-16', 'stop_denom_mode': 'end_period'}
+    stop_cfg = {'mode': 'stop_report', 'cutoff_date': '2026-12-16', 'stop_denom_mode': 'end_period'}
+    comp_cfg = {'mode': 'comparable', 'cutoff_date': '2026-12-16', 'stop_denom_mode': 'end_period'}
+    normal_sig = build_scope_signature(_policy('normal', '2026-12-16', 'end_period'))
+    normal_cached = {
+        'ok': True,
+        'project_key': 'daily_report_25_26',
+        'show_date': '2026-12-17',
+        'push_date': '2026-12-17',
+        'unit_scope_signature': normal_sig,
+        'data': {'mock': 'from_cache'},
+    }
+    cache_status = {'disabled': False, 'available_dates': ['2026-12-17'], 'updated_at': '2026-12-17T10:00:00'}
+
+    eval_calls = []
+
+    def _fake_eval(project_key, show_date='', north_three_scope=None, **_kwargs):
+        eval_calls.append((show_date, north_three_scope))
+        return SimpleNamespace(
+            to_dict=lambda: {
+                'project_key': project_key,
+                'show_date': show_date,
+                'push_date': show_date,
+                'unit_scope_signature': f'live|{north_three_scope}',
+                'data': {'mock': 'live', 'scope': north_three_scope},
+            }
+        )
+
+    with patch('backend.projects.daily_report_25_26.api.dashboard.get_unit_scope_config', return_value=normal_cfg), \
+         patch('backend.services.heating_metrics.unit_scope.get_unit_scope_config', return_value=normal_cfg), \
+         patch('backend.projects.daily_report_25_26.api.dashboard.dashboard_cache.get_cached_payload', return_value=(normal_cached, cache_status)), \
+         patch('backend.projects.daily_report_25_26.api.dashboard.evaluate_dashboard', side_effect=_fake_eval):
+        r_def = client.get('/dashboard?show_date=2026-12-17')
+        assert r_def.status_code == 200
+        j_def = r_def.json()
+        assert j_def['cache_hit'] is True
+        assert j_def['default_north_three_scope'] == 'include'
+        assert j_def['north_three_scope'] == 'include'
+
+        r_excl = client.get('/dashboard?show_date=2026-12-17&north_three_scope=exclude')
+        assert r_excl.status_code == 200
+        j_excl = r_excl.json()
+        assert j_excl['cache_hit'] is False
+        assert j_excl['default_north_three_scope'] == 'include'
+        assert j_excl['north_three_scope'] == 'exclude'
+        assert eval_calls[-1] == ('2026-12-17', 'exclude')
+
+    with patch('backend.projects.daily_report_25_26.api.dashboard.get_unit_scope_config', return_value=stop_cfg), \
+         patch('backend.services.heating_metrics.unit_scope.get_unit_scope_config', return_value=stop_cfg), \
+         patch('backend.projects.daily_report_25_26.api.dashboard.dashboard_cache.get_cached_payload', return_value=(normal_cached, cache_status)), \
+         patch('backend.projects.daily_report_25_26.api.dashboard.evaluate_dashboard', side_effect=_fake_eval):
+        r_stop_def = client.get('/dashboard?show_date=2026-12-17')
+        assert r_stop_def.status_code == 200
+        j_stop_def = r_stop_def.json()
+        assert j_stop_def['cache_hit'] is False
+        assert j_stop_def['default_north_three_scope'] == 'include'
+        assert j_stop_def['north_three_scope'] == 'include'
+
+    with patch('backend.projects.daily_report_25_26.api.dashboard.get_unit_scope_config', return_value=comp_cfg), \
+         patch('backend.services.heating_metrics.unit_scope.get_unit_scope_config', return_value=comp_cfg), \
+         patch('backend.projects.daily_report_25_26.api.dashboard.dashboard_cache.get_cached_payload', return_value=(normal_cached, cache_status)), \
+         patch('backend.projects.daily_report_25_26.api.dashboard.evaluate_dashboard', side_effect=_fake_eval):
+        r_comp_def = client.get('/dashboard?show_date=2026-12-17')
+        assert r_comp_def.status_code == 200
+        j_comp_def = r_comp_def.json()
+        # 全局切换成可比模式后，旧 normal 缓存签名不一致不得误命中
+        assert j_comp_def['cache_hit'] is False
+        assert j_comp_def['default_north_three_scope'] == 'exclude'
+        assert j_comp_def['north_three_scope'] == 'exclude'
+
+        r_comp_inc = client.get('/dashboard?show_date=2026-12-17&north_three_scope=include')
+        assert r_comp_inc.status_code == 200
+        j_comp_inc = r_comp_inc.json()
+        assert j_comp_inc['cache_hit'] is False
+        assert j_comp_inc['north_three_scope'] == 'include'
+        assert eval_calls[-1] == ('2026-12-17', 'include')
+
+
+def test_stop_report_keeps_north_three_graphics_with_zero_after_cutoff():
+    """验证停报模式始终显示三家单位图形，>=T 三家本期按 0 计且补水累计总值保留 <T 历史；可比模式隐藏三家。"""
+    from backend.projects.daily_report_25_26.services import network_water_service as nw_svc
+
+    stop_policy = _policy('stop_report', '2026-12-16', 'end_period')
+    assert stop_policy.should_hide_north_three(date(2026, 12, 15)) is False
+    assert stop_policy.should_hide_north_three(date(2026, 12, 16)) is False
+    assert _policy('normal', '2026-12-16', 'end_period').should_hide_north_three(date(2026, 12, 20)) is False
+    assert _policy('comparable', '2026-12-16', 'end_period').should_hide_north_three(date(2026, 12, 10)) is True
+
+    # 构造 12-01..12-20 每日数据：GongRe 每日 10，JinZhou 每日 20
+    class FakeQuery:
+        def __init__(self, rows):
+            self._rows = rows
+            self._filters = []
+
+        def filter(self, *conds):
+            return self
+
+        def group_by(self, *cols):
+            return self
+
+        def all(self):
+            return self._rows
+
+    def _run_nw(show_date_str, policy_obj):
+        sess = MagicMock()
+        day_rows = [('GongRe', 'GongRe_Sheet', 'consumption_network_fill_water', Decimal('10.0'))]
+        if show_date_str < '2026-12-16' and not policy_obj.is_comparable:
+            day_rows.append(('JinZhou', 'JinZhou_Sheet', 'consumption_network_water', Decimal('20.0')))
+        cum_rows = [('GongRe', 'GongRe_Sheet', 'consumption_network_fill_water', Decimal('200.0'))]
+        if not policy_obj.is_comparable:
+            cum_rows.append(('JinZhou', 'JinZhou_Sheet', 'consumption_network_water', Decimal('300.0')))
+        peer_day_rows = [
+            ('GongRe', 'GongRe_Sheet', 'consumption_network_fill_water', Decimal('12.0')),
+            ('JinZhou', 'JinZhou_Sheet', 'consumption_network_water', Decimal('18.0')),
+        ]
+        peer_cum_rows = [
+            ('GongRe', 'GongRe_Sheet', 'consumption_network_fill_water', Decimal('240.0')),
+            ('JinZhou', 'JinZhou_Sheet', 'consumption_network_water', Decimal('360.0')),
+        ]
+        sess.query.side_effect = [
+            FakeQuery(day_rows),
+            FakeQuery(peer_day_rows),
+            FakeQuery(cum_rows),
+            FakeQuery(peer_cum_rows),
+            FakeQuery(cum_rows),
+            FakeQuery(peer_cum_rows),
+        ]
+        with patch.object(nw_svc, 'SessionLocal', return_value=sess), \
+             patch.object(nw_svc, 'resolve_scope_policy', return_value=policy_obj):
+            return nw_svc.get_network_water_dumbbell('daily_report_25_26', show_date=show_date_str)
+
+    res_before = _run_nw('2026-12-15', stop_policy)
+    assert any(it['key'] == 'JinZhou' for it in res_before['dimensions']['day']['items'])
+    assert res_before['dimensions']['day']['total']['current'] == 30.0
+    assert res_before['dimensions']['month']['total']['current'] == 500.0
+
+    # 停报模式 >=T：图形项仍保留三家 (JinZhou 本期为 0.0、同期为 18.0)，且月累计 total 保留 <T 历史 (500.0)
+    res_after = _run_nw('2026-12-20', stop_policy)
+    jz_day = next(it for it in res_after['dimensions']['day']['items'] if it['key'] == 'JinZhou')
+    assert jz_day['current'] == 0.0
+    assert jz_day['peer'] == 18.0
+    assert res_after['dimensions']['day']['total']['current'] == 10.0
+    assert res_after['dimensions']['month']['total']['current'] == 500.0
+    assert res_after['dimensions']['month']['total']['peer'] == 600.0
+
+    # 可比模式：图形隐藏三家
+    comp_policy = _policy('comparable', '2026-12-16', 'end_period')
+    res_comp = _run_nw('2026-12-20', comp_policy)
+    assert all(it['key'] not in ('JinZhou', 'BeiFang', 'JinPu') for it in res_comp['dimensions']['day']['items'])
+
+
+def test_dashboard_sub_endpoints_forward_north_three_scope():
+    """验证热网耗水哑铃图、标煤月计划与动态标煤对比接口均透传三态/兼容 north_three_scope。"""
+    from backend.projects.daily_report_25_26.api import dashboard as dash_api
+    from backend.projects.daily_report_25_26.api import dynamic_plan as dyn_api
+
+    app = FastAPI()
+    app.include_router(dash_api.public_router)
+    app.include_router(dyn_api.public_router)
+    client = TestClient(app)
+
+    with patch('backend.projects.daily_report_25_26.services.network_water_service.get_network_water_dumbbell',
+               return_value={'ok': True, 'dimensions': {}}) as mock_water:
+        resp_w = client.get('/dashboard/network_water_dumbbell?show_date=2026-12-17&north_three_scope=stop_report')
+        assert resp_w.status_code == 200
+        mock_water.assert_called_once_with('daily_report_25_26', show_date='2026-12-17', north_three_scope='stop_report')
+
+    normal_cfg = {'mode': 'normal', 'cutoff_date': '2026-12-16', 'stop_denom_mode': 'end_period'}
+    with patch('backend.services.heating_metrics.unit_scope.get_unit_scope_config', return_value=normal_cfg), \
+         patch('backend.projects.daily_report_25_26.api.dynamic_plan.SessionLocal') as mock_sess_cls, \
+         patch('backend.projects.daily_report_25_26.services.monthly_coal_progress.get_monthly_coal_progress',
+               return_value={'ok': True, 'scope_mode': 'stop_report', 'hide_north_three': True, 'items': []}) as mock_prog, \
+         patch('backend.services.dynamic_decomposition_service.get_coal_plan_comparison',
+               return_value={'ok': True, 'in_plan_period': False}) as mock_comp:
+        mock_sess_cls.return_value.__enter__.return_value = MagicMock()
+        resp_p = client.get('/dynamic_plan/monthly_coal_progress?biz_date=2026-12-17&north_three_scope=stop_report')
+        assert resp_p.status_code == 200
+        passed_policy = mock_prog.call_args.kwargs['scope_policy']
+        assert passed_policy.effective_mode == 'stop_report'
+
+        resp_c = client.get('/dynamic_plan/coal_plan_comparison?biz_date=2026-12-17&company=Group&north_three_scope=comparable')
+        assert resp_c.status_code == 200
+        assert mock_comp.call_args.kwargs['north_three_scope'] == 'comparable'

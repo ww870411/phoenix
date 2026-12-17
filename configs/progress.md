@@ -1,5 +1,43 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-17 生产日报数据看板全链路加入双口径后台静默预取与组件级缓存实现双向秒切 (`DashBoard.vue`, `MonthlyCoalProgressCard.vue`, `NetworkWaterDumbbellCard.vue`, `api.js`)
+- **缘由**：用户反馈从「不含北部三家单位」切至「含北部三家单位」需重新等待接口取数，希望同日期内无论先加载哪种口径，在两种口径间切换均能即刻渲染。由于「不含北部三家单位」（可比模式）涉及 `集团汇总`、`同期`、供暖面积分母、标煤计划与补水总量的 5 家重算，不能在前端直接靠隐藏 3 家单位推导，故采用前端**当前口径优先加载 + 对端口径后台静默预取缓存**方案。
+- **改动点**：
+  - **主看板与动态标煤计划对比（`DashBoard.vue`, `api.js`）**：`api.js` 的 `fetchCoalPlanComparison()` 新增可选 `signal` 参数；`DashBoard.vue` 新增 `cacheDashboardPayload()`、`prefetchAlternateDashboardScope()`、`coalPlanCache` 及 `prefetchAlternateCoalPlan()`，主看板首屏或切日命中/拉取当前口径后即用独立 `AbortController` 静默拉取并缓存同一日期的另一口径；手动清缓存、禁用缓存或导入气温入库时通过 `clearLocalDashboardCaches()` 递增 `scopeCacheEpoch` 并清空双口径缓存、中止进行中的预取。
+  - **标煤完成率卡片 & 热网耗水哑铃图卡片（`MonthlyCoalProgressCard.vue`, `NetworkWaterDumbbellCard.vue`）**：新增组件内 `progressCache` / `dumbbellCache` 与 `prefetchAlternate()`，以及响应父级 `cacheEpoch` 的清理重置，确保切换「含 / 不含北部三家单位」时主看板与 3 张子卡片同步命中缓存零等待切换。
+- **验证**：
+  - `Set-Location frontend; npm run build`：**1121 modules transformed，built in 27.18s**（0 错误）。
+
+## 2026-12-17 生产日报数据看板回退为「含/不含北部三家单位」两项切换、统一停报分母为期末面积且停报模式始终保留三家图形 (`unit_scope.py`, `dashboard_expression.py`, `dashboard.py`, `global_management.py`, `monthly_coal_progress.py`, `network_water_service.py`, `GlobalManagementView.vue`, `DashBoard.vue`, `MonthlyCoalProgressCard.vue`, `api.js`, `test_unit_scope_modes.py`)
+- **缘由**：按用户确认，看板页面维持更直观的两项单选——「含北部三家单位」（`include`，默认对应正常模式或停报模式，停报模式下 `≥ T` 三家本期填报与暖收入记为 `0`，**始终保留三家单位的本期与同期图形展示**）与「不含北部三家单位」（`exclude`，对应可比模式，自始按留存 5 家计算并隐藏三家）；同时移除全局管理中停报模式的「最大 / 最小 / 按日加权」三选一分母配置，统一按窗口**期末面积**计算、集团累计分子保留 `< T` 历史实数（按最大口径）。
+- **改动点**：
+  - **口径核心引擎（`unit_scope.py`）**：`DEFAULT_UNIT_SCOPE_CONFIG` 默认 `stop_denom_mode='end_period'`（保留 `max`/`min`/`weighted` 旧值向后兼容），`group_area_for_window()` 在停报模式下统一按**期末业务日期**判断面积（`end_date >= cutoff_date` 使用留存 5 家面积，`< cutoff_date` 及去年同期使用 8 家面积）；`UnitScopePolicy.should_hide_north_three()` 统一仅在 `comparable`（不含北部三家）下返回 `True`（`normal` 与 `stop_report` 始终保留三家图形与名称）；`default_north_three_scope_for_mode()` 设为 `normal/stop_report -> include`、`comparable -> exclude`，`resolve_scope_policy()` 当全局 `comparable` 切回 `include` 且有 `cutoff_date` 时映射为 `stop_report`（无 `cutoff_date` 回退 `normal`），并新增 `build_scope_signature(policy)` 隔离看板缓存。
+  - **看板展示与联查链路（`dashboard_expression.py`, `dashboard.py`, `monthly_coal_progress.py`, `network_water_service.py`）**：停报模式下看板主图形、补水哑铃图与标煤进度均始终展示三家单位（`< T` 保留真实历史，`≥ T` 本期记为 `0` 且同期保留 8 家、`Group`/月累计保留 `< T` 历史）；可比模式全期隐藏三家；`GET /dashboard` 与缓存校验采用 `build_scope_signature(policy)`。
+  - **全局配置简化（`global_management.py`, `GlobalManagementView.vue`）**：移除界面「跨 T 日累计单耗分母原则」三选一单选组，改置只读说明按「期末面积口径」执行及停报模式始终保留三家单位图形，`UnitScopeConfigPayload` 默认 `stop_denom_mode='end_period'`。
+  - **前端看板二态联动（`api.js`, `DashBoard.vue`, `MonthlyCoalProgressCard.vue`）**：`api.js` 新增 `normalizeNorthThreeScopeParam()`；`DashBoard.vue` 顶部维持「含北部三家单位 / 不含北部三家单位」两项单选（`normal`/`stop_report` 默认勾选前者，`comparable` 默认勾选后者），附带全局模式与 `T` 日提示；`MonthlyCoalProgressCard.vue` 优先读取后端 `hide_north_three` 控制表格三家行隐显。
+  - **单元测试（`test_unit_scope_modes.py`）**：重写停报期末面积分母校验、看板二态默认与缓存绕过、停报 `≥ T` 保留三家图形（本期置 `0`、累计保留 `< T`、同期保留 8 家）及可比隐藏用例。
+- **验证**：
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py -v`：**9 passed**；
+  - `vite build`（`Set-Location frontend; npm run build`）：**1121 modules transformed，built in 21.92s**；
+  - 实库只读对比（`evaluate_dashboard` 与 `get_network_water_dumbbell`，`T=2026-12-12`，检验 `2026-12-10` 与 `2026-12-13`）：`2026-12-13` 下 `stop_report` / `include` 仍保留三家图形（`nw_jz_curr=0.0`、`nw_jz_peer=1616.0`），补水月累计 `156905.0` 完整保留 `< T` 历史，不同于 `normal`（`163253.0`）与 `exclude`（`HIDDEN` / `123242.0`）。
+
+## 2026-12-17 生产日报数据看板接入「含/不含北部三家单位」单选切换并按全局模式自动设置默认值 (`DashBoard.vue`, `dashboard.py`, `dashboard_expression.py`, `runtime_expression.py`, `unit_scope.py`, `dynamic_plan.py`, `dynamic_decomposition_service.py`, `network_water_service.py`, `MonthlyCoalProgressCard.vue`, `NetworkWaterDumbbellCard.vue`, `api.js`, `test_unit_scope_modes.py`)
+- **缘由**：需在 `/projects/daily_report_25_26/pages/dashboard/dashboard` 数据看板顶部也增加「含北部三家单位」与「不含北部三家单位」单选切换，且页面加载默认选中项自动跟随「全局管理中心」中“集团口径与停报模式控制（北部三家单位）”配置：正常模式/停报模式默认选中「含北部三家单位」，可比模式默认选中「不含北部三家单位」。
+- **改动点**：
+  - **后端基础引擎与缓存隔离（`unit_scope.py`, `runtime_expression.py`, `dashboard_expression.py`, `dashboard.py`）**：
+    - `unit_scope.py` 新增 `normalize_north_three_scope()` 与 `default_north_three_scope_for_mode()`；
+    - `runtime_expression.py` 的 `_fetch_metrics_from_view()` / `_fetch_metrics_from_view_batch()` 与 `dashboard_expression.py` 的 `evaluate_dashboard()`、`_build_group_metric_cache()`、`_fill_daily_trend_section()` 全链路支持可选 `north_three_scope` 局部覆盖，并在 `DashboardResult` 新增 `unit_scope_signature`；
+    - `dashboard.py` 的 `GET /dashboard` 接收可选 `north_three_scope` 查询参数，返回 `unit_scope`、`default_north_three_scope` 与当前生效 `north_three_scope`；当局部切换与全局默认口径不一致或服务端缓存 `unit_scope_signature` 失效时，自动跳过旧缓存走实时计算，避免错读或缓存污染。
+  - **看板联动子接口适配（`network_water_service.py`, `dynamic_plan.py`, `dynamic_decomposition_service.py`）**：
+    - `GET /dashboard/network_water_dumbbell`、`GET /dynamic_plan/monthly_coal_progress` 与 `GET /dynamic_plan/coal_plan_comparison` 统一接收可选 `north_three_scope` 并穿透至 `resolve_scope_policy()`、`get_coal_plan_comparison()` 与 `get_dynamic_daily_decomposition()`。
+  - **前端看板与子卡片（`api.js`, `DashBoard.vue`, `MonthlyCoalProgressCard.vue`, `NetworkWaterDumbbellCard.vue`）**：
+    - `DashBoard.vue` 左侧主标题与副标题（`.dashboard-header__titles`）下方新增独立成行的「含北部三家单位 / 不含北部三家单位」胶囊单选条（`.dashboard-scope-group`，并附全局模式标签，且支持中等屏幕 `.dashboard-header` 自动换行而不挤压右侧操作区）；初始化时并行请求 `getDashboardBizDate()` 与 `getUnitScopeConfig()` 按全局模式决定默认勾选（`normal`/`stop_report` → `include`，`comparable` → `exclude`），防止首屏竞态连发两次请求；
+    - 本地内存 `dashboardCache` 缓存键加入 `northThreeScope`，切换单选实时重载看板主数据及热网耗水量哑铃图、标煤静态月/期完成率卡片与动态标煤计划对比卡片；PDF 标准版导出隐藏单选圆点与未选中项仅保留当前口径胶囊，并在文件名末尾附带当前口径标识。
+  - **回归测试（`test_unit_scope_modes.py`）**：新增 `test_dashboard_north_three_scope_default_and_cache_bypass` 与 `test_dashboard_sub_endpoints_forward_north_three_scope`。
+- **验证**：
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py -v`：**8 passed**；
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 32.61s**（0 错误）。
+
 ## 2026-12-17 深度审计修复单月对比天数 30 倍偏差、导出筛选一致性锁及 AI 报告口径漏传 (`workspace.py`, `MonthlyDataShowQueryToolView.vue`, `queryToolExcelExport.js`, `test_query_tool_scope.py`, `queryToolExcelExport.test.mjs`)
 - **缘由**：对月报查询与导出链路开展全面代码与实库审计后，发现并修复以下 4 项真实缺陷与遗漏：
   1. **单月查询对比天数算成 1 天的 30 倍偏差 BUG**：原前端 `buildPayload()` 在未填截止月时发 `date_to = YYYY-MM-01`，且后端 `_resolve_compare_window()` / `_pick_temperature_date_range()` 未展开月末日期，导致「同比/环比/计划比」中依赖 `天数` 的 `供热设备利用率`、`发电设备利用率` 错按 1 天计算（在 `不含北部三家单位` 下 `全口径` 算得 `9.08`/`13.63`，与上方「查询结果」的 `0.30`/`0.45` 相差 30 倍），同时导致环比窗口退化为 1 天、平均气温日序仅返回每月 1 日；

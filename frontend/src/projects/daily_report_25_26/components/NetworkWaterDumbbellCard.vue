@@ -147,6 +147,14 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  northThreeScope: {
+    type: String,
+    default: '',
+  },
+  cacheEpoch: {
+    type: Number,
+    default: 0,
+  },
 })
 
 const loading = ref(false)
@@ -160,6 +168,19 @@ let dayChartInstance = null
 let seasonChartInstance = null
 let resizeObserver = null
 let abortController = null
+let prefetchController = null
+let disposed = false
+const dumbbellCache = new Map()
+const normalizeScope = (val) => (val === 'exclude' ? 'exclude' : 'include')
+const makeCacheKey = (targetDate, scope) =>
+  `${props.projectKey}::${targetDate || '__latest__'}::${normalizeScope(scope)}`
+const storeDumbbellCache = (targetDate, scope, res) => {
+  if (!res || typeof res !== 'object') return
+  dumbbellCache.set(makeCacheKey(targetDate, scope), res)
+  if (typeof res.biz_date === 'string' && res.biz_date.trim()) {
+    dumbbellCache.set(makeCacheKey(res.biz_date.trim(), scope), res)
+  }
+}
 
 const dayDimData = computed(() => dumbbellData.value?.dimensions?.day || null)
 const seasonDimData = computed(() => dumbbellData.value?.dimensions?.season || null)
@@ -198,10 +219,49 @@ const formatAxisTick = (value) => {
   return `${Math.round(numeric)}`
 }
 
+const prefetchAlternate = (targetDate, activeScope, resolvedDate = '') => {
+  const effectiveDate = (targetDate || resolvedDate || '').trim()
+  if (disposed || !effectiveDate) return
+  const altScope = activeScope === 'exclude' ? 'include' : 'exclude'
+  const altKey = makeCacheKey(effectiveDate, altScope)
+  if (dumbbellCache.has(altKey)) return
+
+  prefetchController?.abort()
+  const altCtrl = new AbortController()
+  prefetchController = altCtrl
+  getDashboardNetworkWaterDumbbell(props.projectKey, {
+    showDate: effectiveDate,
+    northThreeScope: altScope,
+    signal: altCtrl.signal,
+  })
+    .then((res) => {
+      if (disposed || prefetchController !== altCtrl || altCtrl.signal.aborted) return
+      if (res?.ok && res.dimensions) {
+        storeDumbbellCache(effectiveDate, altScope, res)
+      }
+    })
+    .catch(() => {})
+}
+
 const loadData = async () => {
   abortController?.abort()
   const requestController = new AbortController()
   abortController = requestController
+
+  const targetDate = (props.bizDate || '').trim()
+  const activeScope = normalizeScope(props.northThreeScope)
+  const cached = dumbbellCache.get(makeCacheKey(targetDate, activeScope))
+  if (cached) {
+    errorMsg.value = ''
+    loading.value = false
+    dumbbellData.value = cached
+    await nextTick()
+    if (!disposed && abortController === requestController) {
+      renderBothCharts()
+      prefetchAlternate(targetDate, activeScope, cached?.biz_date || '')
+    }
+    return
+  }
 
   // 新查询开始即隐藏旧结果，避免切换日期失败后继续展示上一日期的汇总和图表。
   dumbbellData.value = null
@@ -210,16 +270,21 @@ const loadData = async () => {
 
   try {
     const res = await getDashboardNetworkWaterDumbbell(props.projectKey, {
-      showDate: props.bizDate,
+      showDate: targetDate,
+      northThreeScope: activeScope,
       signal: requestController.signal,
     })
 
     // 即使请求未响应取消，也只允许最新查询提交结果。
-    if (abortController !== requestController) return
+    if (disposed || abortController !== requestController) return
     if (res?.ok && res.dimensions) {
+      storeDumbbellCache(targetDate, activeScope, res)
       dumbbellData.value = res
       await nextTick()
-      if (abortController === requestController) renderBothCharts()
+      if (!disposed && abortController === requestController) {
+        renderBothCharts()
+        prefetchAlternate(targetDate, activeScope, res?.biz_date || '')
+      }
     } else {
       throw new Error(res?.message || '返回数据格式不符合预期')
     }
@@ -717,7 +782,17 @@ const handleResize = () => {
 }
 
 watch(
-  () => [props.projectKey, props.bizDate],
+  () => props.cacheEpoch,
+  () => {
+    prefetchController?.abort()
+    prefetchController = null
+    dumbbellCache.clear()
+    loadData()
+  },
+)
+
+watch(
+  () => [props.projectKey, props.bizDate, props.northThreeScope],
   () => {
     loadData()
   },
@@ -735,8 +810,12 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   abortController?.abort()
   abortController = null
+  prefetchController?.abort()
+  prefetchController = null
+  dumbbellCache.clear()
   resizeObserver?.disconnect()
   window.removeEventListener('resize', handleResize)
   if (dayChartInstance) {

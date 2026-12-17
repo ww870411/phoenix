@@ -30,7 +30,10 @@ class UnitScopeConfigPayload(BaseModel):
 
     mode: str = Field(..., description="运行模式: normal | stop_report | comparable")
     cutoff_date: Optional[str] = Field(default="", description="截断生效业务日期 YYYY-MM-DD")
-    stop_denom_mode: str = Field(default="max", description="停报模式跨T累计分母原则: max | min | weighted")
+    stop_denom_mode: str = Field(
+        default="end_period",
+        description="停报模式分母规则（已统一按期末面积口径：end_period；保留字段兼容旧配置）",
+    )
 
 
 def _ensure_unit_scope_operator(session: AuthSession) -> None:
@@ -71,16 +74,11 @@ def update_global_unit_scope_config(
         "stop_report": "停报模式",
         "comparable": "可比模式",
     }
-    denom_labels = {
-        "max": "最大分母",
-        "min": "最小分母",
-        "weighted": "按日加权分母",
-    }
     desc = f"切换集团口径运行模式为【{mode_labels.get(updated['mode'], updated['mode'])}】"
     if updated["mode"] != "normal" and updated.get("cutoff_date"):
         desc += f"，生效日期 T={updated['cutoff_date']}"
     if updated["mode"] == "stop_report":
-        desc += f"，跨T分母原则={denom_labels.get(updated['stop_denom_mode'], updated['stop_denom_mode'])}"
+        desc += "（停报模式分母按期末面积：T前8家、T起5家）"
 
     log_session_operation(
         session=session,

@@ -27,10 +27,15 @@ const props = defineProps({
   projectKey: { type: String, required: true }, bizDate: { type: String, required: true },
   phase: { type: String, default: 'daily' },
   comparisonRows: { type: Array, default: () => [] },
+  northThreeScope: { type: String, default: '' },
+  cacheEpoch: { type: Number, default: 0 },
 })
 const emit = defineEmits(['loading'])
 const loading = ref(false), data = ref(null), error = ref('')
-let requestId = 0, controller, disposed = false
+let requestId = 0, controller, prefetchController, disposed = false
+const progressCache = new Map()
+const normalizeScope = scope => (scope === 'exclude' ? 'exclude' : 'include')
+const makeCacheKey = (targetDate, scope) => `${props.projectKey}::${targetDate}::${normalizeScope(scope)}`
 const monthLabel = computed(() => props.bizDate ? `${props.bizDate.slice(0, 4)}年${Number(props.bizDate.slice(5, 7))}月` : '—')
 const isSeason = computed(() => props.phase === 'seasonal')
 const scopeLabel = computed(() => isSeason.value ? `${data.value?.season?.period || '—'}供暖期` : monthLabel.value)
@@ -38,7 +43,7 @@ const scopeLabel = computed(() => isSeason.value ? `${data.value?.season?.period
 const aliases = { 集团汇总: 'Group', 集团: 'Group', 集团全口径: 'Group', 主城区: 'ZhuChengQu', 北海: 'BeiHai', 北海热电: 'BeiHai', 北海热电厂: 'BeiHai', 香海: 'XiangHai', 香海热电: 'XiangHai', 香海热电厂: 'XiangHai', 供热公司: 'GongRe', 金州热电: 'JinZhou', 北方热电: 'BeiFang', 金普热电: 'JinPu', 庄河环海: 'ZhuangHe', 研究院: 'YanJiuYuan' }
 const displayRows = computed(() => {
     const items = (isSeason.value ? data.value?.season?.items : data.value?.items) || []
-    const hiddenNorthThree = data.value?.scope_mode === 'comparable'
+    const hiddenNorthThree = Boolean(data.value?.hide_north_three ?? (data.value?.scope_mode === 'comparable'))
     const northThreeCodes = new Set(['JinZhou', 'BeiFang', 'JinPu'])
     return (props.comparisonRows || [])
       .filter(([name]) => !(hiddenNorthThree && northThreeCodes.has(aliases[name] || name)))
@@ -74,30 +79,81 @@ const completionDetail = row => {
   return `${row.name}：${status}；${scope}截至业务日累计实际 ${number(row.actual_value)} ÷ ${isSeason.value ? '静态全期' : '静态全月'}计划 ${number(row.plan_value)}（吨标煤）`
 }
 
+function prefetchAlternate(targetDate, activeScope) {
+  if (disposed || !targetDate) return
+  const altScope = activeScope === 'exclude' ? 'include' : 'exclude'
+  const altKey = makeCacheKey(targetDate, altScope)
+  if (progressCache.has(altKey)) return
+
+  prefetchController?.abort()
+  const altCtrl = new AbortController()
+  prefetchController = altCtrl
+  fetchMonthlyCoalProgress(props.projectKey, targetDate, {
+    signal: altCtrl.signal,
+    northThreeScope: altScope,
+  })
+    .then(result => {
+      if (disposed || prefetchController !== altCtrl || altCtrl.signal.aborted) return
+      if (result?.ok && result.biz_date === targetDate && Array.isArray(result.items)) {
+        progressCache.set(altKey, result)
+      }
+    })
+    .catch(() => {})
+}
+
 async function load() {
   const id = ++requestId
   controller?.abort()
   controller = new AbortController()
   const signal = controller.signal
-  data.value = null
   error.value = ''
-  if (!props.bizDate) { loading.value = false; emit('loading', false); return }
+  if (!props.bizDate) { data.value = null; loading.value = false; emit('loading', false); return }
+  const targetDate = props.bizDate
+  const activeScope = normalizeScope(props.northThreeScope)
+  const cacheKey = makeCacheKey(targetDate, activeScope)
+  const cached = progressCache.get(cacheKey)
+  if (cached) {
+    data.value = cached
+    loading.value = false
+    emit('loading', false)
+    prefetchAlternate(targetDate, activeScope)
+    return
+  }
+
+  data.value = null
   loading.value = true
   emit('loading', true)
-  const targetDate = props.bizDate
   try {
-    const result = await fetchMonthlyCoalProgress(props.projectKey, targetDate, signal)
+    const result = await fetchMonthlyCoalProgress(props.projectKey, targetDate, {
+      signal,
+      northThreeScope: activeScope,
+    })
     if (disposed || id !== requestId || signal.aborted) return
     if (!result?.ok || result.biz_date !== targetDate || !Array.isArray(result.items)) throw new Error(result?.message || '月度计划数据响应异常')
+    progressCache.set(cacheKey, result)
     data.value = result
+    prefetchAlternate(targetDate, activeScope)
   } catch (err) {
     if (!disposed && id === requestId && err.name !== 'AbortError') error.value = err.message || '月度标煤计划读取失败'
   } finally {
     if (!disposed && id === requestId) { loading.value = false; emit('loading', false) }
   }
 }
-watch(() => [props.projectKey, props.bizDate], load, { immediate: true })
-onBeforeUnmount(() => { disposed = true; requestId++; controller?.abort(); emit('loading', false) })
+watch(() => props.cacheEpoch, () => {
+  prefetchController?.abort()
+  prefetchController = null
+  progressCache.clear()
+  load()
+})
+watch(() => [props.projectKey, props.bizDate, props.northThreeScope], load, { immediate: true })
+onBeforeUnmount(() => {
+  disposed = true
+  requestId++
+  controller?.abort()
+  prefetchController?.abort()
+  progressCache.clear()
+  emit('loading', false)
+})
 </script>
 
 <style scoped>

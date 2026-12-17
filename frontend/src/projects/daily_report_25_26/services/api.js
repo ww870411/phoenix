@@ -2106,10 +2106,29 @@ export async function publishWorkflow(projectKey) {
   return response.json()
 }
 
+function normalizeNorthThreeScopeParam(val) {
+  const clean = typeof val === 'string' ? val.trim() : ''
+  if (
+    clean === 'normal' ||
+    clean === 'stop_report' ||
+    clean === 'comparable' ||
+    clean === 'include' ||
+    clean === 'exclude'
+  ) {
+    return clean
+  }
+  return ''
+}
+
 export async function getDashboardData(projectKey, params = {}) {
   const showDate =
     typeof params.showDate === 'string' ? params.showDate : ''
-  const search = `?show_date=${encodeURIComponent(showDate)}`
+  const northThreeScope = normalizeNorthThreeScopeParam(params.northThreeScope)
+  const searchParams = new URLSearchParams({ show_date: showDate })
+  if (northThreeScope) {
+    searchParams.set('north_three_scope', northThreeScope)
+  }
+  const search = `?${searchParams.toString()}`
   const response = await authAwareFetch(`${projectPath(projectKey)}/dashboard${search}`, {
     headers: attachAuthHeaders(),
     signal: params.signal,
@@ -2146,9 +2165,13 @@ export async function getDashboardTemperatureTrend(projectKey, params = {}) {
 
 export async function getDashboardNetworkWaterDumbbell(projectKey, params = {}) {
   const showDate = typeof params.showDate === 'string' ? params.showDate : (params.show_date || '')
+  const northThreeScope = normalizeNorthThreeScopeParam(params.northThreeScope)
   const search = new URLSearchParams()
   if (showDate) {
     search.set('show_date', showDate)
+  }
+  if (northThreeScope) {
+    search.set('north_three_scope', northThreeScope)
   }
   const queryStr = search.toString() ? `?${search.toString()}` : ''
   const response = await authAwareFetch(`${projectPath(projectKey)}/dashboard/network_water_dumbbell${queryStr}`, {
@@ -4199,8 +4222,16 @@ export async function fetchDynamicPlanCumulativeActuals(projectKey, params, sign
   return response.json()
 }
 
-export async function fetchMonthlyCoalProgress(projectKey, bizDate, signal) {
-  const response = await authAwareFetch(`${projectPath(projectKey)}/dynamic_plan/monthly_coal_progress?biz_date=${encodeURIComponent(bizDate)}`, {
+export async function fetchMonthlyCoalProgress(projectKey, bizDate, signalOrOptions = null) {
+  const isOpts =
+    signalOrOptions && typeof signalOrOptions === 'object' && !('aborted' in signalOrOptions)
+  const signal = isOpts ? signalOrOptions.signal : signalOrOptions
+  const northThreeScope = normalizeNorthThreeScopeParam(isOpts ? signalOrOptions.northThreeScope : '')
+  const search = new URLSearchParams({ biz_date: bizDate })
+  if (northThreeScope) {
+    search.set('north_three_scope', northThreeScope)
+  }
+  const response = await authAwareFetch(`${projectPath(projectKey)}/dynamic_plan/monthly_coal_progress?${search.toString()}`, {
     method: 'GET', headers: attachAuthHeaders(), signal,
   })
   if (!response.ok) throw new Error(await parseErrorDetail(response, '月度标煤计划读取失败'))
@@ -4211,11 +4242,22 @@ export async function fetchCoalPlanComparison({
   projectKey = 'daily_report_25_26',
   bizDate = '',
   company = 'Group',
+  northThreeScope = '',
+  signal = null,
 } = {}) {
-  const url = `${projectPath(projectKey)}/dynamic_plan/coal_plan_comparison?biz_date=${encodeURIComponent(bizDate)}&company=${encodeURIComponent(company)}`
+  const search = new URLSearchParams({
+    biz_date: bizDate,
+    company,
+  })
+  const cleanScope = normalizeNorthThreeScopeParam(northThreeScope)
+  if (cleanScope) {
+    search.set('north_three_scope', cleanScope)
+  }
+  const url = `${projectPath(projectKey)}/dynamic_plan/coal_plan_comparison?${search.toString()}`
   const response = await authAwareFetch(url, {
     method: 'GET',
     headers: attachAuthHeaders(),
+    signal,
   })
   if (!response.ok) {
     const msg = await parseErrorDetail(response, '获取标煤计划对比数据失败')

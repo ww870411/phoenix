@@ -75,12 +75,12 @@ NORTH_THREE_CONSTANT_SHEETS = frozenset(
 )
 
 VALID_UNIT_SCOPE_MODES = ("normal", "stop_report", "comparable")
-VALID_STOP_DENOM_MODES = ("max", "min", "weighted")
+VALID_STOP_DENOM_MODES = ("end_period", "max", "min", "weighted")
 
 DEFAULT_UNIT_SCOPE_CONFIG: Dict[str, Any] = {
     "mode": "normal",
     "cutoff_date": "",
-    "stop_denom_mode": "max",
+    "stop_denom_mode": "end_period",
     "updated_at": None,
     "updated_by": None,
 }
@@ -107,9 +107,9 @@ def get_unit_scope_config(project_key: str = DEFAULT_PROJECT_KEY) -> Dict[str, A
     if mode not in VALID_UNIT_SCOPE_MODES:
         mode = "normal"
 
-    denom_mode = str(raw.get("stop_denom_mode") or "max").strip()
+    denom_mode = str(raw.get("stop_denom_mode") or "end_period").strip()
     if denom_mode not in VALID_STOP_DENOM_MODES:
-        denom_mode = "max"
+        denom_mode = "end_period"
 
     cutoff_dt = _parse_optional_date(raw.get("cutoff_date"))
     cutoff_str = cutoff_dt.isoformat() if cutoff_dt else ""
@@ -129,7 +129,7 @@ def get_unit_scope_config(project_key: str = DEFAULT_PROJECT_KEY) -> Dict[str, A
 def save_unit_scope_config(
     mode: str,
     cutoff_date: Optional[str] = None,
-    stop_denom_mode: str = "max",
+    stop_denom_mode: str = "end_period",
     *,
     project_key: str = DEFAULT_PROJECT_KEY,
     updated_by: Optional[str] = None,
@@ -139,9 +139,9 @@ def save_unit_scope_config(
     if clean_mode not in VALID_UNIT_SCOPE_MODES:
         raise ValueError(f"无效的口径模式: {mode}，仅支持 normal / stop_report / comparable")
 
-    clean_denom = str(stop_denom_mode or "max").strip()
+    clean_denom = str(stop_denom_mode or "end_period").strip()
     if clean_denom not in VALID_STOP_DENOM_MODES:
-        raise ValueError(f"无效的分母模式: {stop_denom_mode}，仅支持 max / min / weighted")
+        clean_denom = "end_period"
 
     clean_cutoff = str(cutoff_date or "").strip()
     parsed_cutoff: Optional[date] = None
@@ -203,7 +203,16 @@ class UnitScopePolicy:
 
     @property
     def hide_north_three_in_display(self) -> bool:
-        """可比模式下各展示与分析位置不再显示北部三家单位名字。"""
+        """可比模式（不含北部三家单位）下全时段隐藏北部三家单位图形与名称；停报模式始终保留展示（>=T本期按0计）。"""
+        return self.effective_mode == "comparable"
+
+    def should_hide_north_three(self, anchor_date: Optional[date] = None) -> bool:
+        """
+        判定指定业务日展示视图中是否应隐藏北部三家单位：
+        - 可比模式（不含北部三家单位）：全时段隐藏；
+        - 停报模式与正常模式（含北部三家单位）：始终保留展示三家图形与名称（停报模式 >=T 新增数据及暖收入按0计）。
+        """
+        _ = anchor_date
         return self.effective_mode == "comparable"
 
     def should_mask_raw_row(self, company: str, target_date: Optional[date]) -> bool:
@@ -295,34 +304,21 @@ class UnitScopePolicy:
         is_peer: bool = False,
     ) -> float:
         """
-        根据模式与窗口边界计算集团全口径供暖收费面积分母：
+        根据模式与窗口期末日期计算集团全口径供暖收费面积分母（停报模式统一以期末面积为准）：
         - normal / 停报模式同期：8 家总面积；
         - comparable：无论本期或同期一律 5 家总面积；
         - stop_report 本期：
-          * 全在 < T：8 家；
-          * 全在 >= T（含 >= T 的单日窗口）：5 家；
-          * 跨 T 多日累计：按 stop_denom_mode（max / min / weighted）计算。
+          * 统计期末 end_date < T：8 家；
+          * 统计期末 end_date >= T（含当日与跨 T 累计）：5 家。
         """
         if self.effective_mode == "comparable":
             return area_5
         if self.effective_mode == "normal" or is_peer:
             return area_8
-        if self.cutoff_date is None or start_date is None or end_date is None:
+        if self.cutoff_date is None or end_date is None:
             return area_8
-        if end_date < self.cutoff_date:
-            return area_8
-        if start_date >= self.cutoff_date:
+        if end_date >= self.cutoff_date:
             return area_5
-
-        # 跨 T 日窗口：start_date < T <= end_date
-        if self.stop_denom_mode == "min":
-            return area_5
-        if self.stop_denom_mode == "weighted":
-            days_before = (self.cutoff_date - start_date).days
-            days_after = (end_date - self.cutoff_date).days + 1
-            total_days = days_before + days_after
-            if total_days > 0:
-                return (days_before * area_8 + days_after * area_5) / total_days
         return area_8
 
     def should_use_retained_coal_plan_sum(self, month_start: date) -> bool:
@@ -339,6 +335,26 @@ class UnitScopePolicy:
         return False
 
 
+def normalize_north_three_scope(value: Optional[str]) -> Optional[str]:
+    """规范化局部覆盖参数：支持三态 ('normal'/'stop_report'/'comparable') 及兼容二态 ('include'/'exclude')。"""
+    clean = str(value or "").strip().lower()
+    if clean in ("normal", "stop_report", "comparable", "include", "exclude"):
+        return clean
+    return None
+
+
+def default_north_three_scope_for_mode(mode: Optional[str]) -> str:
+    """根据全局三态模式计算数据看板/数据分析默认二态选项（正常/停报->include，可比->exclude）。"""
+    clean = str(mode or "").strip().lower()
+    return "exclude" if clean == "comparable" else "include"
+
+
+def build_scope_signature(policy: UnitScopePolicy) -> str:
+    """生成用于看板服务端缓存隔离的策略指纹（停报模式分母已统一按期末面积计算）。"""
+    cutoff_str = policy.cutoff_date.isoformat() if policy.cutoff_date else ""
+    return f"{policy.global_mode}|{policy.effective_mode}|{cutoff_str}|end_period"
+
+
 def resolve_scope_policy(
     project_key: str = DEFAULT_PROJECT_KEY,
     *,
@@ -346,20 +362,27 @@ def resolve_scope_policy(
 ) -> UnitScopePolicy:
     """
     解析生效中的口径策略。
-    north_three_scope 支持 'include' / 'exclude'（用于数据分析页局部覆盖）。
+    north_three_scope 支持三态 ('normal' / 'stop_report' / 'comparable') 及兼容二态 ('include' / 'exclude')。
     """
     cfg = get_unit_scope_config(project_key)
     global_mode = cfg["mode"]
     cutoff_date = _parse_optional_date(cfg.get("cutoff_date"))
     denom_mode = cfg["stop_denom_mode"]
 
+    normalized_scope = normalize_north_three_scope(north_three_scope)
     effective_mode = global_mode
-    if north_three_scope == "exclude":
+    if normalized_scope == "normal":
+        effective_mode = "normal"
+    elif normalized_scope == "stop_report":
+        effective_mode = "stop_report" if cutoff_date is not None else "normal"
+    elif normalized_scope == "comparable":
         effective_mode = "comparable"
-    elif north_three_scope == "include":
-        # 若全局为可比模式，局部切回“含北部三家单位”时，在 >= T 日期仍按 T 日截断（等同停报模式）
+    elif normalized_scope == "exclude":
+        effective_mode = "comparable"
+    elif normalized_scope == "include":
+        # 全局为可比模式时切回 include 等同停报模式（无 cutoff_date 时退回 normal）；全局为 normal/stop_report 时保持全局模式
         if global_mode == "comparable":
-            effective_mode = "stop_report"
+            effective_mode = "stop_report" if cutoff_date is not None else "normal"
 
     return UnitScopePolicy(
         global_mode=global_mode,

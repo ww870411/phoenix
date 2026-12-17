@@ -957,7 +957,7 @@
                     <input v-model="unitScopeForm.mode" type="radio" value="stop_report" />
                     <div class="unit-scope-option-body">
                       <div class="unit-scope-option-title">🟡 停报模式（自 T 日起停报）</div>
-                      <p class="unit-scope-option-desc">各处保留三家单位名称。&lt; T 按真实历史展示；≥ T 起自动截断，三家本期值按 0 计（即使误填也不计入、不再算暖收入），去年同期保留 8 家。</p>
+                      <p class="unit-scope-option-desc">各处始终保留三家单位图形与名称。&lt; T 按真实历史展示；≥ T 起自动截断，三家本期值及暖收入按 0 计（即使误填也不计入），集团累计分子保留 &lt; T 历史（分母按期末面积），去年同期保留 8 家。</p>
                     </div>
                   </label>
 
@@ -981,22 +981,12 @@
                   </label>
 
                   <div v-if="unitScopeForm.mode === 'stop_report'" class="field">
-                    <span class="field-title">📐 跨 T 日累计单耗分母原则</span>
-                    <div class="denom-radio-group">
-                      <label class="denom-radio-item">
-                        <input v-model="unitScopeForm.stop_denom_mode" type="radio" value="max" />
-                        <span>最大分母（默认，8 家面积）</span>
-                      </label>
-                      <label class="denom-radio-item">
-                        <input v-model="unitScopeForm.stop_denom_mode" type="radio" value="min" />
-                        <span>最小分母（5 家面积）</span>
-                      </label>
-                      <label class="denom-radio-item">
-                        <input v-model="unitScopeForm.stop_denom_mode" type="radio" value="weighted" />
-                        <span>按日加权分母（T 前按 8 家、T 起按 5 家加权）</span>
-                      </label>
+                    <span class="field-title">📐 供暖面积分母规则（按期末面积口径）</span>
+                    <div class="season-safety-notice" style="margin-top: 4px; padding: 10px 12px;">
+                      <small class="field-help" style="display: block; margin: 0;">
+                        已统一按查询窗口<strong>期末面积</strong>计算：期末业务日期 &lt; T 使用 8 家面积，期末业务日期 ≥ T 使用留存 5 家面积；去年同期保持 8 家面积。
+                      </small>
                     </div>
-                    <small class="field-help">仅看 ≥ T 的单日单耗固定使用 5 家面积；去年同期保持 8 家面积。</small>
                   </div>
                 </div>
               </div>
@@ -1004,7 +994,7 @@
               <div class="season-safety-notice">
                 <div class="safety-title">🛡️ 运行机制与注意事项</div>
                 <ul class="safety-list">
-                  <li><strong>零数据库改动：</strong> 所有历史数据 100% 保留；切换为「停报模式」或「可比模式」后，在「数据查询与分析」页面会自动出现局部开关以供灵活对比。</li>
+                  <li><strong>零数据库改动：</strong> 所有历史数据 100% 保留；切换为「停报模式」或「可比模式」后，在「数据查询与分析」与「数据看板」页面会按全局默认设定并自动提供「含/不含北部三家单位」对比开关。</li>
                   <li><strong>12 月及跨期标煤计划：</strong> 停报模式下，跨 T 月份（如 12 月）仍沿用原 8 家集团月计划，纯 ≥ T 整月（如 1 月起）自动改用留存 5 家计划相加；可比模式下全期均改用留存 5 家计划相加。</li>
                   <li><strong>切换后手动清缓存：</strong> 保存模式或修改日期 T 后，请前往看板缓存管理手动清除旧缓存，以确保数据看板读取最新口径结果。</li>
                 </ul>
@@ -1617,7 +1607,7 @@ const autoAlignBizDate = ref(true)
 const unitScopeForm = ref({
   mode: 'normal',
   cutoff_date: '',
-  stop_denom_mode: 'max',
+  stop_denom_mode: 'end_period',
 })
 const savingUnitScope = ref(false)
 const unitScopeTip = ref(null)
@@ -1829,7 +1819,7 @@ async function loadUnitScopeConfig() {
       unitScopeForm.value = {
         mode: data.mode || 'normal',
         cutoff_date: data.cutoff_date || '',
-        stop_denom_mode: data.stop_denom_mode || 'max',
+        stop_denom_mode: data.stop_denom_mode || 'end_period',
       }
     }
   } catch (err) {
@@ -1848,12 +1838,12 @@ async function saveUnitScope() {
     const res = await saveUnitScopeConfig(projectKey, {
       mode: unitScopeForm.value.mode,
       cutoff_date: unitScopeForm.value.cutoff_date || '',
-      stop_denom_mode: unitScopeForm.value.stop_denom_mode || 'max',
+      stop_denom_mode: 'end_period',
     })
     unitScopeForm.value = {
       mode: res.mode || 'normal',
       cutoff_date: res.cutoff_date || '',
-      stop_denom_mode: res.stop_denom_mode || 'max',
+      stop_denom_mode: res.stop_denom_mode || 'end_period',
     }
     unitScopeTip.value = {
       type: 'success',

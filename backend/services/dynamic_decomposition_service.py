@@ -155,6 +155,8 @@ def get_dynamic_daily_decomposition(
     company: str,
     year_month: str,
     session,
+    *,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     获取指定单位在指定计划月份的动态日分解计划与气温分布。
@@ -187,7 +189,7 @@ def get_dynamic_daily_decomposition(
 
     # 解析月份整数，如 '2026-11' -> 11
     from backend.services.heating_metrics.unit_scope import resolve_scope_policy
-    policy = resolve_scope_policy()
+    policy = resolve_scope_policy(north_three_scope=north_three_scope)
     month_int = int(year_month.split("-")[1])
     is_rollup = company in ROLLUP_HIERARCHY
     sub_companies = ROLLUP_HIERARCHY.get(company, [])
@@ -488,6 +490,8 @@ def get_coal_plan_comparison(
     company: str,
     biz_date_str: str,
     session,
+    *,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     专门计算指定口径在指定业务日期的标煤耗量动态分解计划对比数据。
@@ -584,7 +588,7 @@ def get_coal_plan_comparison(
 
     # 查询全供暖期各月 plan_and_real_month_data 标煤耗量计划
     from backend.services.heating_metrics.unit_scope import resolve_scope_policy
-    policy = resolve_scope_policy()
+    policy = resolve_scope_policy(north_three_scope=north_three_scope)
     stmt = text("""
         SELECT period, value
         FROM paln_and_real_month_data
@@ -655,7 +659,12 @@ def get_coal_plan_comparison(
     season_total_plan = sum(month_plan_map.get(m, 0.0) for m in heating_season_months)
 
     # 2. 计算当日动态分解计划
-    daily_res = get_dynamic_daily_decomposition(company=company, year_month=target_ym, session=session)
+    daily_res = get_dynamic_daily_decomposition(
+        company=company,
+        year_month=target_ym,
+        session=session,
+        north_three_scope=north_three_scope,
+    )
     has_full_month_temp = daily_res.get("has_full_month", False)
 
     # 核心铁律：动态分解计划以全月气温齐备、成功开展度日分解为绝对前提！

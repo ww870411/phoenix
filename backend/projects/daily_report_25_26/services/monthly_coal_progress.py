@@ -142,7 +142,18 @@ def build_monthly_coal_progress(
                         'completion_percent': float(ratio) if ratio is not None else None,
                         'remaining_value': float(remaining) if remaining is not None else None,
                         'status': status, 'reported_days': days, 'expected_days': unit_expected})
-    return {'ok': True, 'biz_date': biz_date, 'month': biz_date[:7], 'unit': '吨标煤', 'scope_mode': policy.mode, 'items': results}
+    hide_north_three = policy.should_hide_north_three(anchor)
+    if hide_north_three:
+        results = [r for r in results if not policy.is_north_three(r['company'])]
+    return {
+        'ok': True,
+        'biz_date': biz_date,
+        'month': biz_date[:7],
+        'unit': '吨标煤',
+        'scope_mode': policy.mode,
+        'hide_north_three': hide_north_three,
+        'items': results,
+    }
 
 
 def _coal_actual_scope_sql(policy):

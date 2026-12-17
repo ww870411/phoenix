@@ -131,9 +131,9 @@ def map_columns_to_frames(columns: List[str]) -> Dict[int, str]:
 # ------------------------
 # 数据预取：指标与常量
 # ------------------------
-def _fetch_metrics_from_view(session: Session, table: str, company: str, biz_date: Optional[str] = None) -> Dict[str, Dict[str, Decimal]]:
+def _fetch_metrics_from_view(session: Session, table: str, company: str, biz_date: Optional[str] = None, *, north_three_scope: Optional[str] = None) -> Dict[str, Dict[str, Decimal]]:
     """使用统一日期引擎取数；失败直接报告，禁止回退固定旧供暖期的 SQL 视图。"""
-    return _fetch_metrics_from_view_batch(session, table, [company], biz_date).get(company, {})
+    return _fetch_metrics_from_view_batch(session, table, [company], biz_date, north_three_scope=north_three_scope).get(company, {})
 
 
 def _fetch_constants_for_table(session: Session, table_name: str, company: str) -> Dict[str, Dict[str, Decimal]]:
@@ -1597,6 +1597,7 @@ def _fetch_metrics_from_view_batch(
     table: str,
     companies: List[str],
     biz_date: Optional[str] = None,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, Dict[str, Dict[str, Decimal]]]:
     """批量读取统一引擎结果，空结果仍是有效结果，异常不切换旧视图。"""
     from backend.services.heating_metrics.daily_engine import DailyDashboardEngine
@@ -1604,7 +1605,7 @@ def _fetch_metrics_from_view_batch(
     normalized = list(dict.fromkeys(str(c).strip() for c in companies or [] if str(c or "").strip()))
     if not normalized:
         return {}
-    engine = DailyDashboardEngine(session)
+    engine = DailyDashboardEngine(session, north_three_scope=north_three_scope)
     records = engine.compute_groups(biz_date) if table == "groups" else engine.compute_sum_basic_data(biz_date)
     out = {company: {} for company in normalized}
     for row in records:

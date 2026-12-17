@@ -19,6 +19,13 @@ from backend.services import dashboard_cache
 from backend.services.auth_manager import EAST_8, AuthSession, get_current_session, get_current_session_optional
 from backend.services.dashboard_cache_job import cache_publish_job_manager
 from backend.services.dashboard_expression import evaluate_dashboard, load_default_push_date, normalize_show_date
+from backend.services.heating_metrics.unit_scope import (
+    build_scope_signature,
+    default_north_three_scope_for_mode,
+    get_unit_scope_config,
+    normalize_north_three_scope,
+    resolve_scope_policy,
+)
 from backend.services.ensemble_weather_service import (
     EnsembleWeatherError,
     load_ensemble_weather_import_config,
@@ -139,18 +146,42 @@ def get_dashboard_data(
         default="",
         description="展示日期，格式为 YYYY-MM-DD；留空时返回默认配置",
     ),
+    north_three_scope: str = Query(
+        default="",
+        description="北部三家口径覆盖：include（含北部三家：继承正常/停报）| exclude（不含北部三家：可比模式）；兼容 normal / stop_report / comparable；留空继承全局配置",
+    ),
 ):
-    # 默认展示日也按真实日期命中手动生成的缓存。
+    # 默认展示日也按真实日期命中手动生成的缓存；口径变更或与全局默认口径不一致时自动实时重算。
     show_date = normalize_show_date(show_date) or load_default_push_date(PROJECT_KEY)
+    global_cfg = get_unit_scope_config(PROJECT_KEY)
+    default_scope = default_north_three_scope_for_mode(global_cfg.get("mode"))
+    normalized_scope = normalize_north_three_scope(north_three_scope)
+    effective_scope = normalized_scope or default_scope
+    policy = resolve_scope_policy(PROJECT_KEY, north_three_scope=normalized_scope)
+    expected_scope_sig = build_scope_signature(policy)
+
     cache_key = dashboard_cache.resolve_cache_key(show_date)
     cached_payload, cache_status = dashboard_cache.get_cached_payload(PROJECT_KEY, cache_key)
-    if cached_payload is not None:
-        return _attach_cache_metadata(cached_payload, cache_status, cache_hit=True, cache_key=cache_key)
+    allow_cache_hit = (
+        cached_payload is not None
+        and effective_scope == default_scope
+        and cached_payload.get("unit_scope_signature") == expected_scope_sig
+    )
+    if allow_cache_hit:
+        enriched = _attach_cache_metadata(cached_payload, cache_status, cache_hit=True, cache_key=cache_key)
+        enriched["unit_scope"] = global_cfg
+        enriched["default_north_three_scope"] = default_scope
+        enriched["north_three_scope"] = effective_scope
+        return enriched
 
-    result = evaluate_dashboard(PROJECT_KEY, show_date=show_date)
+    result = evaluate_dashboard(PROJECT_KEY, show_date=show_date, north_three_scope=normalized_scope)
     payload = _build_dashboard_payload(result)
     # 查询不写缓存，避免已清除的日期因查看看板而重新生成。
-    return _attach_cache_metadata(payload, cache_status, cache_hit=False, cache_key=cache_key)
+    enriched = _attach_cache_metadata(payload, cache_status, cache_hit=False, cache_key=cache_key)
+    enriched["unit_scope"] = global_cfg
+    enriched["default_north_three_scope"] = default_scope
+    enriched["north_three_scope"] = effective_scope
+    return enriched
 
 
 @public_router.get(
@@ -265,11 +296,19 @@ def get_dashboard_network_water_dumbbell(
         default="",
         description="展示日期，格式为 YYYY-MM-DD；留空时自动回退至全局基准日期",
     ),
+    north_three_scope: str = Query(
+        default="",
+        description="北部三家口径覆盖：include / exclude；留空继承全局配置",
+    ),
 ):
     from backend.projects.daily_report_25_26.services.network_water_service import (
         get_network_water_dumbbell,
     )
-    return get_network_water_dumbbell(PROJECT_KEY, show_date=show_date)
+    return get_network_water_dumbbell(
+        PROJECT_KEY,
+        show_date=show_date,
+        north_three_scope=normalize_north_three_scope(north_three_scope),
+    )
 
 
 @public_router.get(

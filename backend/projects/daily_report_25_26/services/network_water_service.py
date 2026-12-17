@@ -85,6 +85,8 @@ WATER_ENTITIES = [
 def get_network_water_dumbbell(
     project_key: str = "daily_report_25_26",
     show_date: Optional[str] = None,
+    *,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, Any]:
     """计算各单位热网耗水量哑铃图数据集（包含当日、本月累计、供暖期累计三大维度及全网汇总）。"""
     target_date_str = (show_date or "").strip()
@@ -93,16 +95,17 @@ def get_network_water_dumbbell(
 
     biz_date = parse_date(target_date_str)
     windows = get_season_windows(biz_date)
-    policy = resolve_scope_policy(project_key)
+    policy = resolve_scope_policy(project_key, north_three_scope=north_three_scope)
+    hide_north_three = policy.should_hide_north_three(biz_date)
     visible_entities = [
         e for e in WATER_ENTITIES
-        if not (policy.hide_north_three_in_display and policy.is_north_three(e["company"]))
+        if not (hide_north_three and policy.is_north_three(e["company"]))
     ]
 
     session = SessionLocal()
     try:
-        all_sheets = [e["sheet"] for e in visible_entities]
-        all_items = list({itm for e in visible_entities for itm in e["items"]})
+        all_sheets = [e["sheet"] for e in WATER_ENTITIES]
+        all_items = list({itm for e in WATER_ENTITIES for itm in e["items"]})
 
         def _query_period_sum(start_d: datetime.date, end_d: datetime.date) -> Dict[str, float]:
             query = session.query(
@@ -136,7 +139,7 @@ def get_network_water_dumbbell(
                     mapping[(comp, sheet, itm)] = 0.0
 
             result: Dict[str, float] = {}
-            for ent in visible_entities:
+            for ent in WATER_ENTITIES:
                 total = sum(mapping.get((ent["company"], ent["sheet"], itm), 0.0) for itm in ent["items"])
                 result[ent["key"]] = round(total, 1)
             return result
@@ -176,8 +179,8 @@ def get_network_water_dumbbell(
                     "diff_rate": diff_rate,
                 })
 
-            tot_c = round(sum(i["current"] for i in items), 1)
-            tot_p = round(sum(i["peer"] for i in items), 1)
+            tot_c = round(sum(curr_map.get(ent["key"], 0.0) for ent in WATER_ENTITIES), 1)
+            tot_p = round(sum(peer_map.get(ent["key"], 0.0) for ent in WATER_ENTITIES), 1)
             tot_diff = round(tot_c - tot_p, 1)
             tot_rate = round((tot_diff / tot_p * 100), 1) if tot_p > 0 else 0.0
 

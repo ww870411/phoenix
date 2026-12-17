@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-14T08:16:10.278282+00:00",
+  "updated_at": "2026-12-17T11:48:12.459684+00:00",
   "biz_date": {
-    "set_biz_date": "2026-12-13"
+    "set_biz_date": "2026-12-16"
   },
   "season": {
     "active_period": "26-27",
@@ -66,9 +66,9 @@
   },
   "unit_scope": {
     "mode": "comparable",
-    "cutoff_date": "2026-12-12",
-    "stop_denom_mode": "weighted",
-    "updated_at": "2026-12-14T16:16:10.268179+08:00",
+    "cutoff_date": "2026-12-17",
+    "stop_denom_mode": "end_period",
+    "updated_at": "2026-12-17T19:48:12.444526+08:00",
     "updated_by": "ww870411"
   }
 }

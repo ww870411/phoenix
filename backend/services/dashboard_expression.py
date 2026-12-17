@@ -34,7 +34,12 @@ from backend.services.project_data_paths import (
     resolve_global_date_path,
     resolve_project_config_path,
 )
-from backend.services.heating_metrics.unit_scope import NORTH_THREE_SET, resolve_scope_policy
+from backend.services.heating_metrics.unit_scope import (
+    NORTH_THREE_SET,
+    build_scope_signature,
+    normalize_north_three_scope,
+    resolve_scope_policy,
+)
 
 
 NORTH_THREE_DISPLAY_NAMES = {"金州热电", "北方热电", "金普热电", "金州", "北方", "金普", "金州热电厂", "北方热电厂", "金普热电厂"}
@@ -104,6 +109,7 @@ class DashboardResult:
     source: str
     data: Dict[str, Any]
     temperature_revision: str = ""
+    unit_scope_signature: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -114,6 +120,7 @@ class DashboardResult:
             "source": self.source,
             "calculation_signature": get_calculation_signature(self.project_key),
             "temperature_revision": self.temperature_revision,
+            "unit_scope_signature": self.unit_scope_signature,
             "data": self.data,
         }
 
@@ -622,6 +629,7 @@ def evaluate_dashboard(
     on_progress: Optional[Callable[[str], None]] = None,
     shared_metrics_cache: Optional[Dict[str, Dict[str, Any]]] = None,
     only_section_indexes: Optional[Iterable[str]] = None,
+    north_three_scope: Optional[str] = None,
 ) -> DashboardResult:
     """核心入口：组装数据看板结果。目前直接返回配置，后续可在此进行数据库查询。"""
     from backend.services.dashboard_cache import get_temperature_revision
@@ -671,17 +679,28 @@ def evaluate_dashboard(
         if on_progress and msg:
             on_progress(msg)
 
+    normalized_scope = normalize_north_three_scope(north_three_scope)
+    policy = resolve_scope_policy(project_key, north_three_scope=normalized_scope)
+    scope_cache_tag = normalized_scope or "default"
+    unit_scope_signature = build_scope_signature(policy)
+
     metrics_cache: Dict[str, Dict[str, Any]] = (
         shared_metrics_cache if isinstance(shared_metrics_cache, dict) else {}
     )
 
     def _get_metrics(session, table: str, company: str, date_str: str) -> Dict[str, Any]:
-        key = f"{table}:{company}:{date_str}"
+        key = f"{table}:{company}:{date_str}:{scope_cache_tag}"
         if key in metrics_cache:
             return metrics_cache[key]
         source_cn = "分组数据" if "group" in table.lower() else "基础数据"
         _tick(f"正在加载：{company} {source_cn}...")
-        fetched = _fetch_metrics_from_view(session, table, company, date_str)
+        fetched = _fetch_metrics_from_view(
+            session,
+            table,
+            company,
+            date_str,
+            north_three_scope=normalized_scope,
+        )
         metrics_cache[key] = fetched
         return fetched
 
@@ -772,7 +791,7 @@ def evaluate_dashboard(
                 inventory_date = date.fromisoformat(push_date)
             except ValueError:
                 inventory_date = date.today()
-            _fill_coal_inventory(session, coal_detail_section, inventory_date, scope_policy=resolve_scope_policy(project_key))
+            _fill_coal_inventory(session, coal_detail_section, inventory_date, scope_policy=policy)
 
         if _should_run("8"):
             _tick("正在计算：分中心单耗...")
@@ -809,6 +828,7 @@ def evaluate_dashboard(
                 metrics_cache,
                 _tick,
                 project_key=project_key,
+                north_three_scope=normalized_scope,
             )
 
         if _should_run("11"):
@@ -817,8 +837,11 @@ def evaluate_dashboard(
         if _should_run("11") and isinstance(device_status_section, dict):
             _fill_device_status_section(session, device_status_section, push_date, company_cn_to_code, item_cn_to_item, _get_metrics)
 
-    policy = resolve_scope_policy(project_key)
-    if policy.hide_north_three_in_display:
+    try:
+        push_dt_val = date.fromisoformat(push_date)
+    except ValueError:
+        push_dt_val = None
+    if policy.should_hide_north_three(push_dt_val):
         _strip_north_three_from_dashboard(data)
 
     if selected_section_indexes:
@@ -839,6 +862,7 @@ def evaluate_dashboard(
         source=source,
         data=data,
         temperature_revision=temperature_revision,
+        unit_scope_signature=unit_scope_signature,
     )
 
 def _fill_coal_inventory(
@@ -1060,11 +1084,14 @@ def _build_group_metric_cache(
     dates: Sequence[date],
     shared_cache: Optional[Dict[str, Dict[str, Any]]] = None,
     tick_callback: Optional[Callable[[str], None]] = None,
+    *,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, Dict[str, Any]]:
     ordered_dates: List[str] = []
     seen_dates: set[str] = set()
     cache: Dict[str, Dict[str, Any]] = {}
     shared_bucket = shared_cache if isinstance(shared_cache, dict) else {}
+    scope_cache_tag = normalize_north_three_scope(north_three_scope) or "default"
 
     for dt in dates:
         iso_key = dt.isoformat()
@@ -1073,7 +1100,7 @@ def _build_group_metric_cache(
         seen_dates.add(iso_key)
         ordered_dates.append(iso_key)
 
-        shared_key = f"groups:Group:{iso_key}"
+        shared_key = f"groups:Group:{iso_key}:{scope_cache_tag}"
         if shared_key in shared_bucket:
             cache[iso_key] = shared_bucket[shared_key]
 
@@ -1084,7 +1111,13 @@ def _build_group_metric_cache(
 
         def _fetch_one(date_str: str) -> Tuple[str, Dict[str, Any]]:
             with SessionLocal() as scoped_session:
-                fetched = _fetch_metrics_from_view(scoped_session, "groups", "Group", date_str)
+                fetched = _fetch_metrics_from_view(
+                    scoped_session,
+                    "groups",
+                    "Group",
+                    date_str,
+                    north_three_scope=north_three_scope,
+                )
             return date_str, fetched
 
         max_workers = min(4, len(pending_dates))
@@ -1092,14 +1125,14 @@ def _build_group_metric_cache(
             for iso_key in pending_dates:
                 date_str, fetched = _fetch_one(iso_key)
                 cache[date_str] = fetched
-                shared_bucket[f"groups:Group:{date_str}"] = fetched
+                shared_bucket[f"groups:Group:{date_str}:{scope_cache_tag}"] = fetched
         else:
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 future_map = {executor.submit(_fetch_one, iso_key): iso_key for iso_key in pending_dates}
                 for future in as_completed(future_map):
                     date_str, fetched = future.result()
                     cache[date_str] = fetched
-                    shared_bucket[f"groups:Group:{date_str}"] = fetched
+                    shared_bucket[f"groups:Group:{date_str}:{scope_cache_tag}"] = fetched
 
         if tick_callback:
             tick_callback(f"趋势数据装载完成（{len(pending_dates)} 天）")
@@ -1222,6 +1255,7 @@ def _fill_daily_trend_section(
     tick_callback: Optional[Callable[[str], None]] = None,
     *,
     project_key: str = DEFAULT_PROJECT_KEY,
+    north_three_scope: Optional[str] = None,
 ) -> None:
     """填充“10.每日对比趋势”板块的时间序列数据。"""
     if not isinstance(section, dict):
@@ -1297,7 +1331,7 @@ def _fill_daily_trend_section(
 
     fallback_group_codes = set(required_group_codes)
     if combined_group_dates:
-        policy = resolve_scope_policy(project_key)
+        policy = resolve_scope_policy(project_key, north_three_scope=north_three_scope)
         for item_code in list(required_group_codes):
             direct_series = _fetch_fast_group_daily_metric_map(
                 session, item_code, combined_group_dates, scope_policy=policy
@@ -1312,6 +1346,7 @@ def _fill_daily_trend_section(
             fallback_group_dates,
             shared_cache=shared_metrics_cache,
             tick_callback=tick_callback,
+            north_three_scope=north_three_scope,
         )
         if fallback_group_dates
         else {}
