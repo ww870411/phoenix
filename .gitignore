@@ -28,3 +28,7 @@ frontend/dist/
 # Coverage & reports
 coverage/
 
+# Database runtime data & backups
+db_data/
+backend_data/shared/db_backup/
+
