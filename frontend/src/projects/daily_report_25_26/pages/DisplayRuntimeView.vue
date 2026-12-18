@@ -1124,6 +1124,27 @@ function trimExportWorksheet(worksheet, lastRow) {
   }
 }
 
+// 裁掉模板右侧多余列（如可比模式过滤北部三家后交叉表列数减少），同步裁剪列宽与合并区域。
+function trimExportWorksheetColumns(worksheet, lastCol) {
+  if (!Number.isInteger(lastCol) || lastCol <= 0) return
+  const range = XLSX.utils.decode_range(worksheet['!ref'] || 'A1:A1')
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    for (let c = lastCol; c <= range.e.c; c++) {
+      delete worksheet[XLSX.utils.encode_cell({ r, c })]
+    }
+  }
+  range.e.c = Math.min(range.e.c, lastCol - 1)
+  worksheet['!ref'] = XLSX.utils.encode_range(range)
+  if (Array.isArray(worksheet['!cols'])) {
+    worksheet['!cols'] = worksheet['!cols'].slice(0, lastCol)
+  }
+  if (Array.isArray(worksheet['!merges'])) {
+    worksheet['!merges'] = worksheet['!merges']
+      .filter(merge => merge.s.c < lastCol)
+      .map(merge => ({ ...merge, e: { ...merge.e, c: Math.min(merge.e.c, lastCol - 1) } }))
+  }
+}
+
 // 供暖期与页面一样采用本次求值返回的列名，保留模板原有表头样式。
 function syncExportSeasonHeaders(worksheet, columns, headerColumns) {
   for (const column of headerColumns) {
@@ -1156,15 +1177,167 @@ function syncExportRowLabels(worksheet, rows, startRow, labelColumns, lastRow) {
   })
 }
 
+// 按实际写入的分组列（如第 0 列「经营单位」）重建纵向合并单元格，避免可比模式下残留旧单位合并区。
+function syncExportGroupedColumnMerges(worksheet, rows, startRow, colIndex, lastRow) {
+  const startR = startRow - 1
+  const existingMerges = Array.isArray(worksheet['!merges']) ? worksheet['!merges'] : []
+  const keptMerges = existingMerges.filter(
+    merge => !(merge.s.c <= colIndex && merge.e.c >= colIndex && merge.e.r >= startR)
+  )
+
+  const newMerges = []
+  let groupStart = -1
+  let groupLabel = ''
+
+  const flushGroup = (endR) => {
+    if (groupStart < 0 || endR < groupStart) return
+    for (let r = groupStart + 1; r <= endR; r++) {
+      const addr = XLSX.utils.encode_cell({ r, c: colIndex })
+      const cell = worksheet[addr] || { t: 's', v: '' }
+      cell.t = 's'
+      cell.v = ''
+      delete cell.w
+      worksheet[addr] = cell
+    }
+    if (endR > groupStart) {
+      newMerges.push({ s: { r: groupStart, c: colIndex }, e: { r: endR, c: colIndex } })
+    }
+  }
+
+  rows.forEach((row, idx) => {
+    const r = startR + idx
+    if (r >= lastRow) return
+    const val = String(row?.[colIndex] ?? '').trim()
+    if (!val) {
+      flushGroup(r - 1)
+      groupStart = -1
+      groupLabel = ''
+      return
+    }
+    if (groupStart >= 0 && val === groupLabel) {
+      return
+    }
+    flushGroup(r - 1)
+    groupStart = r
+    groupLabel = val
+  })
+  const maxRowIndex = Math.min(lastRow - 1, startR + rows.length - 1)
+  flushGroup(maxRowIndex)
+
+  worksheet['!merges'] = [...keptMerges, ...newMerges]
+}
+
+// 同步交叉表（如分析简报）的动态列数、两级表头与单位分组横向合并，适配可比模式剔除北部三家后的列结构。
+function syncExportCrosstabHeaders(worksheet, res, { titleRow = 0, headerStartRow = 1, headerEndRow = 2 } = {}) {
+  const columns = Array.isArray(res?.columns) ? res.columns : []
+  const colCount = columns.length
+  if (colCount <= 0) return
+
+  trimExportWorksheetColumns(worksheet, colCount)
+
+  const columnHeaders = Array.isArray(res?.column_headers) ? res.column_headers : []
+  const headerLevelCount = Math.min(columnHeaders.length, headerEndRow - headerStartRow + 1)
+  for (let lvl = 0; lvl < headerLevelCount; lvl++) {
+    const r = headerStartRow + lvl
+    const labels = Array.isArray(columnHeaders[lvl]) ? columnHeaders[lvl] : []
+    for (let c = 0; c < colCount; c++) {
+      const addr = XLSX.utils.encode_cell({ r, c })
+      const cell = worksheet[addr] || {}
+      cell.t = 's'
+      cell.v = String(labels[c] ?? '')
+      delete cell.w
+      worksheet[addr] = cell
+    }
+  }
+
+  const existingMerges = Array.isArray(worksheet['!merges']) ? worksheet['!merges'] : []
+  const bodyMerges = existingMerges.filter(merge => merge.s.r > headerEndRow)
+  const rebuiltMerges = [...bodyMerges]
+
+  // 保留第 0 行标题栏文字并将主标题居中跨接至当前有效末列。
+  if (colCount > 2) {
+    let mainTitleText = ''
+    for (let c = 2; c < colCount; c++) {
+      const addr = XLSX.utils.encode_cell({ r: titleRow, c })
+      const val = String(worksheet[addr]?.v ?? '').trim()
+      if (val && !mainTitleText) {
+        mainTitleText = val
+      }
+      if (c > 2 && worksheet[addr]) {
+        worksheet[addr].v = ''
+        delete worksheet[addr].w
+      }
+    }
+    if (mainTitleText) {
+      const masterAddr = XLSX.utils.encode_cell({ r: titleRow, c: 2 })
+      const masterCell = worksheet[masterAddr] || {}
+      masterCell.t = 's'
+      masterCell.v = mainTitleText
+      delete masterCell.w
+      worksheet[masterAddr] = masterCell
+      if (colCount - 1 > 2) {
+        rebuiltMerges.push({ s: { r: titleRow, c: 2 }, e: { r: titleRow, c: colCount - 1 } })
+      }
+    }
+  }
+
+  const groups = Array.isArray(res?.column_groups) ? res.column_groups : []
+  if (groups.length > 0) {
+    for (const group of groups) {
+      const start = Number(group?.start)
+      const span = Number(group?.span)
+      if (!Number.isInteger(start) || !Number.isInteger(span) || span <= 0 || start < 0 || start >= colCount) {
+        continue
+      }
+      const cappedSpan = Math.min(span, colCount - start)
+      const title = String(group?.title ?? '')
+      const masterAddr = XLSX.utils.encode_cell({ r: headerStartRow, c: start })
+      const masterCell = worksheet[masterAddr] || {}
+      masterCell.t = 's'
+      masterCell.v = title
+      delete masterCell.w
+      worksheet[masterAddr] = masterCell
+
+      if (start < 2 && cappedSpan === 1 && headerEndRow > headerStartRow) {
+        const subAddr = XLSX.utils.encode_cell({ r: headerEndRow, c: start })
+        if (worksheet[subAddr]) {
+          worksheet[subAddr].v = ''
+          delete worksheet[subAddr].w
+        }
+        rebuiltMerges.push({ s: { r: headerStartRow, c: start }, e: { r: headerEndRow, c: start } })
+      } else if (cappedSpan > 1) {
+        for (let offset = 1; offset < cappedSpan; offset++) {
+          const addr = XLSX.utils.encode_cell({ r: headerStartRow, c: start + offset })
+          const cell = worksheet[addr] || {}
+          cell.t = 's'
+          cell.v = ''
+          delete cell.w
+          worksheet[addr] = cell
+        }
+        rebuiltMerges.push({ s: { r: headerStartRow, c: start }, e: { r: headerStartRow, c: start + cappedSpan - 1 } })
+      }
+    }
+  } else {
+    // 兜底保留表头区原本未越界的合并单元格。
+    for (const merge of existingMerges) {
+      if (merge.s.r >= headerStartRow && merge.e.r <= headerEndRow && merge.s.c < colCount) {
+        rebuiltMerges.push({ ...merge, e: { ...merge.e, c: Math.min(merge.e.c, colCount - 1) } })
+      }
+    }
+  }
+
+  worksheet['!merges'] = rebuiltMerges
+}
+
 async function prepareExportWorkbook() {
   const sheetKeys = ['Group_sum_show_Sheet', 'Group_analysis_brief_report_Sheet', 'ZhuChengQu_sum_show_Sheet']
   const configPath = pageConfig.value
   const templatePath = '/25-26生产日报标准模板.xlsx'
   const origins = ['D3', 'C4', 'C3']
   const slicePoints = [3, 2, 2]
-  const lastRows = [71, 36, 42]
+  const maxLastRows = [null, 36, 42]
   const dataStartRows = [3, 4, 3]
-  const labelColumns = [[1, 2], [0, 1], [0, 1]]
+  const labelColumns = [[0, 1, 2], [0, 1], [0, 1]]
 
   const templatePromise = fetch(templatePath).then((res) => {
     if (!res.ok) throw new Error(`无法加载模板文件: ${res.statusText}`)
@@ -1244,14 +1417,27 @@ async function prepareExportWorkbook() {
       throw new Error(`在模板中找不到名为 "${targetSheetName}" 的Sheet`)
     }
 
+    const rows = Array.isArray(res.rows) ? res.rows : []
     const slicePoint = slicePoints[index]
-    const dataOnly = res.rows.map((row) => row.slice(slicePoint))
+    const dataOnly = rows.map((row) => row.slice(slicePoint))
+    const computedLastRow = (dataStartRows[index] - 1) + rows.length
+    const effectiveLastRow = maxLastRows[index] != null
+      ? Math.min(maxLastRows[index], computedLastRow)
+      : computedLastRow
 
     XLSX.utils.sheet_add_aoa(worksheet, dataOnly, { origin: origins[index] })
-    trimExportWorksheet(worksheet, lastRows[index])
-    syncExportRowLabels(worksheet, res.rows, dataStartRows[index], labelColumns[index], lastRows[index])
-    if (index === 0) syncExportSeasonHeaders(worksheet, res.columns, [9, 10])
-    if (index === 2) syncExportSeasonHeaders(worksheet, res.columns, [8, 9])
+    trimExportWorksheet(worksheet, effectiveLastRow)
+    syncExportRowLabels(worksheet, rows, dataStartRows[index], labelColumns[index], effectiveLastRow)
+    if (index === 0) {
+      syncExportGroupedColumnMerges(worksheet, rows, dataStartRows[0], 0, effectiveLastRow)
+      syncExportSeasonHeaders(worksheet, res.columns, [9, 10])
+    }
+    if (index === 1) {
+      syncExportCrosstabHeaders(worksheet, res, { titleRow: 0, headerStartRow: 1, headerEndRow: 2 })
+    }
+    if (index === 2) {
+      syncExportSeasonHeaders(worksheet, res.columns, [8, 9])
+    }
 
     beautifyWorksheet(worksheet, {
       ...beautifyConfigs[index],

@@ -1,3 +1,7 @@
+## 2026-12-18 修复数据展示页面在可比模式下导出截图与 Excel 仍残留北部三家单位问题 (`DisplayRuntimeView.vue`, `display-screenshot.test.mjs`)
+- **`src/projects/daily_report_25_26/pages/DisplayRuntimeView.vue`**：升级 `prepareExportWorkbook()` 模板回填逻辑——表 1（`1.集团全口径汇总表`）改为按 `res.rows.length` 动态计算 `effectiveLastRow`、在 `labelColumns` 纳入第 `0` 列「经营单位」，并由新增的 `syncExportGroupedColumnMerges()` 重建 `A` 列单位分组纵向合并单元格；表 2（`2.分析简报`）由新增的 `trimExportWorksheetColumns()` 与 `syncExportCrosstabHeaders()` 按 `res.columns`、`res.column_headers`、`res.column_groups` 裁剪右侧多余列、更新两级表头并重建标题及单位分组横向合并。
+- **`tests/display-screenshot.test.mjs`**：基于真实 `/25-26生产日报标准模板.xlsx` 补充可比模式下表 1（40 行）与表 2（14 列）导出结构及截图 HTML 验证用例（`node --test` 6 passed；`vite build` 1121 modules，20.83s 通过）。
+
 ## 2026-12-17 数据看板全链路实现双口径静默预取与本地缓存零等待切换 (`DashBoard.vue`, `MonthlyCoalProgressCard.vue`, `NetworkWaterDumbbellCard.vue`, `api.js`)
 - **`src/projects/daily_report_25_26/services/api.js`**：为 `fetchCoalPlanComparison()` 增加可选 `signal` 参数以支持后台预取可取消控制。
 - **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：新增 `cacheDashboardPayload()`、`prefetchAlternateDashboardScope()`、`coalPlanCache`、`prefetchAlternateCoalPlan()` 与 `clearLocalDashboardCaches()`（通过 `scopeCacheEpoch` 联动子卡片清缓存）；同日期首次渲染或切日完成后，在后台用独立 `AbortController` 静默预取另一口径主看板及动态标煤计划数据写入缓存。

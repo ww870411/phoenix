@@ -1,5 +1,17 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-18 修复数据展示页面在可比模式下导出截图与 Excel 仍残留北部三家单位问题 (`DisplayRuntimeView.vue`, `display-screenshot.test.mjs`)
+- **缘由**：在全局开启「可比模式」后，后端 `/runtime/spec/eval` 与 `/runtime/spec/eval-batch` 已正确过滤掉北部三家单位（`金州热电`、`北方热电`、`金普热电`），但 `DisplayRuntimeView.vue` 的 `prepareExportWorkbook()` 在回填静态模板 `/25-26生产日报标准模板.xlsx` 时沿用了固定行上限 `lastRows = [71, 36, 42]`、跳过表 1 第 0 列「经营单位」标签及 `A` 列单位纵向合并区间，且未对表 2（`2.分析简报`交叉表）同步裁剪多余列和重建两级表头，导致导出的长截图和 Excel 工作簿中仍残留三家单位标签与空列并引发数据错位。
+- **改动点**：
+  - **展示页导出工作簿生成（`frontend/src/projects/daily_report_25_26/pages/DisplayRuntimeView.vue`）**：
+    1. 新增 `trimExportWorksheetColumns()`、支持动态按 `res.rows.length` 收窄行上限（表 1 不再写死 `71` 行，表 2 保持上限 `36` 行兼容既有简报末行裁剪）；
+    2. `labelColumns[0]` 增补第 `0` 列「经营单位」，并新增 `syncExportGroupedColumnMerges()` 按实际写入行的连续单位分组清空重复单位文案并重建 `A` 列纵向合并单元格；
+    3. 新增 `syncExportCrosstabHeaders()` 对表 2（`2.分析简报`）按后端返回的 `res.columns`、`res.column_headers` 与 `res.column_groups` 裁剪右侧多余列、回填两级表头、居中合并第 `0` 行标题并重建单位分组横向合并。
+  - **前端单元测试（`frontend/tests/display-screenshot.test.mjs`）**：新增使用真实 `25-26生产日报标准模板.xlsx` 验证可比模式下表 1（40 行、`A` 列 4 组单位合并）与表 2（14 列、无三家表头残留）导出裁剪与 HTML 截图生成的测试用例。
+- **验证**：
+  - `node --test frontend/tests/display-screenshot.test.mjs`：**6 passed**；
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 20.83s**（0 错误）。
+
 ## 2026-12-17 生产日报数据看板全链路加入双口径后台静默预取与组件级缓存实现双向秒切 (`DashBoard.vue`, `MonthlyCoalProgressCard.vue`, `NetworkWaterDumbbellCard.vue`, `api.js`)
 - **缘由**：用户反馈从「不含北部三家单位」切至「含北部三家单位」需重新等待接口取数，希望同日期内无论先加载哪种口径，在两种口径间切换均能即刻渲染。由于「不含北部三家单位」（可比模式）涉及 `集团汇总`、`同期`、供暖面积分母、标煤计划与补水总量的 5 家重算，不能在前端直接靠隐藏 3 家单位推导，故采用前端**当前口径优先加载 + 对端口径后台静默预取缓存**方案。
 - **改动点**：
