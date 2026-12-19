@@ -1,3 +1,7 @@
+## 2026-12-20 生产镜像 Python 依赖下载
+
+`Dockerfile.prod` 的构建阶段先从官方 PyPI 安装 `requirements.txt`，整次安装失败后再单独使用阿里云 PyPI 镜像重试。两个源都保留 HTTPS 证书验证。pip 使用基础镜像自带版本，连接超时配置为 180 秒，连接重试次数为 10。BuildKit 挂载 `/root/.cache/pip` 复用下载缓存，运行镜像仅复制安装结果。验证构建可在仓库根目录运行 `docker build --platform linux/arm64 --progress=plain --output=type=cacheonly -f backend/Dockerfile.prod .`，不打标签或推送。
+
 ## 2026-12-20 调度事件分段与历史 SQL
 
 - `projects/daily_report_25_26/services/dispatch_extractor.py` 在单位分组内拼接有断行证据的工作票，`dispatch_operations.py` 保护计划工期，提取有独立时刻的实际操作，并保留来源。只有一一对应的时刻与动作才按斜线拆分。主语补全限定同源证据，不跨设备、单位补猜。单时刻关联事故保留描述。计划工期起点用 `time_basis` 标记。

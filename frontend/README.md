@@ -1,3 +1,7 @@
+## 2026-12-20 生产构建说明
+
+`lo1_new_server.ps1` 的后端阶段已切换 Python 包源。前端仍由 `deploy/Dockerfile.web` 构建，npm 配置、接口地址和推送流程不变。
+
 ## 2026-12-20 调度事件区分工期开始和实际操作
 
 - `src/projects/daily_report_25_26/pages/DispatchInfoView.vue` 在时间旁展示后端提供的 `time_basis`。工作票没有独立签发时间而使用计划起点时显示“工期开始”，实际关阀、恢复等操作分别展示；原有事件保留原显示。人工选择设备状态的流程不变。

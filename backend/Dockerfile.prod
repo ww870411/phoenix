@@ -1,10 +1,7 @@
 FROM python:3.12-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple \
-    PIP_TRUSTED_HOST=pypi.tuna.tsinghua.edu.cn
+    PYTHONUNBUFFERED=1
 
 WORKDIR /build
 
@@ -21,8 +18,14 @@ RUN set -eu; \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt .
-RUN pip install --upgrade pip \
-    && pip install --prefix=/install -r requirements.txt
+# 先用官方源，失败后整批切换到阿里云，避免两个索引同时参与版本选择。
+ENV PIP_DEFAULT_TIMEOUT=180 \
+    PIP_RETRIES=10 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m pip install --index-url https://pypi.org/simple --prefix=/install -r requirements.txt \
+    || { echo "官方 PyPI 安装失败，改用阿里云镜像重试" >&2; \
+         python -m pip install --index-url https://mirrors.aliyun.com/pypi/simple --prefix=/install -r requirements.txt; }
 
 FROM python:3.12-slim AS runtime
 
