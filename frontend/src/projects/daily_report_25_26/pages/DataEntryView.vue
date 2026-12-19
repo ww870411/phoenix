@@ -3018,13 +3018,22 @@ async function onEfficiencyFileSelected(event) {
       throw new Error(res?.message || '解析能效分析表失败')
     }
 
-    await applyEfficiencyDataToSheets(res.data)
-
-    showSubmitFeedback(
-      'success',
-      `🎉 ${res.summary?.message || `已成功自动识别填入${unitDisplayName}报表本期数据！`}（同期值严格保持原状未修改，请核对各标签页确认无误后点击“一并提交”入库）。`,
-      { autoHide: false }
-    )
+    if (res.biz_date !== bizDate.value) throw new Error('解析结果与当前业务日期不一致，请重新上传。')
+    const written = await applyEfficiencyDataToSheets(res.data)
+    const summary = res.summary || {}
+    const invalid = (summary.skipped || []).filter(item => item.reason === 'invalid')
+    const missed = Number(summary.total_matched || 0) - written
+    const messages = [
+      `${bizDate.value} 已回填 ${written} 项，空白跳过 ${summary.blank_count || 0} 项，异常跳过 ${invalid.length} 项。`,
+    ]
+    if (invalid.length) {
+      messages.push('异常指标：' + invalid.map(item => [item.sheet_name, item.sub_label, item.row_label].filter(Boolean).join(' / ')).join('、') + '。')
+    }
+    if (missed > 0) messages.push(`另有 ${missed} 项未匹配到可写的本期单元格。`)
+    if (summary.all_zero_or_empty) messages.push('本次未识别到非零值，请确认原表当天是否已填写。')
+    messages.push(written ? '跳过项保持原值，请核对各表后再提交。' : '未修改日报数据。')
+    const warn = invalid.length || missed > 0 || summary.all_zero_or_empty || !written
+    showSubmitFeedback(warn ? 'warning' : 'success', messages.join(' '), { autoHide: false })
   } catch (err) {
     console.error('[DataEntryView] 解析能效分析表失败', err)
     showSubmitFeedback('error', `解析能效报表失败：${err.message || String(err)}`, { autoHide: false })
@@ -3034,21 +3043,25 @@ async function onEfficiencyFileSelected(event) {
   }
 }
 
-function findRowIndexInList(rowsList, cell) {
-  if (!Array.isArray(rowsList)) return -1
-  const targetLabel = String(cell.row_label || '').trim()
-  const targetSub = cell.sub_label ? String(cell.sub_label).trim() : ''
-  if (targetSub) {
-    const found = rowsList.findIndex(row => {
-      const c0 = String(row.c0 || '').trim()
-      const c1 = String(row.c1 || '').trim()
-      const labelMatch = c0 === targetLabel || c0.includes(targetLabel) || targetLabel.includes(c0)
-      const subMatch = c1 === targetSub || c1.startsWith(targetSub) || targetSub.startsWith(c1)
-      return labelMatch && subMatch
-    })
-    if (found !== -1) return found
+// 三家能效表只回填明确匹配的本期数值。分中心必须同时匹配指标和中心名。
+function writeEfficiencyCells(cells, source, tableRows, cols, baseCols) {
+  const col = baseCols.findIndex(name => String(name).includes('本期'))
+  const target = col >= 0 ? col : cols.findIndex(name => String(name).includes('本期') || name === bizDate.value)
+  if (target < 0 || target >= cols.length || isPeerColumnForTable(target, cols, baseCols)) return 0
+  let written = 0
+  for (const cell of cells) {
+    if (!Number.isFinite(cell.value) || (cell.col_index != null && cell.col_index !== target)) continue
+    const label = String(cell.row_label || '').trim()
+    const sub = String(cell.sub_label || '').trim()
+    const index = source.findIndex(row => String(row.c0 ?? '').trim() === label &&
+      (!sub || String(row.c1 ?? '').trim() === sub))
+    if (!label || index < 0 || !tableRows[index]) continue
+    const value = String(cell.value)
+    source[index][`c${target}`] = value
+    tableRows[index][target] = value
+    written++
   }
-  return rowsList.findIndex(row => String(row.c0 || '').trim() === targetLabel)
+  return written
 }
 
 function isPeerColumnForTable(colIdx, tableCols, baseCols = null) {
@@ -3068,73 +3081,20 @@ function isPeerColumnForTable(colIdx, tableCols, baseCols = null) {
 }
 
 async function applyEfficiencyDataToSheets(sheetsData) {
-  if (!canSubmitCurrentProject.value) return
-  if (!sheetsData || typeof sheetsData !== 'object') return
-
+  if (!canSubmitCurrentProject.value || !sheetsData || typeof sheetsData !== 'object') return 0
+  let written = 0
   saveCurrentSheetToCache(activeSheetKey.value)
-
-  const NOTE_ONLY_LABELS = new Set(['主设备启停情况', '设备启停情况', '突发情况说明'])
-
   for (const [sheetKey, sheetPayload] of Object.entries(sheetsData)) {
     const cells = sheetPayload?.cells || []
     if (!cells.length) continue
-    dirtySheets.add(sheetKey)
 
     if (sheetKey === activeSheetKey.value) {
-      // 当前活动表格
-      const curCols = columns.value || []
-      const curBaseCols = baseColumns.value || []
-      let updatedCount = 0
-      for (const cell of cells) {
-        const targetLabel = String(cell.row_label || '').trim()
-        const rIdx = findRowIndexInList(gridSource.value, cell)
-        if (rIdx === -1) continue
-
-        // 规范安全保护：设备启停情况与突发情况说明绝不写入本期或同期列，必须保留占位符，说明只能填在最后一列（备注）
-        if (NOTE_ONLY_LABELS.has(targetLabel) || String(gridSource.value[rIdx]?.c2 || '').includes('若有请填右侧')) {
-          const lastColIdx = (curCols.length || 5) - 1
-          const noteProp = `c${lastColIdx}`
-          const valStr = cell.value !== null && cell.value !== undefined ? String(cell.value).trim() : ''
-          if (valStr && valStr !== '（若有请填右侧）' && valStr !== '——→') {
-            gridSource.value[rIdx][noteProp] = valStr
-            if (rows.value && rows.value[rIdx]) rows.value[rIdx][lastColIdx] = valStr
-            updatedCount++
-          }
-          continue
-        }
-
-        let targetCol = (cell.col_index !== undefined && cell.col_index !== null) ? Number(cell.col_index) : -1
-        if (targetCol === -1) {
-          const currentIdx = curCols.findIndex(c => String(c ?? '').includes('本期'))
-          targetCol = currentIdx !== -1 ? currentIdx : 2
-        }
-        // 安全保护：表级严格判定，严禁向同期列写入数据
-        if (isPeerColumnForTable(targetCol, curCols, curBaseCols)) continue
-
-        const valStr = cell.value !== null && cell.value !== undefined ? String(cell.value) : ''
-        const colProp = `c${targetCol}`
-        gridSource.value[rIdx][colProp] = valStr
-        if (rows.value && rows.value[rIdx]) rows.value[rIdx][targetCol] = valStr
-        updatedCount++
-      }
-      if (updatedCount > 0) {
+      // 解析结果已逐项给出联动指标，不遍历整张表同步，以免覆盖跳过项。
+      const count = writeEfficiencyCells(cells, gridSource.value, rows.value, columns.value, baseColumns.value)
+      if (count > 0) {
+        written += count
+        dirtySheets.add(sheetKey)
         gridSource.value = [...gridSource.value]
-        // 联动关联行同步
-        const map = linkageMap.value
-        if (map instanceof Map && map.size > 0) {
-          for (let r = 0; r < gridSource.value.length; r++) {
-            const related = map.get(r)
-            if (related && related.size > 0) {
-              const val = gridSource.value[r]?.c2
-              related.forEach(linkedIdx => {
-                if (gridSource.value[linkedIdx]) {
-                  gridSource.value[linkedIdx].c2 = val
-                  if (rows.value && rows.value[linkedIdx]) rows.value[linkedIdx][2] = val
-                }
-              })
-            }
-          }
-        }
         // 校验当前表所有行
         if (validationEnabled.value && templateType.value === 'standard') {
           for (let r = 0; r < gridSource.value.length; r++) {
@@ -3234,39 +3194,15 @@ async function applyEfficiencyDataToSheets(sheetsData) {
       }
 
       if (cached && Array.isArray(cached.gridSource)) {
-        const cachedCols = cached.columns || []
-        const cachedBaseCols = cached.baseColumns || []
-        for (const cell of cells) {
-          const targetLabel = String(cell.row_label || '').trim()
-          const rIdx = findRowIndexInList(cached.gridSource, cell)
-          if (rIdx === -1) continue
-
-          if (NOTE_ONLY_LABELS.has(targetLabel) || String(cached.gridSource[rIdx]?.c2 || '').includes('若有请填右侧')) {
-            const lastColIdx = (cachedCols.length || 5) - 1
-            const noteProp = `c${lastColIdx}`
-            const valStr = cell.value !== null && cell.value !== undefined ? String(cell.value).trim() : ''
-            if (valStr && valStr !== '（若有请填右侧）' && valStr !== '——→') {
-              cached.gridSource[rIdx][noteProp] = valStr
-              if (cached.rows && cached.rows[rIdx]) cached.rows[rIdx][lastColIdx] = valStr
-            }
-            continue
-          }
-
-          let targetCol = (cell.col_index !== undefined && cell.col_index !== null) ? Number(cell.col_index) : -1
-          if (targetCol === -1) {
-            const currentIdx = cachedCols.findIndex(c => String(c ?? '').includes('本期'))
-            targetCol = currentIdx !== -1 ? currentIdx : 2
-          }
-          if (isPeerColumnForTable(targetCol, cachedCols, cachedBaseCols)) continue
-
-          const valStr = cell.value !== null && cell.value !== undefined ? String(cell.value) : ''
-          const colProp = `c${targetCol}`
-          cached.gridSource[rIdx][colProp] = valStr
-          if (cached.rows && cached.rows[rIdx]) cached.rows[rIdx][targetCol] = valStr
+        const count = writeEfficiencyCells(cells, cached.gridSource, cached.rows, cached.columns, cached.baseColumns || [])
+        if (count) {
+          dirtySheets.add(sheetKey)
+          written += count
         }
       }
     }
   }
+  return written
 }
 
 // --- RevoGrid 事件处理 ---
@@ -3649,6 +3585,7 @@ onBeforeUnmount(() => {
 }
 .submit-feedback { margin: 0 auto 20px; padding: 14px 24px; border-radius: 16px; font-weight: 600; font-size: 14px; line-height: 1.55; display: flex; justify-content: center; align-items: center; gap: 10px; border: 1px solid rgba(148, 163, 184, 0.28); box-shadow: none; width: min(100%, 620px); }
 .submit-feedback--success { background: rgba(187, 247, 208, 0.9); color: #0f5132; border-color: rgba(34, 197, 94, 0.45); }
+.submit-feedback--warning { background: #fffbeb; color: #854d0e; border-color: #fcd34d; }
 .submit-feedback--error { background: rgba(254, 226, 226, 0.92); color: #7f1d1d; border-color: rgba(248, 113, 113, 0.45); }
 .submit-countdown { font-weight: 500; }
 .submit-feedback-fade-enter-active,

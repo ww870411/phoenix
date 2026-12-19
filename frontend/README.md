@@ -1,3 +1,12 @@
+## 2026-12-20 调度事件区分工期开始和实际操作
+
+- `src/projects/daily_report_25_26/pages/DispatchInfoView.vue` 在时间旁展示后端提供的 `time_basis`。工作票没有独立签发时间而使用计划起点时显示“工期开始”，实际关阀、恢复等操作分别展示；原有事件保留原显示。人工选择设备状态的流程不变。
+
+## 2026-12-20 日报能效导入保留手填值
+
+- `src/projects/daily_report_25_26/pages/DataEntryView.vue` 在上传响应日期与业务日一致后，通过 `writeEfficiencyCells` 将有效数值填入当前表或缓存表的本期列。分中心按指标和中心共同定位。跳过项不清空、不补零，导入时不再对整表做双向联动。同期及备注不变。
+- 提示显示实际写入数、空白跳过数、异常指标及未匹配项数。全零或无有效值仅提醒核对。Excel 已计算出的零仍会回填，请在手动提交前核实。可在 `frontend` 运行 `node --test tests/data-entry-safety.test.mjs tests/efficiency-upload.test.mjs`。
+
 ## 2026-12-19 对齐「不含北部三家单位」模式下收入分类对比与投诉量分项图表及表格起点 (`DashBoard.vue`)
 - **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：在 `.is-scope-exclude`（含 PDF 标准导出）下新增 `incomeChartHeight`（`290px`）对齐右侧 `complaint-charts`（`20px` 标题 + `10px` 间距 + `260px` 图 = `290px`），并统一两边表格顶边起点且取消左侧表格纵向强拉伸（`vite build` 1121 modules，41.71s 通过）。
 

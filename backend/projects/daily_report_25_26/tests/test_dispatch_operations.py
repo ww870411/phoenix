@@ -11,6 +11,83 @@ def operation(time, text, org='北海电厂', **extra):
 
 
 class DispatchOperationTests(unittest.TestCase):
+    def imported(self, *rows, day='2026-12-16'):
+        extractor = UnifiedDispatchExtractor([], [[['时间', '生产运行情况'], *rows]])
+        events = extractor.extract_operations_and_tickets()[0]['events']
+        items = split_operations(events, day)
+        self.assertEqual(split_operations(items, day), items)
+        return items
+
+    def test_ticket_dates_split_across_rows_do_not_become_actions(self):
+        ticket, restored = self.imported(['', '供热公司：'], ['', '签发工作票“民众支线查漏抢修DN200”工期 16/12'],
+                                         ['19:00', '至17/12'], ['', '5:00。 17日1:00恢复。'])
+        self.assertEqual(ticket['time_range'], '16/12 19:00至17/12 5:00')
+        self.assertEqual(ticket['time_basis'], '工期开始')
+        self.assertEqual(ticket['event_clock'], '19:00')
+        self.assertTrue(ticket['is_ticket'])
+        self.assertFalse(restored['is_ticket'])
+        self.assertEqual(restored['time_range'], '')
+        self.assertIn('民众支线', restored['raw_description'])
+        self.assertEqual((restored['event_date'], restored['event_clock']), ('2026-12-17', '01:00'))
+        self.assertEqual(ticket['source_description'], restored['source_description'])
+
+    def test_ticket_name_wrap_header_and_completion(self):
+        items = self.imported(['', '北海电厂 ；'], ['23:05', '#3高减投运。'], ['', '供热公司：'],
+                              ['', '签发工作票“老造船DN400抽头施工（沿海街造船渔轮'],
+                              ['', '西厂进户井旁） 工期:4/12 18:00至10/12 16:30。'],
+                              ['12:50', '签发工作票“华城DN300抢修”工期17/12 13:30至17/12 20:00。20:54抢修工作结束完成上水。'])
+        self.assertEqual(len(items), 4)
+        self.assertIn('造船渔轮西厂', items[1]['raw_description'])
+        self.assertEqual(items[2]['time'], '12:50')
+        self.assertNotIn('time_basis', items[2])
+        self.assertEqual(items[3]['time'], '20:54')
+        self.assertNotIn('工期', items[3]['raw_description'])
+        self.assertEqual(items[3]['pipe_size'], 'DN300')
+
+    def test_period_belongs_to_ticket_not_close_operation(self):
+        ticket, close = self.imported(['', '发工作票一份:“高温水网DN400抢修”'],
+                                      ['21:53', '工期: 23/11 19:30~24/11 8:30。21:53关闭DN400大门'],
+                                      day='2026-11-23')
+        self.assertEqual(ticket['event_clock'], '19:30')
+        self.assertEqual(close['event_clock'], '21:53')
+        self.assertFalse(close['is_ticket'])
+        self.assertEqual(close['time_range'], '')
+        self.assertEqual(close['action'], '关闭倒闸')
+
+    def test_plans_distinct_tickets_and_organization_boundaries(self):
+        items = self.imported(['', '签发工作票“第一支线”工期16/12 9:00至16/12 12:00。13:00预计恢复。'],
+                              ['', '签发工作票“第二支线（支路'], ['', '金州电厂：'], ['', '西侧）处理完成。'])
+        self.assertEqual(len(items), 3)
+        self.assertIn('预计恢复', items[0]['raw_description'])
+        self.assertEqual(items[2]['responsible_org'], '金州热电')
+
+    def test_slash_pair_requires_matching_clocks_and_actions(self):
+        items = self.imported(['19:29/5日3:16', '#2水炉点火/并热网运行。'],
+                              ['14:50/18:00', '#4机冲转/#4机与系统并列'], day='2025-11-04')
+        self.assertEqual([e['event_clock'] for e in items], ['19:29', '03:16', '14:50', '18:00'])
+        self.assertEqual(items[1]['event_date'], '2025-11-05')
+        self.assertEqual(items[1]['main_description'], '#2水炉并热网')
+        self.assertEqual(items[1]['source_time'], '19:29/5日3:16')
+        for t, body in [('1:20/3:00', '#2炉点火'), ('1:20/24:15', '#2炉点火/并汽'),
+                        ('1:20/3:00', '#2炉点火/预计并汽')]:
+            self.assertEqual(split_timed_clauses(t, body), [(t, body)])
+
+    def test_same_source_subject_and_day_do_not_leak_to_other_operations(self):
+        items = self.imported(['17日2:25', '#6炉点火,4:40停油枪接带负荷。'],
+                              ['9:05', '#3高减退出运行,13:55投运。'],
+                              ['12:38', '关闭高温水莲花山支线DN800大门消缺,17:26恢复。'],
+                              ['17:51', '#4汽炉乙吸风机跳闸（变频器故障）,18:30工频启动恢复,22:30切换至变频运行。'],
+                              ['13:44', '#3机跳闸,#3、4炉停炉,#2首站停运。跳闸原因正在排查。'])
+        self.assertEqual(len(items), 10)
+        self.assertEqual(items[1]['event_date'], '2026-12-17')
+        self.assertEqual(items[1]['raw_description'], '#6炉停油枪接带负荷')
+        self.assertEqual(items[3]['event_date'], '2026-12-16')
+        self.assertEqual(items[3]['raw_description'], '#3高减投运')
+        self.assertEqual(items[5]['raw_description'], '高温水莲花山支线DN800大门恢复')
+        self.assertTrue(items[8]['raw_description'].startswith('#4汽炉乙吸风机'))
+        self.assertIn('跳闸原因', items[9]['raw_description'])
+        self.assertTrue(items[8]['exclude_main_inference'])
+
     def test_comments_and_auxiliary_actions_are_not_split_at_punctuation(self):
         for text in ('#2高减投运。首站开始加热提温,东、西网厂内部分暖管。', '香北联络管开始暖管,送汽。', '#1机低真空尖峰加热器投运。'):
             result = split_operations([operation('20:50', text)], '2026-10-31')

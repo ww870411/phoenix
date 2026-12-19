@@ -5,7 +5,7 @@
   "last_run_message": "【2026-12-18】现货电价数据已在库中完整存储，等待明日自动拉取",
   "next_run_time": "2026-12-20 07:40:00",
   "live_last_sync_date": "2026-12-19",
-  "live_last_run_time": "2026-12-19 12:21:03",
+  "live_last_run_time": "2026-12-20 03:01:27",
   "live_last_run_status": "SUCCESS",
-  "live_last_run_message": "已刷新【2026-12-19】准实时电价 (source_type=real)：更新 96 点位（日前有效 96 点，实时有效 44 点）"
+  "live_last_run_message": "已刷新【2026-12-19】准实时电价 (source_type=real)：更新 96 点位（日前有效 96 点，实时有效 80 点）"
 }

@@ -14,7 +14,7 @@ import re
 import json
 import logging
 from .dispatch_reconciliation import reconcile_report
-from .dispatch_operations import split_timed_clauses
+from .dispatch_operations import split_timed_clauses, ticket_continuation, ticket_events
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime
 
@@ -1097,8 +1097,8 @@ class UnifiedDispatchExtractor:
         """组织分组头识别"""
         c = content_col.strip()
         t = time_col.strip()
-        c_clean = c.replace(" ", "").rstrip(":：")
-        t_clean = t.replace(" ", "").rstrip(":：")
+        c_clean = c.replace(" ", "").rstrip(":：;；")
+        t_clean = t.replace(" ", "").rstrip(":：;；")
 
         if len(c_clean) > 12:
             return None
@@ -1173,15 +1173,12 @@ class UnifiedDispatchExtractor:
                 normalized_rows.append((time_str, desc, org))
                 continue
 
-            # 跨行残片缝合：如果当前行时间为空，且上一行是未闭合的工作票/工期行
-            if not time_str and normalized_rows and not normalized_rows[-1][2]:
+            # 先拼工作票，再按时刻分段，单位标题是不可跨越的边界。
+            if normalized_rows and not normalized_rows[-1][2]:
                 prev_t, prev_d, _ = normalized_rows[-1]
-                if (re.search(r"[~～至到-]\s*$", prev_d) or 
-                    prev_d.endswith("工期") or 
-                    prev_d.endswith("工期:") or 
-                    prev_d.endswith("工期：") or
-                    (re.match(r"^(?:至|到|~)?\s*\d{1,2}/\d{1,2}", desc) and ("工作票" in prev_d or "工期" in prev_d))):
-                    normalized_rows[-1] = (prev_t, prev_d + desc, None)
+                joined = ticket_continuation(prev_d, time_str, desc)
+                if joined is not None:
+                    normalized_rows[-1] = (prev_t, joined, None)
                     continue
 
             normalized_rows.append((time_str, desc, None))
@@ -1290,7 +1287,7 @@ class UnifiedDispatchExtractor:
                 elif "启动" in sub_d or "投运" in sub_d:
                     action = "启动投运"
 
-                events.append({
+                event = {
                     "source_description": desc,
                     "source_time": time_str,
                     "source_group": f"{current_org}:{source_index}",
@@ -1302,7 +1299,8 @@ class UnifiedDispatchExtractor:
                     "location": location,
                     "time_range": time_range,
                     "raw_description": sub_d
-                })
+                }
+                events.extend(ticket_events(event))
 
         result["events"] = events
         return result, flat_water_metrics

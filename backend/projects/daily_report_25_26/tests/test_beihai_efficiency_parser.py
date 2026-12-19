@@ -65,7 +65,9 @@ def test_water_boiler_skips_purchased_power_fields():
 
     assert "外购电量" not in wb_map
     assert "其中：电厂外购电量" not in wb_map
-    assert wb_sheet["matched_count"] == 11
+    # 水炉耗酸、耗碱没有 Excel 来源，不能用固定零覆盖手填值。
+    assert "耗酸量" not in wb_map and "耗碱量" not in wb_map
+    assert wb_sheet["matched_count"] == 9
     assert wb_map["供热量"] == 980.0
     assert wb_map["耗水量"] == 18.5
     assert wb_map["其中：电厂耗水量"] == 18.5
@@ -84,4 +86,4 @@ def test_water_boiler_skips_purchased_power_fields():
     assert co_gen_map["其中：电厂外购电量"] == 12.34
     assert gas_map["外购电量"] == 0.75
     assert gas_map["其中：电厂外购电量"] == 0.75
-    assert res["summary"]["total_matched"] == 36
+    assert res["summary"]["total_matched"] == 34

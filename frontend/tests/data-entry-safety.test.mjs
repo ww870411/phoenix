@@ -370,3 +370,60 @@ test('实际缓存存取拒绝旧日期和不同配置，合法缓存完整恢�
   assert.equal(s.loadedEntryContext.value, saved.contextKey)
   assert.equal(s.entryDataReady.value, true)
 })
+
+test('能效回填仅写有效本期值，保护手填、同期、备注及缓存中的其他中心', async () => {
+  const cached = {
+    columns: ['项目', '中心', '单位', '2026-12-18', '2025-12-18', '备注'],
+    baseColumns: ['项目', '中心', '单位', '(本期日)', '(同期日)', '备注'],
+    rows: [['补水量', '华乐中心', '吨', '8', '22', '原备注'], ['补水量', '东港中心', '吨', '9', '23', '']],
+    gridSource: [{ c0: '补水量', c1: '华乐中心', c3: '8' }, { c0: '补水量', c1: '东港中心', c3: '9' }],
+  }
+  const s = {
+    canSubmitCurrentProject: ref(true), bizDate: ref('2026-12-18'), activeSheetKey: ref('A'),
+    columns: ref(['项目', '单位', '2026-12-18', '2025-12-18', '备注']),
+    baseColumns: ref(['项目', '单位', '(本期日)', '(同期日)', '备注']),
+    rows: ref([['气温', '℃', '1', '7', '保留'], ['耗水量', '吨', '88', '3', '']]),
+    gridSource: ref([{ c0: '气温', c2: '1', c3: '7' }, { c0: '耗水量', c2: '88' }]),
+    dirtySheets: new Set(), sheetCache: new Map([['B', cached]]), validationEnabled: ref(false),
+    saveCurrentSheetToCache() {}, peerDateYYYYMMDD: () => '2025-12-18',
+  }
+  const view = functions(s, ['writeEfficiencyCells', 'isPeerColumnForTable', 'applyEfficiencyDataToSheets'])
+  const count = await view.applyEfficiencyDataToSheets({
+    A: { cells: [{ row_label: '气温', value: -7 }, { row_label: '气温', value: 55, col_index: 3 },
+      ...[null, '', '#REF!', NaN, Infinity].map(value => ({ row_label: '耗水量', value }))] },
+    B: { cells: [{ row_label: '补水量', sub_label: '东港中心', col_index: 3, value: 0 },
+      { row_label: '补水量', sub_label: '不存在', col_index: 3, value: 11 }] },
+    C: { cells: [] },
+  })
+  assert.equal(count, 2)
+  assert.deepEqual(s.rows.value, [['气温', '℃', '-7', '7', '保留'], ['耗水量', '吨', '88', '3', '']])
+  assert.equal(s.gridSource.value[1].c2, '88')
+  assert.deepEqual(cached.rows.map(row => row.slice(3)), [['8', '22', '原备注'], ['0', '23', '']])
+  assert.equal(cached.gridSource[1].c3, '0')
+  assert.deepEqual([...s.dirtySheets], ['A', 'B'])
+})
+
+test('能效上传对错日拒绝回填，全零、异常只提示不拦截', async () => {
+  const messages = []
+  let writes = 0
+  const result = {
+    ok: true, biz_date: '2026-11-18', data: {},
+    summary: { total_matched: 1, blank_count: 3, all_zero_or_empty: true,
+      skipped: [{ reason: 'invalid', sheet_name: '水炉', row_label: '原煤耗量' }] },
+  }
+  const view = functions({
+    entryLocked: ref(false), bizDate: ref('2026-12-18'), efficiencyUploading: ref(false),
+    currentEfficiencyUnitType: ref('beihai'), projectKey: 'daily_report_25_26',
+    console: { error() {} }, showSubmitFeedback: (...args) => messages.push(args),
+    uploadBeihaiEfficiencyReport: async () => result, applyEfficiencyDataToSheets: async () => ++writes,
+  }, ['onEfficiencyFileSelected'])
+  const event = { target: { files: [{ name: '能效.xlsx' }] } }
+  await view.onEfficiencyFileSelected(event)
+  assert.equal(writes, 0)
+  assert.match(messages.at(-1)[1], /日期不一致/)
+  result.biz_date = '2026-12-18'
+  await view.onEfficiencyFileSelected(event)
+  assert.equal(writes, 1)
+  assert.equal(messages.at(-1)[0], 'warning')
+  assert.match(messages.at(-1)[1], /已回填 1 项.*空白跳过 3 项.*异常跳过 1 项.*水炉.*原煤耗量.*未识别到非零值/)
+})

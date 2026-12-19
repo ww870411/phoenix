@@ -784,7 +784,7 @@
                 >
                   <div class="event-header">
                     <div class="event-meta-left">
-                      <span v-if="ev.time" class="event-time">⏰ {{ ev.event_date || currentReport.biz_date }} {{ ev.event_clock || ev.time }}</span>
+                      <span v-if="ev.time" class="event-time">⏰ {{ ev.time_basis ? ev.time_basis + ' ' : '' }}{{ ev.event_date || currentReport.biz_date }} {{ ev.event_clock || ev.time }}</span>
                       <span class="event-org">{{ ev.responsible_org }}</span>
                       <span v-if="ev.is_ticket" class="badge-ticket">🔧 抢修类</span>
                       <span v-else class="badge-op">🔧 运行操作</span>

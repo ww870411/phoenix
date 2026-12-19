@@ -1,3 +1,15 @@
+## 2026-12-20 调度事件分段与历史 SQL
+
+- `projects/daily_report_25_26/services/dispatch_extractor.py` 在单位分组内拼接有断行证据的工作票，`dispatch_operations.py` 保护计划工期，提取有独立时刻的实际操作，并保留来源。只有一一对应的时刻与动作才按斜线拆分。主语补全限定同源证据，不跨设备、单位补猜。单时刻关联事故保留描述。计划工期起点用 `time_basis` 标记。
+- 历史修正不自动执行。用户在目标 PostgreSQL 库整份执行 `sql/dispatch_events_20261220.sql`，需有业务表读写及 public 建表权限。脚本按项目与业务日加行锁、检查原始数组摘要与双字段一致性，备份至 `public.dispatch_events_backup_20261220`，同步更新两个事件字段及更新时间，不修改设备状态。结果应为 31 天、174 → 195、核对通过。若提示基础数据变化，请保留原数据重新比对。
+- 撤销时单独运行 `sql/dispatch_events_20261220_rollback.sql`，后续事件有变化时整批终止，备份保留。两个脚本都自带事务，不能与建表初始化脚本混用。
+
+## 2026-12-20 日报能效解析按日期定位并支持部分导入
+
+- `projects/daily_report_25_26/services/efficiency_common.py` 中的 `EfficiencyDay` 供北海、香海、供热公司解析器共用。工作表去除首尾空白后整名匹配年月和可选单位前缀。北海第 1 行、其余第 2 行，从 C 列起仅扫描当月天数对应的日列。日期、日期文本与按工作簿纪元转换的序列号校验年月日，旧式纯日号结合已匹配月表解释。月表或日期列缺失、重复时拒绝解析。
+- `data.*.cells` 只返回可写指标。空白、无公式缓存、错误值、非有限值不补零。运行方式空白跳过台数，明确停运保留 0。水炉耗酸、耗碱及供热高温水销售量不再提供固定值。公式按已保存结果读取，不重新计算。
+- 沿用现有上传接口，`summary.total_matched` 为有效项数，新增 `blank_count`、`invalid_count`、`skipped`（按目标表、指标、中心和原因记录）及 `all_zero_or_empty`。无数据库迁移。仓库根目录可运行 `python -m pytest backend/projects/daily_report_25_26/tests/test_efficiency_import.py backend/projects/daily_report_25_26/tests/test_beihai_efficiency_parser.py`。
+
 ## 2026-12-19 修复煤炭库存表普通提交校验与修正快照在 `>= T` 未过滤北部三家行问题 (`data_correction.py`, `test_data_correction.py`)
 - **`projects/daily_report_25_26/services/data_correction.py`**：新增 `_template_rows_for_date()`，在 `Coal_inventory_Sheet` 且 `resolve_scope_policy(PROJECT).should_skip_entry_and_workflow(biz_date)` 为真时同步调用 `legacy._is_north_three_coal_row()` 剔除北部三家行；同步接入 `build_cells()` 与 `validate_regular_submission()`，解决 `comparable`/`stop_report` 模式下 `>= T` 时非 `Global_admin`（如 `shoudian_filler`）提交报 `422: 表格行结构与模板不一致` 及修正快照 `row_index` 错位的问题。
 - **`projects/daily_report_25_26/tests/test_data_correction.py`**：新增 `test_coal_inventory_respects_north_three_cutoff_filtering`（与 `test_unit_scope_modes.py` 联跑 `28 passed, 1 skipped`）。

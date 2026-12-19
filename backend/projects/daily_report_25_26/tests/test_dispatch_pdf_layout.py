@@ -80,6 +80,8 @@ class DispatchPdfLayoutTests(unittest.TestCase):
     def test_original_november_2_pdf_when_available(self):
         source = Path(__file__).resolve().parents[4] / 'configs/2026年11月2日生产信息.pdf'
         if not source.exists():
+            source = source.parent / '归档' / source.name
+        if not source.exists():
             self.skipTest('原始业务 PDF 未随源码分发；合成布局回归仍执行')
         report = extract_single_file(str(source))
         self.assertEqual(report['biz_date'], '2026-11-02')
@@ -154,6 +156,8 @@ class DispatchPdfLayoutTests(unittest.TestCase):
 
     def test_november_10_pdf_when_available(self):
         source = Path(__file__).resolve().parents[4] / 'configs/2026年11月10日生产信息.pdf'
+        if not source.exists():
+            source = source.parent / '归档' / source.name
         if not source.exists():
             self.skipTest('2026年11月10日生产信息.pdf 未在 configs 目录下找到')
         report = extract_single_file(str(source))

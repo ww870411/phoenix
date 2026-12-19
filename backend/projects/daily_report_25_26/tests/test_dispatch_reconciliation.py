@@ -23,6 +23,8 @@ class DispatchReconciliationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.pdf_path = Path(__file__).resolve().parents[4] / 'configs' / '2026年10月30日生产信息.pdf'
+        if not cls.pdf_path.exists():
+            cls.pdf_path = cls.pdf_path.parent / '归档' / cls.pdf_path.name
         cls.report = extract_pdf_file(str(cls.pdf_path))
 
     def test_real_pdf_weather(self):
@@ -126,11 +128,12 @@ class DispatchReconciliationTests(unittest.TestCase):
     def test_api_requires_choice_and_passes_resolved_status(self):
         from backend.projects.daily_report_25_26.api.dispatch_info import save_dispatch_data
         target = 'backend.projects.daily_report_25_26.api.dispatch_info.save_dispatch_reports'
-        with patch(target, return_value={'ok': True}) as save:
-            self.assertTrue(save_dispatch_data({'reports': [self.report]})['has_status_conflict'])
+        with patch(target, return_value={'ok': True}) as save, patch(
+                'backend.projects.daily_report_25_26.api.dispatch_info.log_session_operation'):
+            self.assertTrue(save_dispatch_data(MagicMock(), {'reports': [self.report]})['has_status_conflict'])
             save.assert_not_called()
             choices = {c['id']: 'events' for c in self.report['status_conflicts']}
-            self.assertTrue(save_dispatch_data({'reports': [self.report], 'status_resolutions': choices, 'overwrite': True})['ok'])
+            self.assertTrue(save_dispatch_data(MagicMock(), {'reports': [self.report], 'status_resolutions': choices, 'overwrite': True})['ok'])
             saved = save.call_args.args[0][0]
             self.assertTrue(all(c['resolution'] == 'events' for c in saved['status_conflicts']))
             self.assertTrue(save.call_args.kwargs['overwrite'])
@@ -230,12 +233,12 @@ class DispatchReconciliationTests(unittest.TestCase):
         for payload in ({'biz_date': '错误', 'status_resolutions': {'a': 'table'}},
                         {'biz_date': '2026-03-23', 'status_resolutions': {'a': 'status:未知'}}):
             with self.assertRaises(HTTPException):
-                resolve_dispatch_status(payload, session=admin_session)
+                resolve_dispatch_status(MagicMock(), payload, session=admin_session)
 
         # 验证仅限 Global_admin 操作
         user_session = MagicMock(group='normal_user')
         with self.assertRaises(HTTPException) as ctx:
-            resolve_dispatch_status({'biz_date': '2026-03-23', 'status_resolutions': {'a': 'table'}}, session=user_session)
+            resolve_dispatch_status(MagicMock(), {'biz_date': '2026-03-23', 'status_resolutions': {'a': 'table'}}, session=user_session)
         self.assertEqual(ctx.exception.status_code, 403)
         self.assertIn('Global_admin', ctx.exception.detail)
 
