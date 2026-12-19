@@ -1,5 +1,13 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-19 修复可比/停报模式下非全局管理员提交煤炭库存表报错「表格行结构与模板不一致」 (`data_correction.py`, `test_data_correction.py`)
+- **缘由**：全局口径设为 `comparable` 且业务日 `>= T`（`2026-12-17`）时，`GET /data_entry/sheets/Coal_inventory_Sheet/template` 与 `POST .../query` 均会剔除北部三家（`金州热电`、`北方热电`、`金普热电`）并返回 9 行（留存 3 家 × 3 煤种）；但 `data_correction.py` 的 `validate_regular_submission()`（仅对非 `Global_admin` 执行，因此 `ww870411` 可绕过而 `shoudian_filler` 被拦）与 `build_cells()` 仍直接读取原始 JSON 模板的 18 行，导致 `shoudian_filler` 提交时抛出 `422: 表格行结构与模板不一致，请重载模板`，且修正快照的 `row_index` 与前端错位。
+- **改动点**：
+  - `backend/projects/daily_report_25_26/services/data_correction.py`：新增 `_template_rows_for_date(legacy, sheet_key, template, biz_date)`，在 `legacy._is_coal_inventory_sheet()` 且 `resolve_scope_policy(PROJECT).should_skip_entry_and_workflow(biz_date)` 为真时复用 `legacy._is_north_three_coal_row()` 过滤北部三家行；统一替换 `build_cells()` 与 `validate_regular_submission()` 中的原始模板行读取。
+  - `backend/projects/daily_report_25_26/tests/test_data_correction.py`：新增 `test_coal_inventory_respects_north_three_cutoff_filtering` 回归用例，验证 `>= T` 下 9 行快照索引与提交校验通过、旧 18 行被 422 拒绝，以及 `< T` 下仍保留 18 行历史校验。
+- **验证**：
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_data_correction.py backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py -v`：**28 passed, 1 skipped**（4.54s，跳过项为 PostgreSQL 专用 UPSERT 测试）。
+
 ## 2026-12-18 修复数据展示页面在可比模式下导出截图与 Excel 仍残留北部三家单位问题 (`DisplayRuntimeView.vue`, `display-screenshot.test.mjs`)
 - **缘由**：在全局开启「可比模式」后，后端 `/runtime/spec/eval` 与 `/runtime/spec/eval-batch` 已正确过滤掉北部三家单位（`金州热电`、`北方热电`、`金普热电`），但 `DisplayRuntimeView.vue` 的 `prepareExportWorkbook()` 在回填静态模板 `/25-26生产日报标准模板.xlsx` 时沿用了固定行上限 `lastRows = [71, 36, 42]`、跳过表 1 第 0 列「经营单位」标签及 `A` 列单位纵向合并区间，且未对表 2（`2.分析简报`交叉表）同步裁剪多余列和重建两级表头，导致导出的长截图和 Excel 工作簿中仍残留三家单位标签与空列并引发数据错位。
 - **改动点**：

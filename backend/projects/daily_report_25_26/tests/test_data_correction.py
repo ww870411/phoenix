@@ -342,3 +342,48 @@ class DataCorrectionTests(TestCase):
         manager._storage[(service.PROJECT, day)] = WorkflowSnapshot(units={"BeiHai": UnitApprovalState(unit="BeiHai", status="approved")})
         self.assertTrue(manager.is_unit_approved(service.PROJECT, day, "BeiHai"))
         self.assertFalse(manager.is_unit_approved(service.PROJECT, day, "GongRe"))
+
+    def test_coal_inventory_respects_north_three_cutoff_filtering(self):
+        from backend.projects.daily_report_25_26.api import legacy_full as legacy
+        from backend.services.auth_manager import auth_manager
+        from backend.services.heating_metrics import unit_scope
+        from backend.services.workflow_status import workflow_status_manager
+
+        cutoff = date(2026, 12, 17)
+        after_day = date(2026, 12, 19)
+        before_day = date(2026, 12, 16)
+        policy = unit_scope.UnitScopePolicy(
+            global_mode="comparable",
+            effective_mode="comparable",
+            cutoff_date=cutoff,
+            stop_denom_mode="end_period",
+        )
+        template, _, _ = legacy._locate_sheet_payload("Coal_inventory_Sheet", preferred_path=legacy.BASIC_TEMPLATE_PATH)
+        raw_rows = [list(r) for r in legacy._extract_list(template, legacy.ROW_KEYS)]
+        filtered_rows = [r for r in raw_rows if not legacy._is_north_three_coal_row(r, {})]
+        self.assertEqual(len(raw_rows), 18)
+        self.assertEqual(len(filtered_rows), 9)
+
+        shoudian = actor(username="shoudian_filler", unit="ShouDian")
+        with patch.object(unit_scope, "resolve_scope_policy", return_value=policy), \
+             patch.object(workflow_status_manager, "is_unit_approved", return_value=False):
+            with patch.object(auth_manager, "current_biz_date", return_value=after_day):
+                # >= T：9 行过滤后的提交与快照行索引应一致通过
+                snap = service.snapshot(shoudian, "Coal_inventory_Sheet", after_day)
+                self.assertEqual(max(c["row_index"] for c in snap["cells"]), 8)
+                payload = {"biz_date": after_day.isoformat(), "rows": [list(r) for r in filtered_rows]}
+                trusted = service.validate_regular_submission(shoudian, "Coal_inventory_Sheet", payload)
+                self.assertEqual(trusted["unit_id"], "ShouDian")
+                # >= T：旧的 18 行未过滤载荷应被拒绝
+                stale = {"biz_date": after_day.isoformat(), "rows": [list(r) for r in raw_rows]}
+                with self.assertRaises(HTTPException) as error:
+                    service.validate_regular_submission(shoudian, "Coal_inventory_Sheet", stale)
+                self.assertEqual(error.exception.status_code, 422)
+
+            with patch.object(auth_manager, "current_biz_date", return_value=before_day):
+                # < T：仍保留 18 行历史填报校验
+                hist_snap = service.snapshot(shoudian, "Coal_inventory_Sheet", before_day)
+                self.assertEqual(max(c["row_index"] for c in hist_snap["cells"]), 17)
+                hist_payload = {"biz_date": before_day.isoformat(), "rows": [list(r) for r in raw_rows]}
+                trusted_hist = service.validate_regular_submission(shoudian, "Coal_inventory_Sheet", hist_payload)
+                self.assertEqual(trusted_hist["unit_id"], "ShouDian")

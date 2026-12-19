@@ -101,6 +101,17 @@ def cell_query(db, cell):
     return db.query(model).filter_by(**identity)
 
 
+def _template_rows_for_date(legacy, sheet_key, template, biz_date):
+    """按业务日口径返回有效模板行；煤炭库存表在停报/可比模式下 >= T 时剔除北部三家。"""
+    rows = list(legacy._extract_list(template, legacy.ROW_KEYS) or [])
+    if legacy._is_coal_inventory_sheet(sheet_key, template) and biz_date is not None:
+        from backend.services.heating_metrics.unit_scope import resolve_scope_policy
+        if resolve_scope_policy(PROJECT).should_skip_entry_and_workflow(biz_date):
+            company_dict = legacy._collect_all_dicts(template).get("company_dict", {})
+            rows = [row for row in rows if not legacy._is_north_three_coal_row(row, company_dict)]
+    return rows
+
+
 def build_cells(db, sheet_key, biz_date, actor):
     # 只信任服务端基本指标模板，客户端不能指定表、单位或实际数据日期。
     from backend.projects.daily_report_25_26.api import legacy_full as legacy
@@ -110,7 +121,7 @@ def build_cells(db, sheet_key, biz_date, actor):
     names = legacy._extract_names(template)
     ensure_access(actor, sheet_key, names["unit_id"])
     columns = list(legacy._extract_list(template, legacy.COLUMN_KEYS) or [])
-    rows = list(legacy._extract_list(template, legacy.ROW_KEYS) or [])
+    rows = _template_rows_for_date(legacy, sheet_key, template, biz_date)
     dictionaries = legacy._collect_all_dicts(template)
     reverse = lambda name: {str(v).strip(): k for k, v in dictionaries.get(name, {}).items()}
     items = reverse("item_dict")
@@ -215,7 +226,7 @@ def validate_regular_submission(actor, sheet_key, payload):
         raise HTTPException(422, "请提供业务日期")
     if ordinary_readonly(actor, names["unit_id"], business_date):
         raise HTTPException(403, "历史日期或已审批数据只能通过修正申请修改")
-    template_rows = list(legacy._extract_list(template, legacy.ROW_KEYS) or [])
+    template_rows = _template_rows_for_date(legacy, sheet_key, template, business_date)
     rows = payload.get("rows")
     if not isinstance(rows, list) or len(rows) != len(template_rows):
         raise HTTPException(422, "表格行结构与模板不一致，请重载模板")
