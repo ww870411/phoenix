@@ -1,5 +1,71 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-19 对齐「不含北部三家单位」模式下收入分类对比与投诉量分项的图表及表格起点 (`DashBoard.vue`)
+- **缘由**：左侧「收入分类对比（集团）」图高 `380px` 且下方表格被 `flex: 1 1 auto` 拉伸，而右侧「投诉量分项」为 `20px` 标题 + `gap` + `260px` 图且表格贴顶自然高度，两者上下错位明显。
+- **改动点**：`frontend/src/projects/daily_report_25_26/pages/DashBoard.vue` 在 `.is-scope-exclude`（含 PDF 标准导出）下新增 `incomeChartHeight`（`290px`），并将 `.complaint-charts__title` 锁定 `height/line-height: 20px`、`.complaint-charts__item` `gap: 10px`（`20 + 10 + 260 = 290px`）；两边表格容器统一 `margin-top: 0; align-items: flex-start;` 并取消左侧 `.dashboard-table` 的纵向拉伸，确保图表底线与表格起止线整齐对齐。
+- **验证**：`npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 41.71s**（0 错误）。
+
+## 2026-12-19 数据看板双模式统一调整现货电价与生产调度信息板块位置 (`DashBoard.vue`)
+- **缘由**：按用户需求，在「含北部三家单位」与「不含北部三家单位」两种模式（含 PDF 标准导出）下，均将「辽宁省统一结算点实时电价」与「生产调度信息」移至「主城区供热联合评价」下方、「供暖单耗」展示范围条上方。
+- **改动点**：调整 `frontend/src/projects/daily_report_25_26/pages/DashBoard.vue` 中 `.dashboard-grid__item--spot-elec` 与 `.dashboard-grid__item--dispatch` 的模板顺序至 `.dashboard-grid__item--joint-eval` 之后（保持原有 `span 6 + span 6` 并排与所有内部逻辑不变）。
+- **验证**：`npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 21.10s**（0 错误）。
+
+## 2026-12-19 进一步压缩「不含北部三家单位」模式下煤耗、库存、设备三板块留白与高度 (`DashBoard.vue`)
+- **缘由**：方案 A 上线后三张卡片内部仍受默认 `padding: 20px`、`.dashboard-card__body { min-height: 220px; gap: 16px }` 及 PDF 导出 `min-height: 320px` 撑出底部留白。
+- **改动点**：`frontend/src/projects/daily_report_25_26/pages/DashBoard.vue` 在 `.is-scope-exclude`（含 PDF 标准导出）下将 `coalChartHeight` 由 `360px` 收至 `270px`、`stockChartHeight` 由 `220px` 收至 `195px`，并将三张卡片 `padding` 调为 `14px 18px`、`gap` 调为 `8px`、`min-height: auto`，同时收紧 `unit-phase-toggle` / `.dashboard-table-wrapper` 间距与表格单元格内边距 `5px 10px !important`。
+- **验证**：`npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 21.66s**（0 错误）。
+
+## 2026-12-19 数据看板「不含北部三家单位」模式调整下半区为左「标煤」跨两行、右「煤炭库存 + 运行设备表」上下叠放 (`DashBoard.vue`, `MonthlyCoalProgressCard.vue`)
+- **缘由**：3 行 × 4 列的运行设备表放进 `4 + 4 + 4` 同行三联后，高度明显低于左侧标煤消耗量与煤炭库存卡片产生白边；改为左列 `标煤消耗量对比` 跨两行（`grid-row: span 2`）、右列 `煤炭库存` 与 `各单位运行设备数量明细表` 上下叠放，使左右自然齐平并让三张卡片都拥有更宽裕的 `span 6` 展示空间。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/DashBoard.vue`：桌面端（`>= 1024px`）与 PDF 标准导出 `.is-scope-exclude` 改为 `coal: grid-column: 1 / span 6; grid-row: span 2`、`stock: grid-column: 7 / span 6`、`device: grid-column: 7 / span 6`；调整 `coalChartHeight` 为 `360px`、`stockChartHeight` 为 `220px`；移除此前针对 `span 4` 的压缩字号规则，使三表恢复舒展阅读尺寸。
+  - `frontend/src/projects/daily_report_25_26/components/MonthlyCoalProgressCard.vue`：`.completion-badges--compact` 在 `span 6` 下居中排布（`gap: 10px; max-width: 240px; font-size: 11px`）。
+- **验证**：
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 20.91s**（0 错误）。
+
+## 2026-12-19 数据看板「不含北部三家单位」模式下运行设备明细恢复表格并在表格内剔除庄河环海与燃煤锅炉列 (`DashBoard.vue`)
+- **缘由**：按用户确认，将上一轮改为 4 单位卡片栈的「运行设备数量明细」恢复为原熟悉的表格形式，并在「不含北部三家单位」模式下同步剔除 `庄河环海` 主体行与 `燃煤锅炉` 列（剩余 `北海热电厂 / 香海热电厂 / 研究院` 3 行 × `单位 / 炉机组态 / 调峰水炉 / 电锅炉` 4 列），同时保留 `4 + 4 + 4` 三联并排布局。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/DashBoard.vue`：移除 `.device-compact-grid` 模板、`deviceStatusCardList` 与相关卡片 CSS；统一恢复 `<Table :columns="deviceStatusColumns" :data="deviceStatusTableData" />`；在 `deviceStatusMeta` 中仅当 `isExcludeScope` 时过滤 `庄河环海`；新增 `visibleDeviceGroups` 在 `isExcludeScope` 时过滤 `燃煤锅炉`；桌面端及 PDF 标准导出 `.is-scope-exclude` 同步将设备表单元格字号/内边距收紧至与 `coal`/`stock` 一致的 `11px` / `6px 8px`。
+- **验证**：
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 22.94s**（0 错误）。
+
+## 2026-12-19 升级数据看板「不含北部三家单位」模式为放开式紧凑排版（`4+4+4` 三联 + 设备卡片栈 + 正排柱图 + 同步 PDF 导出） (`DashBoard.vue`, `NetworkWaterDumbbellCard.vue`, `MonthlyCoalProgressCard.vue`)
+- **缘由**：按用户确认，长期以「可比模式」（不含北部三家单位）为主视图，此前仅收紧局部高度仍偏松散；需在不影响「含北部三家单位」原版排版的前提下放开优化不含三家布局，并确保此口径下导出的 PDF 与页面一致。
+- **改动点**：
+  - **主看板（`frontend/src/projects/daily_report_25_26/pages/DashBoard.vue`）**：
+    1. **下半区重排为 `4 + 4 + 4` 一行**（`@media (min-width: 1280px)` 及 PDF 标准导出 `.dashboard-page--export-standard.is-scope-exclude`）：`标煤消耗量对比 (4)` + `煤炭库存 (4)` + `运行设备数量明细 (4)`，同步将两张子表在 `span 4` 内收紧至 `font-size: 11px !important; padding: 6px 8px !important;`；
+    2. **运行设备明细双态呈现**：`include` 模式保留原有全宽表格，`exclude` 模式切换为 4 单位紧凑卡片栈（`deviceStatusCardList` + `.device-compact-grid`，沿用炉/机/水/煤/电色系徽标展示 `本期 / 同期`），自然等高对齐左侧两张卡片；
+    3. **收入对比 + 投诉量分项**：桌面端及 PDF 标准导出由 `5 + 7` 改为 `6 + 6`；
+    4. **全部 4 项/3 项柱图水平正排与压矮提密度**：供暖单耗三联图高度压至 `295px`（`barWidth: 30`、`barCategoryGap: '30%'`），标煤对比与煤炭库存高度均为 `280px`（`barWidth: 32` / `barMaxWidth: 42`），边际利润 `barMaxWidth: 42`，投诉双图 `barWidth: 24`；上述 5 处柱图 x 轴统一改为 `rotate: 0` 正排标签并放大字号。
+  - **热网耗水量哑铃图（`frontend/src/projects/daily_report_25_26/components/NetworkWaterDumbbellCard.vue`）**：维持双图结构，新增 `isCompactWaterLayout`、`topGridTop/Height`、`dividerTop`、`subGridTop/Height`，不含三家（2 行）时将画布从 `310px` 进一步压紧至 `260px`（`dividerTop: 112px`、`Grid 1: 84px`），并增加 `.is-compact` 收紧卡片内边距与顶部汇总栏。
+  - **标煤完成率徽标（`frontend/src/projects/daily_report_25_26/components/MonthlyCoalProgressCard.vue`）**：`.completion-badges--compact` 改为 `flex: 1 1 0; min-width: 0; max-width: none; overflow-x: hidden;`，确保 3 张徽标卡在 `span 4` 宽度内一行铺满且无横向滚动条。
+- **验证**：
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 22.32s**（0 错误）。
+
+## 2026-12-19 修复数据看板首屏口径假选中闪跳与 Vue 异步 `watch` 双发 `/dashboard` 竞态 (`DashBoard.vue`)
+- **缘由**：`DashBoard.vue` 初始将 `northThreeScope` / `globalUnitScopeMode` 硬编码为 `'include'` / `'normal'`，且 `bootstrapDashboard()` 在同一同步 tick 内先赋值 `northThreeScope.value = 'exclude'` 再置 `northThreeScopeInitialized.value = true`，随后调用 `loadDashboardData()` 让出微任务时触发了默认 `flush: 'pre'` 的 `watch(northThreeScope)`，导致首屏双发 `/dashboard` 并 `abort` 第 1 次请求，同时 `finally` 无条件置位初始化标记会掩盖 `getUnitScopeConfig()` 偶发失败。
+- **改动点**：
+  - `frontend/src/projects/daily_report_25_26/pages/DashBoard.vue`：
+    1. `globalUnitScopeMode` 与 `northThreeScope` 初始改为 `''`（未就绪前显示 `读取中…`、不假高亮「含北部三家单位」）；
+    2. 移除 `watch(northThreeScope)`，改为单选框显式 `@change="handleNorthThreeScopeChange(opt.value)"`，仅用户点击时触发重载；
+    3. 仅在 `getUnitScopeConfig()` 成功或 `assignDashboardPayload()` 从 `/dashboard` 拿到 `unit_scope` 后置 `northThreeScopeInitialized = true`；`loadDashboardData()` 在 `activeScope` 为空时不传 `north_three_scope` 且按服务端返回口径写缓存与预取；`coalPlanComparison` 监听增加 `!scope` 守卫防止首屏提前误发。
+- **验证**：
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 25.32s**（0 错误）。
+
+## 2026-12-19 生产日报数据看板实现双态紧凑排版（保留含三家原版，不含三家自动收紧） (`DashBoard.vue`, `NetworkWaterDumbbellCard.vue`, `MonthlyCoalProgressCard.vue`)
+- **缘由**：后续业务长期以「可比模式」（不含北部三家单位）为主，同时仍允许在看板顶部切换至「含北部三家单位」查看原貌。原有图表高度、柱宽、哑铃图 `Grid 1` 与 12 栅格全按 6～7 家写死，导致不含三家时显得松散空旷；需在不破坏原版视觉熟悉感及不影响含三家布局的前提下，为不含三家模式提供专属紧凑排版。
+- **改动点**：
+  - **主看板（`frontend/src/projects/daily_report_25_26/pages/DashBoard.vue`）**：
+    1. `.dashboard-page` 新增 `is-scope-exclude` 状态类（`isExcludeScope = computed(() => northThreeScope.value === 'exclude')`），含三家模式完全保持原有排版与高度；
+    2. 不含三家模式下桌面端及 PDF 标准导出（`.dashboard-page--export-standard.is-scope-exclude`）将「收入分类对比 + 投诉量分项」由 `4 + 8` 调整为 `5 + 7`，并将「各单位运行设备数量明细表」保留原熟悉表格形态、限宽居中（`max-width: 960px`）及适度舒展单元格内边距（`10px 18px !important`）；
+    3. 供暖单耗三联图高度由 `450px` 动态调整为 `360px`（`unitChartHeight`）；`useMarginOption`（`barMaxWidth: 36`）、`useUnitConsumptionOption`（`barWidth: 28`、`barCategoryGap: '34%'`、收紧 `grid`）、`useCoalStdOption`（`barWidth: 28`、`barCategoryGap: '36%'`）、`useComplaintOption`（`barWidth: 24`）与 `useCoalStockOption`（`barMaxWidth: 44`）仅在 `exclude` 模式下动态收紧比例。
+  - **热网耗水量哑铃图（`frontend/src/projects/daily_report_25_26/components/NetworkWaterDumbbellCard.vue`）**：新增 `subRowCount`、`subGridHeight` 与 `chartHeight` 计算属性；外围 5 行（含三家）维持 `230px` / `450px` 原貌，2 行（不含三家）动态收紧为 `102px` / `310px` 并在 `renderBothCharts()` 后执行 `resize()`，消除下方大块空白。
+  - **标煤完成率徽标（`frontend/src/projects/daily_report_25_26/components/MonthlyCoalProgressCard.vue`）**：新增 `isCompactLayout` 与 `.completion-badges--compact`（`justify-content: center; gap: 10px`、`flex: 1 1 150px; max-width: 210px`），避免仅剩 3 张徽标卡时被强行拉伸占满半屏。
+- **验证**：
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 26.36s**（0 错误）；
+  - `node --test frontend/src/projects/daily_report_25_26/tests/networkWaterDumbbell.test.mjs`：SFC 模板与脚本编译均无错误；第 52 行因 2026-12-17 既有双口径后台预取机制先占用 `requests[1]` 而失败（与本次排版改动无关）。
+
 ## 2026-12-19 修复可比/停报模式下非全局管理员提交煤炭库存表报错「表格行结构与模板不一致」 (`data_correction.py`, `test_data_correction.py`)
 - **缘由**：全局口径设为 `comparable` 且业务日 `>= T`（`2026-12-17`）时，`GET /data_entry/sheets/Coal_inventory_Sheet/template` 与 `POST .../query` 均会剔除北部三家（`金州热电`、`北方热电`、`金普热电`）并返回 9 行（留存 3 家 × 3 煤种）；但 `data_correction.py` 的 `validate_regular_submission()`（仅对非 `Global_admin` 执行，因此 `ww870411` 可绕过而 `shoudian_filler` 被拦）与 `build_cells()` 仍直接读取原始 JSON 模板的 18 行，导致 `shoudian_filler` 提交时抛出 `422: 表格行结构与模板不一致，请重载模板`，且修正快照的 `row_index` 与前端错位。
 - **改动点**：

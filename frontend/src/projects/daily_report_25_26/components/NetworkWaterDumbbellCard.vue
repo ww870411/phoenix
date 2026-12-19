@@ -1,5 +1,5 @@
 <template>
-  <div class="water-dumbbell-card">
+  <div class="water-dumbbell-card" :class="{ 'is-compact': isCompactWaterLayout }">
     <!-- 1. 顶部标题与图例栏 -->
     <div class="water-dumbbell-header">
       <div class="water-dumbbell-header__left">
@@ -100,8 +100,8 @@
 
         <!-- 左侧哑铃图（包含集团汇总、主城区与外围双标尺） -->
         <div class="water-chart-wrapper">
-          <div ref="dayChartRef" class="water-chart-container" style="height: 450px;"></div>
-          <div class="water-scale-divider">
+          <div ref="dayChartRef" class="water-chart-container" :style="{ height: `${chartHeight}px` }"></div>
+          <div class="water-scale-divider" :style="{ top: `${dividerTop}px` }">
             <div class="water-scale-divider__line"></div>
             <span class="water-scale-divider__text">标尺尺度不同</span>
             <div class="water-scale-divider__line"></div>
@@ -122,8 +122,8 @@
 
         <!-- 右侧哑铃图（包含集团汇总、主城区与外围双标尺） -->
         <div class="water-chart-wrapper">
-          <div ref="seasonChartRef" class="water-chart-container" style="height: 450px;"></div>
-          <div class="water-scale-divider">
+          <div ref="seasonChartRef" class="water-chart-container" :style="{ height: `${chartHeight}px` }"></div>
+          <div class="water-scale-divider" :style="{ top: `${dividerTop}px` }">
             <div class="water-scale-divider__line"></div>
             <span class="water-scale-divider__text">标尺尺度不同</span>
             <div class="water-scale-divider__line"></div>
@@ -298,6 +298,27 @@ const loadData = async () => {
   }
 }
 
+const subRowCount = computed(() => {
+  const daySubs = (dayDimData.value?.items || []).filter((i) => i.key !== 'ZhuChengQu').length
+  const seasonSubs = (seasonDimData.value?.items || []).filter((i) => i.key !== 'ZhuChengQu').length
+  return Math.max(daySubs, seasonSubs, 0)
+})
+const isCompactWaterLayout = computed(() => subRowCount.value > 0 && subRowCount.value < 5)
+const topGridTop = computed(() => (isCompactWaterLayout.value ? 16 : 20))
+const topGridHeight = computed(() => (isCompactWaterLayout.value ? 68 : 76))
+const dividerTop = computed(() => (isCompactWaterLayout.value ? 112 : 132))
+const subGridTop = computed(() => (isCompactWaterLayout.value ? 136 : 160))
+const subGridHeight = computed(() => {
+  const count = subRowCount.value
+  if (count >= 5 || count === 0) return 230
+  return Math.max(82, count * 42)
+})
+const chartHeight = computed(() => {
+  const count = subRowCount.value
+  if (count >= 5 || count === 0) return 450
+  return subGridTop.value + subGridHeight.value + 40
+})
+
 /**
  * 构建双层分级自适应标尺图表 Option
  * Grid 0: 主城区 (专属万吨级标尺，避免压扁外围)
@@ -439,16 +460,16 @@ const buildDumbbellOption = (dimData, isSeason = false) => {
     grid: [
       // Grid 0: 集团汇总 + 主城区 (顶部独立双行，共用同一大标尺)
       {
-        top: 20,
-        height: 76,
+        top: topGridTop.value,
+        height: topGridHeight.value,
         left: isNarrow ? 70 : 84,
         right: isNarrow ? 86 : 105,
         containLabel: false,
       },
-      // Grid 1: 外围五单位 (下方5行自适应区域，标尺为主城区的2/5向上取整千)
+      // Grid 1: 外围单位 (按实际行数动态收紧，5行保持230px，2行进一步压紧消除空白)
       {
-        top: 160,
-        height: 230,
+        top: subGridTop.value,
+        height: subGridHeight.value,
         left: isNarrow ? 70 : 84,
         right: isNarrow ? 86 : 105,
         containLabel: false,
@@ -747,22 +768,24 @@ const renderBothCharts = () => {
 
   lastRenderedWidth = dayChartRef.value?.clientWidth || 0
 
-  // 1. 渲染左侧：本日（主城区 + 外围五单位双标尺）
+  // 1. 渲染左侧：本日（主城区 + 外围单位双标尺）
   if (dayChartRef.value) {
     if (!dayChartInstance) {
       dayChartInstance = echarts.init(dayChartRef.value)
     }
     const dayOpt = buildDumbbellOption(dayDimData.value, false)
     dayChartInstance.setOption(dayOpt, true)
+    dayChartInstance.resize()
   }
 
-  // 2. 渲染右侧：供暖期累计（主城区 + 外围五单位双标尺）
+  // 2. 渲染右侧：供暖期累计（主城区 + 外围单位双标尺）
   if (seasonChartRef.value) {
     if (!seasonChartInstance) {
       seasonChartInstance = echarts.init(seasonChartRef.value)
     }
     const seasonOpt = buildDumbbellOption(seasonDimData.value, true)
     seasonChartInstance.setOption(seasonOpt, true)
+    seasonChartInstance.resize()
   }
 }
 
@@ -1200,6 +1223,24 @@ defineExpose({
   background: #ffffff;
   white-space: nowrap;
   letter-spacing: 0.5px;
+}
+
+/* 不含北部三家单位时的紧凑模式：进一步压缩卡片内边距与汇总栏高度，保留双图结构 */
+.water-dumbbell-card.is-compact {
+  padding: 14px 18px 12px;
+}
+
+.water-dumbbell-card.is-compact .water-dumbbell-header {
+  margin-bottom: 10px;
+}
+
+.water-dumbbell-card.is-compact .water-global-summary-bar {
+  padding: 10px 16px;
+  margin-bottom: 10px;
+}
+
+.water-dumbbell-card.is-compact .water-column-header {
+  margin-bottom: 4px;
 }
 
 /* ============================================================

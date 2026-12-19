@@ -1,3 +1,32 @@
+## 2026-12-19 对齐「不含北部三家单位」模式下收入分类对比与投诉量分项图表及表格起点 (`DashBoard.vue`)
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：在 `.is-scope-exclude`（含 PDF 标准导出）下新增 `incomeChartHeight`（`290px`）对齐右侧 `complaint-charts`（`20px` 标题 + `10px` 间距 + `260px` 图 = `290px`），并统一两边表格顶边起点且取消左侧表格纵向强拉伸（`vite build` 1121 modules，41.71s 通过）。
+
+## 2026-12-19 数据看板双模式统一将现货电价与调度信息移至联合评价下方 (`DashBoard.vue`)
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：调整模板中 `.dashboard-grid__item--spot-elec` 与 `.dashboard-grid__item--dispatch` 顺序至 `.dashboard-grid__item--joint-eval` 下方、「供暖单耗」切换条上方，在含/不含两种模式及 PDF 导出下同步生效（`vite build` 1121 modules，21.10s 通过）。
+
+## 2026-12-19 进一步压缩「不含北部三家单位」煤耗、库存、设备三板块留白与高度 (`DashBoard.vue`)
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：在 `.is-scope-exclude`（含 PDF 标准导出）下将 `coalChartHeight` 收至 `270px`、`stockChartHeight` 收至 `195px`，取消三卡 `min-height`（`auto`），压缩卡片 `padding: 14px 18px`、`gap: 8px` 及子表单元格内边距 `5px 10px !important`；`include` 模式不变（`vite build` 1121 modules，21.66s 通过）。
+
+## 2026-12-19 数据看板「不含北部三家单位」下半区调整为左「标煤」跨两行、右「煤炭库存 + 运行设备表」上下叠放 (`DashBoard.vue`, `MonthlyCoalProgressCard.vue`)
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：桌面端与 PDF 标准导出 `.is-scope-exclude` 由 `4+4+4` 改为 `coal`（`1 / span 6; grid-row: span 2`，图高 `360px`）配右侧 `stock`（`7 / span 6`，图高 `220px`）+ `device`（`7 / span 6`，3 行 × 4 列）上下叠放，消除高度差留白并恢复 `span 6` 舒适字号；`include` 模式 100% 保持原样。
+- **`src/projects/daily_report_25_26/components/MonthlyCoalProgressCard.vue`**：`.completion-badges--compact` 适配 `span 6` 居中排布（`gap: 10px; max-width: 240px`）（`vite build` 1121 modules，20.91s 通过）。
+
+## 2026-12-19 运行设备明细在「不含北部三家单位」模式下恢复表格并剔除庄河环海与燃煤锅炉列 (`DashBoard.vue`)
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：移除 `deviceStatusCardList` 与 `.device-compact-grid` 卡片栈，恢复原 `<Table>` 形态（保留 `4+4+4` 三联及 PDF 同步样式）；在 `deviceStatusMeta` 与新增 `visibleDeviceGroups` 中仅于 `isExcludeScope` 下过滤 `庄河环海` 行与 `燃煤锅炉` 列（3 行 × 4 列），并统一收紧表格字号边距至 `11px` / `6px 8px`；`include` 模式仍保持完整 7 行 × 5 列全宽表格（`vite build` 1121 modules，22.94s 通过）。
+
+## 2026-12-19 升级数据看板「不含北部三家单位」模式为放开式紧凑排版 (`DashBoard.vue`, `NetworkWaterDumbbellCard.vue`, `MonthlyCoalProgressCard.vue`)
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：仅在 `is-scope-exclude`（含 `.dashboard-page--export-standard.is-scope-exclude` PDF 导出）下将「收入对比 + 投诉分项」调为 `6 + 6`，并在 `>= 1280px` 与 PDF 导出中将「标煤消耗量对比 + 煤炭库存 + 运行设备明细」重排为 `4 + 4 + 4` 同行三联；新增 `deviceStatusCardList` 在 `exclude` 模式以 4 单位色标卡片栈展示（`include` 仍保留原全宽表格）；供暖单耗图高调至 `295px`、标煤/库存图高调至 `280px`，全部少类目柱图 x 轴改为 `rotate: 0` 水平正排并收紧子表字号边距；`include` 模式 100% 保持原样。
+- **`src/projects/daily_report_25_26/components/NetworkWaterDumbbellCard.vue`**：维持双图结构新增 `isCompactWaterLayout`，不含三家（2 行）时进一步压紧画布至 `260px`（`dividerTop: 112px`、`Grid 1: 84px`）及汇总栏内边距。
+- **`src/projects/daily_report_25_26/components/MonthlyCoalProgressCard.vue`**：`.completion-badges--compact` 改为 `flex: 1 1 0; min-width: 0; max-width: none; overflow-x: hidden;` 以适配 `span 4` 卡片宽度无滚动条（`vite build` 1121 modules，22.32s 通过）。
+
+## 2026-12-19 修复数据看板首屏口径假选中闪跳与双发竞态 (`DashBoard.vue`)
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：`globalUnitScopeMode` 与 `northThreeScope` 初始改为空串（未就绪前显示 `读取中…`）；移除异步 `watch(northThreeScope)` 改用显式 `@change="handleNorthThreeScopeChange(opt.value)"` 消除程序赋值触发的 `/dashboard` 双发与 `abort` 竞态；移除 `finally` 中无条件置位 `northThreeScopeInitialized`，支持 `getUnitScopeConfig()` 偶发失败时回落由 `/dashboard` 响应回填口径；`coalPlanComparison` 监听增加 `!scope` 守卫（`vite build` 1121 modules，25.32s 通过）。
+
+## 2026-12-19 生产日报数据看板实现双态紧凑排版（含三家保留原版，不含三家自动收紧） (`DashBoard.vue`, `NetworkWaterDumbbellCard.vue`, `MonthlyCoalProgressCard.vue`)
+- **`src/projects/daily_report_25_26/pages/DashBoard.vue`**：在 `.dashboard-page` 挂载 `is-scope-exclude` 状态类（`isExcludeScope`）；`exclude` 模式下桌面端及 PDF 标准导出将「收入分类对比 + 投诉量分项」由 `4 + 8` 调为 `5 + 7`，设备明细表保留原表格形态限宽居中（`max-width: 960px`、`padding: 10px 18px !important`），供暖单耗三联图高度收至 `360px`（`unitChartHeight`），并为边际利润/供暖单耗/标煤耗量/投诉分项/煤炭库存按少类目动态调整柱宽与间距；`include` 模式 100% 保持原样。
+- **`src/projects/daily_report_25_26/components/NetworkWaterDumbbellCard.vue`**：新增 `subRowCount`、`subGridHeight` 与 `chartHeight` 计算属性，外围 5 行保持 `230px` / `450px`，不含三家仅 2 行时自动收紧至 `102px` / `310px` 并在 `renderBothCharts()` 后执行 `resize()`。
+- **`src/projects/daily_report_25_26/components/MonthlyCoalProgressCard.vue`**：新增 `isCompactLayout` 与 `.completion-badges--compact` 样式，仅 3 张徽标卡时居中紧凑排布（`max-width: 210px`），避免强行拉满整行（`vite build` 1121 modules，26.36s 通过）。
+
 ## 2026-12-18 修复数据展示页面在可比模式下导出截图与 Excel 仍残留北部三家单位问题 (`DisplayRuntimeView.vue`, `display-screenshot.test.mjs`)
 - **`src/projects/daily_report_25_26/pages/DisplayRuntimeView.vue`**：升级 `prepareExportWorkbook()` 模板回填逻辑——表 1（`1.集团全口径汇总表`）改为按 `res.rows.length` 动态计算 `effectiveLastRow`、在 `labelColumns` 纳入第 `0` 列「经营单位」，并由新增的 `syncExportGroupedColumnMerges()` 重建 `A` 列单位分组纵向合并单元格；表 2（`2.分析简报`）由新增的 `trimExportWorksheetColumns()` 与 `syncExportCrosstabHeaders()` 按 `res.columns`、`res.column_headers`、`res.column_groups` 裁剪右侧多余列、更新两级表头并重建标题及单位分组横向合并。
 - **`tests/display-screenshot.test.mjs`**：基于真实 `/25-26生产日报标准模板.xlsx` 补充可比模式下表 1（40 行）与表 2（14 列）导出结构及截图 HTML 验证用例（`node --test` 6 passed；`vite build` 1121 modules，20.83s 通过）。

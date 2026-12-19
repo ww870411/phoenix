@@ -1,5 +1,5 @@
 <template>
-  <div class="dashboard-page" :style="pageStyles">
+  <div class="dashboard-page" :class="{ 'is-scope-exclude': isExcludeScope }" :style="pageStyles">
     <!-- PDF 标准宽屏导出全屏遮罩 -->
     <div v-if="isExportingPdf" class="pdf-export-loading-mask">
       <div class="pdf-export-loading-card">
@@ -259,14 +259,15 @@
                   type="radio"
                   name="dashboardNorthThreeScope"
                   :value="opt.value"
-                  v-model="northThreeScope"
+                  :checked="northThreeScope === opt.value"
+                  @change="handleNorthThreeScopeChange(opt.value)"
                 />
                 <span>{{ opt.label }}</span>
               </label>
             </div>
             <span class="dashboard-scope-group__meta">
               全局：{{ globalUnitScopeLabel }}
-              <template v-if="hasGlobalCutoffDate && globalUnitScopeMode !== 'normal'">
+              <template v-if="hasGlobalCutoffDate && globalUnitScopeMode && globalUnitScopeMode !== 'normal'">
                 · T={{ globalUnitCutoffDate }}
               </template>
             </span>
@@ -674,7 +675,7 @@
 
       <section class="dashboard-grid__item dashboard-grid__item--income">
         <Card title="收入分类对比（集团）" extra="单位：万元">
-          <EChart :option="incomeOpt" height="380px" />
+          <EChart :option="incomeOpt" :height="incomeChartHeight" />
           <div class="dashboard-table-wrapper dashboard-table-wrapper--compact">
             <Table :columns="incomeColumns" :data="incomeTableData" />
           </div>
@@ -704,7 +705,27 @@
         </Card>
       </section>
 
-      <!-- 业务日电力现货大盘（左栏） -->
+      <!-- 各单位热网耗水量对比情况（置于供暖单耗对比上方） -->
+      <section class="dashboard-grid__item dashboard-grid__item--water">
+        <NetworkWaterDumbbellCard
+          ref="networkWaterCardRef"
+          :project-key="projectKey"
+          :biz-date="pushDateValue || dashboardData.meta.pushDate"
+          :north-three-scope="northThreeScope"
+          :cache-epoch="scopeCacheEpoch"
+        />
+      </section>
+
+      <!-- 主城区供热联合评价双图（置于热网耗水量下方、供暖单耗对比上方，占整行） -->
+      <section class="dashboard-grid__item dashboard-grid__item--joint-eval">
+        <JointEvaluationDashboardCard
+          ref="jointEvalCardRef"
+          :project-key="projectKey"
+          :biz-date="pushDateValue || dashboardData.meta.pushDate"
+        />
+      </section>
+
+      <!-- 业务日电力现货大盘（左栏，两种模式下均置于主城区供热联合评价下方） -->
       <section class="dashboard-grid__item dashboard-grid__item--spot-elec">
         <Card
           title="辽宁省统一结算点实时电价"
@@ -781,7 +802,7 @@
         </Card>
       </section>
 
-      <!-- 业务日生产调度信息（右栏） -->
+      <!-- 业务日生产调度信息（右栏，两种模式下均置于主城区供热联合评价下方） -->
       <section class="dashboard-grid__item dashboard-grid__item--dispatch">
         <Card title="生产调度信息">
           <template #default>
@@ -866,26 +887,6 @@
         </Card>
       </section>
 
-      <!-- 各单位热网耗水量对比情况（置于供暖单耗对比上方） -->
-      <section class="dashboard-grid__item dashboard-grid__item--water">
-        <NetworkWaterDumbbellCard
-          ref="networkWaterCardRef"
-          :project-key="projectKey"
-          :biz-date="pushDateValue || dashboardData.meta.pushDate"
-          :north-three-scope="northThreeScope"
-          :cache-epoch="scopeCacheEpoch"
-        />
-      </section>
-
-      <!-- 主城区供热联合评价双图（置于热网耗水量下方、供暖单耗对比上方，占整行） -->
-      <section class="dashboard-grid__item dashboard-grid__item--joint-eval">
-        <JointEvaluationDashboardCard
-          ref="jointEvalCardRef"
-          :project-key="projectKey"
-          :biz-date="pushDateValue || dashboardData.meta.pushDate"
-        />
-      </section>
-
       <section class="dashboard-grid__item dashboard-grid__item--unit-toggle">
         <div class="unit-phase-toggle" role="group" aria-label="供暖单耗展示范围">
           <span class="unit-phase-toggle__label">展示范围：</span>
@@ -904,19 +905,19 @@
 
       <section class="dashboard-grid__item dashboard-grid__item--unit">
         <Card title="供暖热单耗对比" :extra="`单位：${unitSeries.units['供暖热单耗'] || '—'}`">
-          <EChart :option="unitHeatOpt" height="450px" />
+          <EChart :option="unitHeatOpt" :height="unitChartHeight" />
         </Card>
       </section>
 
       <section class="dashboard-grid__item dashboard-grid__item--unit">
         <Card title="供暖电单耗对比" :extra="`单位：${unitSeries.units['供暖电单耗'] || '—'}`">
-          <EChart :option="unitElecOpt" height="450px" />
+          <EChart :option="unitElecOpt" :height="unitChartHeight" />
         </Card>
       </section>
 
       <section class="dashboard-grid__item dashboard-grid__item--unit">
         <Card title="供暖水单耗对比" :extra="`单位：${unitSeries.units['供暖水单耗'] || '—'}`">
-          <EChart :option="unitWaterOpt" height="450px" />
+          <EChart :option="unitWaterOpt" :height="unitChartHeight" />
         </Card>
       </section>
 
@@ -986,7 +987,7 @@
             :cache-epoch="scopeCacheEpoch"
             @loading="isStaticCoalPlanLoading = $event"
           >
-            <EChart :option="coalStdOpt" height="340px" />
+            <EChart :option="coalStdOpt" :height="coalChartHeight" />
           </MonthlyCoalProgressCard>
           <div class="dashboard-table-wrapper">
             <Table :columns="coalStdColumns" :data="coalStdTableData" />
@@ -997,7 +998,7 @@
 
       <section class="dashboard-grid__item dashboard-grid__item--stock">
         <Card title="煤炭库存" subtitle="厂内/港口/在途（堆积）" extra="单位：吨">
-          <EChart :option="coalStockOpt" height="300px" />
+          <EChart :option="coalStockOpt" :height="stockChartHeight" />
           <div class="dashboard-table-wrapper">
             <Table :columns="coalStockColumns" :data="coalStockTableData" />
           </div>
@@ -1538,9 +1539,9 @@ const effectiveBizDate = computed(() => {
 })
 
 const projectKey = 'daily_report_25_26'
-const globalUnitScopeMode = ref('normal')
+const globalUnitScopeMode = ref('')
 const globalUnitCutoffDate = ref('')
-const northThreeScope = ref('include')
+const northThreeScope = ref('')
 const northThreeScopeInitialized = ref(false)
 const northThreeScopeOptions = [
   {
@@ -1566,6 +1567,7 @@ const normalizeScopeValue = (val) => {
   return clean === 'exclude' || clean === 'comparable' ? 'exclude' : 'include'
 }
 const globalUnitScopeLabel = computed(() => {
+  if (!globalUnitScopeMode.value) return '读取中…'
   const mode = normalizeGlobalMode(globalUnitScopeMode.value)
   if (mode === 'comparable') return '可比模式'
   if (mode === 'stop_report') return '停报模式'
@@ -1574,6 +1576,12 @@ const globalUnitScopeLabel = computed(() => {
 const northThreeScopeLabel = computed(() => {
   return northThreeScope.value === 'exclude' ? '不含北部三家单位' : '含北部三家单位'
 })
+// 不含北部三家单位时启用紧凑双态排版，切回含三家模式时 100% 保持原版布局与高度。
+const isExcludeScope = computed(() => northThreeScope.value === 'exclude')
+const incomeChartHeight = computed(() => (isExcludeScope.value ? '290px' : '380px'))
+const unitChartHeight = computed(() => (isExcludeScope.value ? '295px' : '450px'))
+const coalChartHeight = computed(() => (isExcludeScope.value ? '270px' : '340px'))
+const stockChartHeight = computed(() => (isExcludeScope.value ? '195px' : '300px'))
 let suppressDashboardWatchDepth = 0
 // 初始化查询业务日期期间也显示占位，避免先闪出空页面和选日提示。
 const isLoading = ref(true)
@@ -1884,9 +1892,10 @@ async function loadDashboardData(showDate = '', options = {}) {
   }
   const requestId = invalidateDashboardRequest()
   const normalizedShowDate = typeof showDate === 'string' ? showDate.trim() : ''
-  const activeScope = normalizeScopeValue(options.northThreeScope ?? northThreeScope.value)
-  const cacheKey = getDashboardCacheKey(normalizedShowDate, activeScope)
-  const allowCache = options.allowCache !== false
+  const rawScope = options.northThreeScope ?? northThreeScope.value
+  const activeScope = rawScope ? normalizeScopeValue(rawScope) : ''
+  const cacheKey = activeScope ? getDashboardCacheKey(normalizedShowDate, activeScope) : ''
+  const allowCache = options.allowCache !== false && Boolean(cacheKey)
   const cachedPayload = allowCache ? dashboardCache.get(cacheKey) : undefined
 
   dashboardError.value = ''
@@ -1910,9 +1919,12 @@ async function loadDashboardData(showDate = '', options = {}) {
       signal: controller.signal,
     })
     if (dashboardDisposed || requestId !== dashboardRequestId || controller.signal.aborted) return
-    cacheDashboardPayload(normalizedShowDate, activeScope, payload)
+    const resolvedScope =
+      activeScope ||
+      normalizeScopeValue(payload?.north_three_scope ?? payload?.default_north_three_scope)
+    cacheDashboardPayload(normalizedShowDate, resolvedScope, payload)
     assignDashboardPayload(payload, { showDate: normalizedShowDate })
-    prefetchAlternateDashboardScope(normalizedShowDate, activeScope, payload?.push_date || '')
+    prefetchAlternateDashboardScope(normalizedShowDate, resolvedScope, payload?.push_date || '')
   } catch (err) {
     if (requestId !== dashboardRequestId || dashboardDisposed || err?.name === 'AbortError') {
       return
@@ -3036,7 +3048,11 @@ const deviceStatusMeta = computed(() => {
   const section = deviceStatusSection.value
   const fallbackOrgs = ['北海热电厂', '香海热电厂', '金州热电', '北方热电', '金普热电', '庄河环海', '研究院']
 
-  const orgs = Array.isArray(section?.['单位']) ? section['单位'] : fallbackOrgs
+  const rawOrgs = Array.isArray(section?.['单位']) ? section['单位'] : fallbackOrgs
+  // 不含北部三家单位模式下，运行设备明细表一并剔除庄河环海主体。
+  const orgs = isExcludeScope.value
+    ? rawOrgs.filter((org) => String(org).trim() !== '庄河环海')
+    : rawOrgs
   const currentData = section?.['本期数据'] || {}
   const peerData = section?.['同期数据'] || {}
 
@@ -3072,8 +3088,15 @@ const deviceGroups = [
   }
 ]
 
+// 不含北部三家单位模式下，运行设备明细表不展示“燃煤锅炉”字段。
+const visibleDeviceGroups = computed(() => {
+  return isExcludeScope.value
+    ? deviceGroups.filter((g) => g.title !== '燃煤锅炉')
+    : deviceGroups
+})
+
 const deviceStatusColumns = computed(() => {
-  return ['单位', ...deviceGroups.map(g => g.title)]
+  return ['单位', ...visibleDeviceGroups.value.map(g => g.title)]
 })
 
 const deviceStatusTableData = computed(() => {
@@ -3082,7 +3105,7 @@ const deviceStatusTableData = computed(() => {
   return orgs.map((org) => {
     const row = [org]
     
-    deviceGroups.forEach(group => {
+    visibleDeviceGroups.value.forEach(group => {
       const items = group.metrics.map(m => {
         const currentVal = normalizeMetricValue(currentData[org]?.[m.key])
         const peerVal = normalizeMetricValue(peerData[org]?.[m.key])
@@ -3859,9 +3882,12 @@ const bootstrapDashboard = async () => {
         typeof scopeResult.value.cutoff_date === 'string'
           ? scopeResult.value.cutoff_date.trim()
           : ''
-      northThreeScope.value = defaultScopeForGlobalMode(mode)
+      // 用户若在初始化期间已手动切换口径，保留用户选择。
+      if (!northThreeScopeInitialized.value) {
+        northThreeScope.value = defaultScopeForGlobalMode(mode)
+        northThreeScopeInitialized.value = true
+      }
     }
-    northThreeScopeInitialized.value = true
 
     const payload = dateResult.status === 'fulfilled' ? dateResult.value : null
     // 用户已在初始化请求期间选日时，保留用户选择。
@@ -3877,16 +3903,19 @@ const bootstrapDashboard = async () => {
     }
   } catch (err) {
     console.warn('[dashboard] 获取业务日期或口径配置失败', err)
-  } finally {
-    northThreeScopeInitialized.value = true
   }
   await loadDashboardData()
 }
 
-watch(northThreeScope, (nextScope, prevScope) => {
-  if (!northThreeScopeInitialized.value || nextScope === prevScope) return
+// 仅响应用户显式点击切换口径，避免程序初始化赋值引发 Vue 异步 watch 双发与 Abort 竞态。
+const handleNorthThreeScopeChange = (nextScope) => {
+  const normalized = normalizeScopeValue(nextScope)
+  const changed = northThreeScope.value !== normalized
+  northThreeScopeInitialized.value = true
+  northThreeScope.value = normalized
+  if (!changed) return
   loadDashboardData(selectedShowDate.value || pushDateValue.value || '')
-})
+}
 
 const useTempOption = (series, highlightDate) => {
   const highlightKey = normalizeDateKey(highlightDate)
@@ -4010,17 +4039,22 @@ const useTempOption = (series, highlightDate) => {
 const useMarginOption = (seriesData) => {
   const series = Array.isArray(seriesData) ? seriesData : []
   const categories = series.map((item) => item.org)
+  const compactBarMaxWidth = isExcludeScope.value ? 42 : undefined
   return {
     tooltip: { trigger: 'axis' },
     legend: { data: ['直接收入', '煤成本', '外购热成本', '水电辅材成本', '可比煤价边际利润'], bottom: 0 },
-    grid: { left: 40, right: 20, top: 40, bottom: 80 },
-    xAxis: { type: 'category', data: categories },
+    grid: isExcludeScope.value
+      ? { left: 44, right: 20, top: 38, bottom: 68 }
+      : { left: 40, right: 20, top: 40, bottom: 80 },
+    xAxis: isExcludeScope.value
+      ? { type: 'category', data: categories, axisLabel: { interval: 0, rotate: 0, fontSize: 12 } }
+      : { type: 'category', data: categories },
     yAxis: { type: 'value' },
     series: [
-      { name: '直接收入', type: 'bar', stack: 'base', data: series.map((item) => roundOrZero(item.direct)) },
-      { name: '煤成本', type: 'bar', stack: 'base', data: series.map((item) => -roundOrZero(item.coal)) },
-      { name: '外购热成本', type: 'bar', stack: 'base', data: series.map((item) => -roundOrZero(item.purchaseHeat)) },
-      { name: '水电辅材成本', type: 'bar', stack: 'base', data: series.map((item) => -roundOrZero(item.utilities)) },
+      { name: '直接收入', type: 'bar', stack: 'base', barMaxWidth: compactBarMaxWidth, data: series.map((item) => roundOrZero(item.direct)) },
+      { name: '煤成本', type: 'bar', stack: 'base', barMaxWidth: compactBarMaxWidth, data: series.map((item) => -roundOrZero(item.coal)) },
+      { name: '外购热成本', type: 'bar', stack: 'base', barMaxWidth: compactBarMaxWidth, data: series.map((item) => -roundOrZero(item.purchaseHeat)) },
+      { name: '水电辅材成本', type: 'bar', stack: 'base', barMaxWidth: compactBarMaxWidth, data: series.map((item) => -roundOrZero(item.utilities)) },
       {
         name: '可比煤价边际利润',
         type: 'line',
@@ -4249,11 +4283,13 @@ const useUnitConsumptionOption = (seriesData, metricName, orientation = 'vertica
       Number.isFinite(item.peer) ? Number(item.peer) : null,
     )
 
+    const unitBarWidth = isExcludeScope.value ? 30 : 24
+    const unitCategoryGap = isExcludeScope.value ? '30%' : '45%'
     chartSeries.push({
       name: currentLabel,
       type: 'bar',
-      barWidth: 24,
-      barCategoryGap: '45%',
+      barWidth: unitBarWidth,
+      barCategoryGap: unitCategoryGap,
       barGap: '10%',
       itemStyle: { color: currentBarColor },
       data: plotCurrent,
@@ -4274,8 +4310,8 @@ const useUnitConsumptionOption = (seriesData, metricName, orientation = 'vertica
     chartSeries.push({
       name: peerLabel,
       type: 'bar',
-      barWidth: 24,
-      barCategoryGap: '45%',
+      barWidth: unitBarWidth,
+      barCategoryGap: unitCategoryGap,
       barGap: '10%',
       itemStyle: {
         color: peerBarColor,
@@ -4321,7 +4357,9 @@ const useUnitConsumptionOption = (seriesData, metricName, orientation = 'vertica
     },
     grid: isHorizontal
       ? { left: 120, right: 50, top: 50, bottom: 90 }
-      : { left: 50, right: 50, top: 70, bottom: 90 },
+      : (isExcludeScope.value
+        ? { left: 46, right: 26, top: 56, bottom: 58 }
+        : { left: 50, right: 50, top: 70, bottom: 90 }),
     xAxis: isHorizontal
       ? {
           type: 'value',
@@ -4334,8 +4372,8 @@ const useUnitConsumptionOption = (seriesData, metricName, orientation = 'vertica
           axisLabel: {
             interval: 0,
             hideOverlap: false,
-            rotate: 30,
-            fontSize: 11,
+            rotate: isExcludeScope.value ? 0 : 30,
+            fontSize: isExcludeScope.value ? 12 : 11,
           },
         },
     yAxis: isHorizontal
@@ -4517,7 +4555,9 @@ const useCoalStdOption = (seriesData) => {
       },
     },
     legend: { data: ['本期', '同期'], bottom: 0 },
-    grid: { left: 40, right: 30, top: 50, bottom: 60 },
+    grid: isExcludeScope.value
+      ? { left: 48, right: 24, top: 50, bottom: 48 }
+      : { left: 40, right: 30, top: 50, bottom: 60 },
     xAxis: {
       type: 'category',
       data: categories,
@@ -4525,8 +4565,8 @@ const useCoalStdOption = (seriesData) => {
     axisLabel: {
       interval: 0,
       hideOverlap: false,
-      rotate: 30,
-      fontSize: 11,
+      rotate: isExcludeScope.value ? 0 : 30,
+      fontSize: isExcludeScope.value ? 12 : 11,
     },
   },
     yAxis: {
@@ -4540,7 +4580,8 @@ const useCoalStdOption = (seriesData) => {
       {
         name: '本期',
         type: 'bar',
-        barWidth: 18,
+        barWidth: isExcludeScope.value ? 32 : 18,
+        barCategoryGap: isExcludeScope.value ? '32%' : undefined,
         data: current.map((value) => (Number.isFinite(value) ? value : null)),
         itemStyle: { color: '#2563eb' },
         label: {
@@ -4560,7 +4601,8 @@ const useCoalStdOption = (seriesData) => {
       {
         name: '同期',
         type: 'bar',
-        barWidth: 18,
+        barWidth: isExcludeScope.value ? 32 : 18,
+        barCategoryGap: isExcludeScope.value ? '32%' : undefined,
         data: peer.map((value) => (Number.isFinite(value) ? value : null)),
         itemStyle: {
           color: '#0ea5e9',
@@ -4623,15 +4665,17 @@ const useComplaintSingleOption = (metricKey, { companies, buckets, unitLabel }) 
       formatter: tooltipFormatter,
     },
     legend: { data: ['本期', '同期'], bottom: 0 },
-    grid: { left: 40, right: 24, top: 50, bottom: 60 },
+    grid: isExcludeScope.value
+      ? { left: 36, right: 16, top: 44, bottom: 46 }
+      : { left: 40, right: 24, top: 50, bottom: 60 },
     xAxis: {
       type: 'category',
       data: categories,
       axisLabel: {
         hideOverlap: false,
         interval: 0,
-        rotate: 30,
-        fontSize: 10,
+        rotate: isExcludeScope.value ? 0 : 30,
+        fontSize: isExcludeScope.value ? 11 : 10,
       },
       axisTick: { alignWithLabel: true },
     },
@@ -4646,7 +4690,7 @@ const useComplaintSingleOption = (metricKey, { companies, buckets, unitLabel }) 
       {
         name: '本期',
         type: 'bar',
-        barWidth: 20,
+        barWidth: isExcludeScope.value ? 24 : 20,
         data: currentData,
         itemStyle: { color: '#2563eb' },
         label: {
@@ -4662,7 +4706,7 @@ const useComplaintSingleOption = (metricKey, { companies, buckets, unitLabel }) 
       {
         name: '同期',
         type: 'bar',
-        barWidth: 20,
+        barWidth: isExcludeScope.value ? 24 : 20,
         data: peerData,
         itemStyle: {
           color: '#f97316',
@@ -4704,11 +4748,15 @@ const useCoalStockOption = (seriesPayload) => {
   return {
     tooltip: { trigger: 'axis' },
     legend: { data: [...stacks], bottom: 0 },
-    grid: { left: 40, right: 20, top: 40, bottom: 60 },
+    grid: isExcludeScope.value
+      ? { left: 46, right: 18, top: 40, bottom: 52 }
+      : { left: 40, right: 20, top: 40, bottom: 60 },
     xAxis: {
       type: 'category',
       data: companies,
-      axisLabel: { hideOverlap: true },
+      axisLabel: isExcludeScope.value
+        ? { interval: 0, hideOverlap: false, rotate: 0, fontSize: 12 }
+        : { hideOverlap: true },
       axisTick: { alignWithLabel: true },
     },
     yAxis: { type: 'value', splitLine: { lineStyle: { type: 'dashed' } } },
@@ -4719,6 +4767,7 @@ const useCoalStockOption = (seriesPayload) => {
           name: stack,
           type: 'bar',
           stack: 'total',
+          barMaxWidth: isExcludeScope.value ? 42 : undefined,
           data: values.map((value) => (Number.isFinite(value) ? Number(value) : 0)),
           itemStyle: { color: colorMap[stack] || palette[index % palette.length] },
         }
@@ -5528,8 +5577,8 @@ async function loadCoalPlanComparison(dateStr) {
 
 watch(
   () => [effectiveBizDate.value, northThreeScope.value],
-  ([newDate]) => {
-    if (!newDate) return
+  ([newDate, scope]) => {
+    if (!newDate || !scope) return
     loadCoalPlanComparison(newDate)
   },
   { immediate: true, flush: 'sync' },
@@ -7713,6 +7762,85 @@ watch(
     display: flex;
     align-items: center;
   }
+
+  /* 不含北部三家单位专属紧凑排版：切回含三家模式自动恢复原版 */
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--income {
+    grid-column: span 6;
+  }
+
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--complaint {
+    grid-column: span 6;
+  }
+
+  /* 收入对比与投诉分项上下严格对齐：图表区统一 290px（20px 标题 + 10px 间距 + 260px 图） */
+  .dashboard-page.is-scope-exclude .complaint-charts__item {
+    gap: 10px;
+  }
+
+  .dashboard-page.is-scope-exclude .complaint-charts__title {
+    height: 20px;
+    line-height: 20px;
+  }
+
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--income .dashboard-table-wrapper--compact,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--complaint .dashboard-table-wrapper--small {
+    margin-top: 0;
+    align-items: flex-start;
+  }
+
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--income .dashboard-table-wrapper--compact > .dashboard-table {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  /* 方案 A：左列标煤跨两行，右列煤炭库存与运行设备明细表上下叠放，高度自然齐平 */
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--coal {
+    grid-column: 1 / span 6;
+    grid-row: span 2;
+  }
+
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--stock {
+    grid-column: 7 / span 6;
+  }
+
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--device {
+    grid-column: 7 / span 6;
+  }
+
+  /* 压缩煤耗、库存、设备三板块内部留白与高度，消除卡片底部空区 */
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--coal > .dashboard-card,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--stock > .dashboard-card,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--device > .dashboard-card {
+    padding: 14px 18px;
+    gap: 8px;
+    min-height: auto;
+  }
+
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--coal .dashboard-card__body,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--stock .dashboard-card__body,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--device .dashboard-card__body {
+    min-height: auto;
+    gap: 8px;
+  }
+
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--coal .unit-phase-toggle {
+    margin: 2px 0 0;
+  }
+
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--coal .dashboard-table-wrapper,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--stock .dashboard-table-wrapper,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--device .dashboard-table-wrapper {
+    margin-top: 2px;
+  }
+
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--coal .dashboard-table th,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--coal .dashboard-table td,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--stock .dashboard-table th,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--stock .dashboard-table td,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--device .dashboard-table th,
+  .dashboard-page.is-scope-exclude .dashboard-grid__item--device .dashboard-table td {
+    padding: 5px 10px !important;
+  }
 }
 
 .dashboard-card {
@@ -8889,6 +9017,81 @@ watch(
   min-height: auto !important;
   display: flex !important;
   align-items: center !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--income {
+  grid-column: span 6 !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--complaint {
+  grid-column: span 6 !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .complaint-charts__item {
+  gap: 10px !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .complaint-charts__title {
+  height: 20px !important;
+  line-height: 20px !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--income .dashboard-table-wrapper--compact,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--complaint .dashboard-table-wrapper--small {
+  margin-top: 0 !important;
+  align-items: flex-start !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--income .dashboard-table-wrapper--compact > .dashboard-table {
+  flex: 0 0 auto !important;
+  width: 100% !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--coal {
+  grid-column: 1 / span 6 !important;
+  grid-row: span 2 !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--stock {
+  grid-column: 7 / span 6 !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--device {
+  grid-column: 7 / span 6 !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--coal > .dashboard-card,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--stock > .dashboard-card,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--device > .dashboard-card {
+  padding: 14px 18px !important;
+  gap: 8px !important;
+  min-height: auto !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--coal .dashboard-card__body,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--stock .dashboard-card__body,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--device .dashboard-card__body {
+  min-height: auto !important;
+  gap: 8px !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--coal .unit-phase-toggle {
+  margin: 2px 0 0 !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--coal .dashboard-table-wrapper,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--stock .dashboard-table-wrapper,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--device .dashboard-table-wrapper {
+  margin-top: 2px !important;
+}
+
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--coal .dashboard-table th,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--coal .dashboard-table td,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--stock .dashboard-table th,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--stock .dashboard-table td,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--device .dashboard-table th,
+.dashboard-page--export-standard.is-scope-exclude .dashboard-grid__item--device .dashboard-table td {
+  padding: 5px 10px !important;
 }
 
 .dashboard-page--export-standard .dashboard-card {

@@ -6,7 +6,7 @@
     </header>
     <div v-if="loading" class="monthly-coal-message" role="status">正在读取完成率…</div>
     <div v-else-if="error" class="monthly-coal-message error" role="alert">{{ error }} <button type="button" @click="load">重试</button></div>
-    <div v-else class="completion-badges" aria-label="各单位计划完成率">
+    <div v-else class="completion-badges" :class="{ 'completion-badges--compact': isCompactLayout }" aria-label="各单位计划完成率">
       <span v-for="row in displayRows" :key="row.name" class="completion-badge" :style="completionStyle(row.completion_percent)" :title="completionDetail(row)" :aria-label="completionDetail(row)" tabindex="0">
         <span class="completion-badge-top">
           <span>{{ row.name }}</span>
@@ -52,6 +52,9 @@ const displayRows = computed(() => {
         const plan = items.find(row => row.company === code || row.company_cn === name)
         return { ...plan, name, comparison, status: plan?.status || 'missing_plan' }
       })
+})
+const isCompactLayout = computed(() => {
+  return props.northThreeScope === 'exclude' || Boolean(data.value?.hide_north_three ?? (data.value?.scope_mode === 'comparable'))
 })
 // 展示取整，百分比计算与渐变配色仍使用接口返回的原始精度。
 const number = value => value === null || value === undefined ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 0 })
@@ -163,6 +166,9 @@ onBeforeUnmount(() => {
 button { font: inherit; font-size: 11px; cursor: pointer; color: #64748b; border: 1px solid #dce5ef; border-radius: 5px; padding: 3px 7px; background: #fff; }button:disabled { opacity: .5; cursor: default; }
 .completion-badges { display: flex; flex-wrap: nowrap; gap: 6px; padding: 2px 0 8px; overflow-x: auto; }
 .completion-badge { display: flex; flex: 1 0 auto; flex-direction: column; min-width: 100px; gap: 5px; padding: 6px 8px; background: linear-gradient(110deg, var(--completion-bg-start, #f8fafc), var(--completion-bg-end, #f1f5f9)); border: 1px solid var(--completion-border, #e2e8f0); border-radius: 5px; font-size: 11px; color: #63788d; }
+.completion-badges--compact { justify-content: center; gap: 10px; overflow-x: hidden; }
+.completion-badges--compact .completion-badge { flex: 1 1 0; min-width: 0; max-width: 240px; padding: 6px 10px; }
+.completion-badges--compact .completion-values { font-size: 11px; }
 .completion-badge-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; white-space: nowrap; }
 .completion-values { text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; color: #52667b; }
 .completion-badge strong { color: var(--completion-color, #94a3b8); font-size: 12px; font-variant-numeric: tabular-nums; }
