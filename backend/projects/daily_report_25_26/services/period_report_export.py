@@ -40,6 +40,8 @@ from backend.services.heating_metrics.daily_engine import (
 )
 from backend.services.heating_metrics.season_utils import get_peer_date, get_season_period
 from .daily_brief import number
+from .complaint_statistics import calculate as calculate_complaint_statistics, normalize as normalize_complaint_text
+from .kdocs_complaint_service import download_kdocs_workbook_bytes
 from .period_report import compute_period_plans, compute_period_weather, report_value
 from .period_report_files import format_beijing_time, format_file_size, sanitize_filename
 from .spot_analytics_helper import (
@@ -788,6 +790,159 @@ def _resolve_derived_metric(
     return report_value(calculated.get(key, {}).get(value_field))
 
 
+def _load_kdocs_gongre_net_complaints(target_end: date) -> Dict[str, Any]:
+    """
+    仅在导出涉及 26-27 供暖期（结束日期 >= 2026-11-01）时，拉取一次金山文档 12345 投诉底表，
+    按与日报表自动填报一致的口径（转办 + 已办结 + 类型=投诉）汇总逐日净投诉量字典。
+    若网络不可达、凭证失效或解析异常，优雅降级返回 ok=False，由调用方回退原数据库取值。
+    """
+    if target_end < date(2026, 11, 1):
+        return {"ok": False, "daily_counts": {}, "min_date": None, "max_date": None, "note": ""}
+    try:
+        file_bytes, filename = download_kdocs_workbook_bytes()
+        parsed = calculate_complaint_statistics(file_bytes, target_end.isoformat())
+        records = parsed.get("records") or []
+        daily_counts: Dict[date, int] = {}
+        min_d: Optional[date] = None
+        max_d: Optional[date] = None
+        for rec in records:
+            d_str = rec.get("date")
+            if not d_str:
+                continue
+            try:
+                rec_d = date.fromisoformat(str(d_str)[:10])
+            except ValueError:
+                continue
+            if min_d is None or rec_d < min_d:
+                min_d = rec_d
+            if max_d is None or rec_d > max_d:
+                max_d = rec_d
+            if (
+                rec.get("source") == "转办"
+                and rec.get("status") == "已办结"
+                and normalize_complaint_text(rec.get("type")) == "投诉"
+            ):
+                daily_counts[rec_d] = daily_counts.get(rec_d, 0) + 1
+        if min_d is None or max_d is None:
+            return {
+                "ok": False,
+                "daily_counts": {},
+                "min_date": None,
+                "max_date": None,
+                "note": "12345底表无有效日期记录，主城区/供热公司净投诉量沿用数据库原值",
+            }
+        return {
+            "ok": True,
+            "daily_counts": daily_counts,
+            "min_date": min_d,
+            "max_date": max_d,
+            "filename": filename,
+            "note": f"主城区/供热公司净投诉量已按12345底表重算({min_d.isoformat()}~{max_d.isoformat()}，去年同期沿用库值)",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "daily_counts": {},
+            "min_date": None,
+            "max_date": None,
+            "note": f"12345底表拉取失败，主城区/供热公司净投诉量已回退数据库原值({exc})",
+        }
+
+
+def _fetch_complaint_area_map(db: Session, season_period: str) -> Dict[str, float]:
+    """读取指定供暖期用于重算万平方米净投诉量的供暖收费面积字典（万㎡）。"""
+    rows = db.execute(text("""
+        SELECT company, value
+        FROM constant_data
+        WHERE period = :period
+          AND item = 'amount_heating_fee_area'
+          AND company IN ('GongRe', 'ZhuangHe', 'YanJiuYuan', 'JinZhou', 'BeiFang', 'JinPu')
+    """), {"period": season_period}).mappings().all()
+    area_map = {str(r["company"]): float(r["value"] or 0.0) for r in rows}
+    area_5 = sum(area_map.get(c, 0.0) for c in RETAINED_GROUP_COMPANIES)
+    area_8 = area_5 + sum(area_map.get(c, 0.0) for c in ("JinZhou", "BeiFang", "JinPu"))
+    return {
+        "GongRe": area_map.get("GongRe", 0.0),
+        "ZhuChengQu": area_map.get("GongRe", 0.0),
+        "area_5": area_5,
+        "area_8": area_8,
+    }
+
+
+def _apply_kdocs_gongre_net_complaints(
+    vals: Dict[Tuple[str, str], Optional[float]],
+    w_start: date,
+    w_end: date,
+    *,
+    kdocs_bundle: Optional[Dict[str, Any]],
+    db: Optional[Session] = None,
+    area_cache: Optional[Dict[str, Dict[str, float]]] = None,
+    policy: Optional[UnitScopePolicy] = None,
+    is_peer: bool = False,
+) -> None:
+    """
+    若 [w_start, w_end] 完整处于金山文档 12345 底表日期覆盖范围内，
+    按（转办 + 已办结 + 类型=投诉）重算供热公司净投诉量，并联动重算主城区、集团汇总及其万平方米净投诉量。
+    """
+    if not kdocs_bundle or not kdocs_bundle.get("ok"):
+        return
+    min_d: Optional[date] = kdocs_bundle.get("min_date")
+    max_d: Optional[date] = kdocs_bundle.get("max_date")
+    if min_d is None or max_d is None or w_start < min_d or w_end > max_d:
+        return
+
+    daily_counts: Dict[date, int] = kdocs_bundle.get("daily_counts") or {}
+    new_gr = 0.0
+    cur = w_start
+    while cur <= w_end:
+        new_gr += float(daily_counts.get(cur, 0))
+        cur += timedelta(days=1)
+
+    old_gr = float(vals.get(("GongRe", "amount_daily_net_complaints")) or 0.0)
+    delta = new_gr - old_gr
+
+    active_policy = policy or resolve_scope_policy()
+    area_info: Dict[str, float] = {}
+    if db is not None:
+        season = get_season_period(w_end)
+        if area_cache is not None:
+            if season not in area_cache:
+                try:
+                    area_cache[season] = _fetch_complaint_area_map(db, season)
+                except Exception:
+                    area_cache[season] = {}
+            area_info = area_cache[season]
+        else:
+            try:
+                area_info = _fetch_complaint_area_map(db, season)
+            except Exception:
+                area_info = {}
+
+    if ("GongRe", "amount_daily_net_complaints") in vals:
+        vals[("GongRe", "amount_daily_net_complaints")] = new_gr
+        if ("GongRe", "amount_daily_net_complaints_per_10k_m2") in vals and area_info.get("GongRe", 0.0) > 0:
+            vals[("GongRe", "amount_daily_net_complaints_per_10k_m2")] = new_gr / area_info["GongRe"]
+
+    if ("ZhuChengQu", "amount_daily_net_complaints") in vals:
+        new_zc = max(0.0, float(vals.get(("ZhuChengQu", "amount_daily_net_complaints")) or 0.0) + delta)
+        vals[("ZhuChengQu", "amount_daily_net_complaints")] = new_zc
+        if ("ZhuChengQu", "amount_daily_net_complaints_per_10k_m2") in vals and area_info.get("ZhuChengQu", 0.0) > 0:
+            vals[("ZhuChengQu", "amount_daily_net_complaints_per_10k_m2")] = new_zc / area_info["ZhuChengQu"]
+
+    if ("Group", "amount_daily_net_complaints") in vals:
+        new_grp = max(0.0, float(vals.get(("Group", "amount_daily_net_complaints")) or 0.0) + delta)
+        vals[("Group", "amount_daily_net_complaints")] = new_grp
+        grp_area = active_policy.group_area_for_window(
+            area_info.get("area_8", 0.0),
+            area_info.get("area_5", 0.0),
+            w_start,
+            w_end,
+            is_peer=is_peer,
+        )
+        if ("Group", "amount_daily_net_complaints_per_10k_m2") in vals and grp_area > 0:
+            vals[("Group", "amount_daily_net_complaints_per_10k_m2")] = new_grp / grp_area
+
+
 def _query_subjects_metrics(
     engine: HeatingAnalysisEngine,
     keys: Sequence[str],
@@ -796,6 +951,10 @@ def _query_subjects_metrics(
     *,
     include_peer: bool = False,
     subjects: Optional[Sequence[Tuple[str, str]]] = None,
+    kdocs_bundle: Optional[Dict[str, Any]] = None,
+    db: Optional[Session] = None,
+    area_cache: Optional[Dict[str, Dict[str, float]]] = None,
+    policy: Optional[UnitScopePolicy] = None,
 ) -> Tuple[Dict[Tuple[str, str], Optional[float]], Dict[Tuple[str, str], Optional[float]]]:
     """统一通过 HeatingAnalysisEngine 批量计算有效主体指定区间的本期（及可选同期）指标值。"""
     engine_keys = _expand_engine_query_keys(keys)
@@ -817,6 +976,19 @@ def _query_subjects_metrics(
                 curr_vals[(comp_code, k)] = 0.0
                 if include_peer:
                     peer_vals[(comp_code, k)] = 0.0
+
+    if kdocs_bundle and ("amount_daily_net_complaints" in keys or "amount_daily_net_complaints_per_10k_m2" in keys):
+        _apply_kdocs_gongre_net_complaints(
+            curr_vals, w_start, w_end,
+            kdocs_bundle=kdocs_bundle, db=db, area_cache=area_cache, policy=policy, is_peer=False,
+        )
+        if include_peer:
+            p_start = get_peer_date(w_start)
+            p_end = get_peer_date(w_end)
+            _apply_kdocs_gongre_net_complaints(
+                peer_vals, p_start, p_end,
+                kdocs_bundle=kdocs_bundle, db=db, area_cache=area_cache, policy=policy, is_peer=True,
+            )
 
     return curr_vals, peer_vals
 
@@ -865,6 +1037,9 @@ def compute_monthly_cumulative_data(
     *,
     subjects: Optional[Sequence[Tuple[str, str]]] = None,
     north_three_scope: Optional[str] = None,
+    kdocs_bundle: Optional[Dict[str, Any]] = None,
+    area_cache: Optional[Dict[str, Dict[str, float]]] = None,
+    policy: Optional[UnitScopePolicy] = None,
 ) -> Dict[str, Any]:
     """
     计算指定月份切片 (月初 ~ 截止日) 各主体各指标的当月累计实际值、同期累计值、月度计划值及气象均值。
@@ -872,7 +1047,9 @@ def compute_monthly_cumulative_data(
     m_start: date = month_info["month_start"]
     m_cutoff: date = month_info["month_cutoff"]
     curr_vals, peer_vals = _query_subjects_metrics(
-        engine, keys, m_start, m_cutoff, include_peer=True, subjects=subjects
+        engine, keys, m_start, m_cutoff,
+        include_peer=True, subjects=subjects,
+        kdocs_bundle=kdocs_bundle, db=db, area_cache=area_cache, policy=policy,
     )
 
     # 复用单月口径提取该月度计划值（含主城区与集团层级自动聚合，Sheet 6 仅需月度计划无需期间动态分解）
@@ -993,6 +1170,11 @@ def _write_daily_wide_sheet(
     daily_weather_map: Dict[date, Dict[str, Any]],
     subjects: Optional[Sequence[Tuple[str, str]]] = None,
     scope_desc: str = "",
+    kdocs_bundle: Optional[Dict[str, Any]] = None,
+    db: Optional[Session] = None,
+    area_cache: Optional[Dict[str, Dict[str, float]]] = None,
+    policy: Optional[UnitScopePolicy] = None,
+    complaint_note: str = "",
     data_font: Font,
     bold_data_font: Font,
     data_border: Border,
@@ -1005,12 +1187,13 @@ def _write_daily_wide_sheet(
     ws8 = wb.create_sheet(title="每日分主体指标宽表")
     prev_desc = f" | 上期: {prev_start.isoformat()}~{prev_end.isoformat()}" if (has_prev and prev_start and prev_end) else ""
     scope_seg = f" | 口径: {scope_desc}" if scope_desc else ""
+    complaint_seg = f" | {complaint_note}" if complaint_note else ""
     ws8.cell(
         row=1,
         column=1,
         value=(
             f"供暖集团每日分主体全量指标明细宽表 "
-            f"[本期: {start.isoformat()}~{end.isoformat()} | 同期: {peer_start.isoformat()}~{peer_end.isoformat()}{prev_desc}{scope_seg} | "
+            f"[本期: {start.isoformat()}~{end.isoformat()} | 同期: {peer_start.isoformat()}~{peer_end.isoformat()}{prev_desc}{scope_seg}{complaint_seg} | "
             f"气象四列仅在集团全口径汇总行展示]"
         ),
     )
@@ -1040,7 +1223,9 @@ def _write_daily_wide_sheet(
             seen_days.add(cur_day)
 
             day_vals, _ = _query_subjects_metrics(
-                engine, keys, cur_day, cur_day, include_peer=False, subjects=active_subjects
+                engine, keys, cur_day, cur_day,
+                include_peer=False, subjects=active_subjects,
+                kdocs_bundle=kdocs_bundle, db=db, area_cache=area_cache, policy=policy,
             )
             w_row = daily_weather_map.get(cur_day, {})
             t_max = w_row.get("max_temp")
@@ -1438,6 +1623,11 @@ def generate_period_report_xlsx(
     except Exception:
         pass
 
+    # 拉取一次金山文档 12345 投诉底表（仅 26-27 季生效），覆盖 Sheet 1/6/7/8 主城区/供热公司净投诉量重算
+    kdocs_bundle = _load_kdocs_gongre_net_complaints(end)
+    complaint_note = str(kdocs_bundle.get("note") or "").strip()
+    area_cache: Dict[str, Dict[str, float]] = {}
+
     keys = [m[1] for m in METRICS_WHITELIST]
     windows = [("curr", start, end), ("sync", peer_start, peer_end)]
     if has_prev and prev_start and prev_end:
@@ -1447,7 +1637,9 @@ def generate_period_report_xlsx(
     values: Dict[Tuple[str, str, str], Optional[float]] = {}
     for side, w_start, w_end in windows:
         side_vals, _ = _query_subjects_metrics(
-            engine, keys, w_start, w_end, include_peer=False, subjects=active_subjects
+            engine, keys, w_start, w_end,
+            include_peer=False, subjects=active_subjects,
+            kdocs_bundle=kdocs_bundle, db=db, area_cache=area_cache, policy=policy,
         )
         for (comp_code, k), val in side_vals.items():
             values[(side, comp_code, k)] = val
@@ -1459,7 +1651,9 @@ def generate_period_report_xlsx(
     covered_months = list_covered_months(start, end)
     mtd_bundles = [
         compute_monthly_cumulative_data(
-            db, engine, keys, m_info, subjects=active_subjects, north_three_scope=north_three_scope
+            db, engine, keys, m_info,
+            subjects=active_subjects, north_three_scope=north_three_scope,
+            kdocs_bundle=kdocs_bundle, area_cache=area_cache, policy=policy,
         )
         for m_info in covered_months
     ]
@@ -1490,17 +1684,24 @@ def generate_period_report_xlsx(
     if has_prev and prev_start and prev_end:
         mode_str = "整月对标" if comp_dates["is_full_month"] else f"等长追溯{comp_dates['days_count']}天"
         date_desc += f" | 环比上期: {prev_start.isoformat()} ~ {prev_end.isoformat()} ({mode_str})"
+    if complaint_note:
+        date_desc += f" | {complaint_note}"
     ws1.cell(row=1, column=1, value=f"供暖集团周期生产运行多维指标对标全景表 [{date_desc}]")
 
-    # 2. 表头构建（本期对标 + 月计划/当月累计对标 + 同比 + 环比）
+    # 2. 表头构建（本期实际 + 同比 + 环比[可选] + 期间计划分解测算 + 月度计划/当月累计对标）
     headers1 = [
         "主体编码", "单位名称", "指标分类", "系统字段名", "指标名称", "单位",
-        "本期实际值", "期间计划分解测算", "期间计划完成率", "期间计划进度偏差",
-        "月度计划值", "当月累计实际值", "月计划完成率", "月计划偏差",
-        "同期实际值", "同比增减", "同比增幅"
+        "本期实际值",
+        "同期实际值", "同比增减", "同比增幅",
     ]
     if has_prev:
         headers1.extend(["上期实际值", "环比增减", "环比增幅"])
+    headers1.extend([
+        "期间计划分解测算", "期间计划完成率", "期间计划进度偏差",
+        "月度计划值", "当月累计实际值", "月计划完成率", "月计划偏差",
+    ])
+    percent_cols1 = (10, 13, 15, 19) if has_prev else (10, 12, 16)
+    diff_cols1 = (9, 12) if has_prev else (9,)
 
     ws1.append(headers1)  # 第2行表头
 
@@ -1538,22 +1739,25 @@ def generate_period_report_xlsx(
 
             row_data: List[Any] = [
                 comp_code, comp_cn, category, key, label, unit,
-                curr_val, p_plan_val, p_plan_rate, p_plan_diff,
-                m_plan_val, mtd_val, m_plan_rate, m_plan_diff,
-                sync_val, yoy_diff, yoy_rate
+                curr_val,
+                sync_val, yoy_diff, yoy_rate,
             ]
             if has_prev:
                 row_data.extend([prev_val, mom_diff, mom_rate])
+            row_data.extend([
+                p_plan_val, p_plan_rate, p_plan_diff,
+                m_plan_val, mtd_val, m_plan_rate, m_plan_diff,
+            ])
 
             ws1.append(row_data)
             _style_metric_row(
                 ws1, row_idx, len(row_data),
                 is_summary=is_summary_comp,
                 decimals=decimals,
-                percent_cols=(9, 13, 17, 20),
+                percent_cols=percent_cols1,
                 center_cols=(1, 3, 4, 6),
                 left_cols=(2, 5),
-                diff_cols=(16, 19),
+                diff_cols=diff_cols1,
                 is_percent_metric=(key in PERCENT_VALUE_KEYS),
                 data_font=data_font,
                 bold_data_font=bold_data_font,
@@ -1571,24 +1775,35 @@ def generate_period_report_xlsx(
     )
     mtd_weather = end_month_bundle["weather"]
     weather_rows = [
-        ("Group", "集团全口径汇总", "气象气温", "aver_temp_main_city", "主城区平均气温", "℃",
-         weather_info.get("avgTemp"), None, None, None,
-         None, mtd_weather.get("avgTemp"), None, None,
-         weather_info.get("peerAvgTemp"), weather_info.get("yoyDiff"), None,
-         weather_info.get("prevAvgTemp"), weather_info.get("momDiff"), None),
-        ("Group", "集团全口径汇总", "气象气温", "min_temp_main_city", "主城区最低气温", "℃",
-         weather_info.get("minTemp"), None, None, None,
-         None, mtd_weather.get("minTemp"), None, None,
-         None, None, None, None, None, None),
-        ("Group", "集团全口径汇总", "气象气温", "max_temp_main_city", "主城区最高气温", "℃",
-         weather_info.get("maxTemp"), None, None, None,
-         None, mtd_weather.get("maxTemp"), None, None,
-         None, None, None, None, None, None),
+        {
+            "key": "aver_temp_main_city", "label": "主城区平均气温",
+            "curr": weather_info.get("avgTemp"), "mtd": mtd_weather.get("avgTemp"),
+            "sync": weather_info.get("peerAvgTemp"), "yoy_diff": weather_info.get("yoyDiff"),
+            "prev": weather_info.get("prevAvgTemp"), "mom_diff": weather_info.get("momDiff"),
+        },
+        {
+            "key": "min_temp_main_city", "label": "主城区最低气温",
+            "curr": weather_info.get("minTemp"), "mtd": mtd_weather.get("minTemp"),
+            "sync": None, "yoy_diff": None, "prev": None, "mom_diff": None,
+        },
+        {
+            "key": "max_temp_main_city", "label": "主城区最高气温",
+            "curr": weather_info.get("maxTemp"), "mtd": mtd_weather.get("maxTemp"),
+            "sync": None, "yoy_diff": None, "prev": None, "mom_diff": None,
+        },
     ]
     for w_row in weather_rows:
-        w_data = list(w_row[:17])
+        w_data: List[Any] = [
+            "Group", "集团全口径汇总", "气象气温", w_row["key"], w_row["label"], "℃",
+            w_row["curr"],
+            w_row["sync"], w_row["yoy_diff"], None,
+        ]
         if has_prev:
-            w_data.extend(w_row[17:20])
+            w_data.extend([w_row["prev"], w_row["mom_diff"], None])
+        w_data.extend([
+            None, None, None,
+            None, w_row["mtd"], None, None,
+        ])
         ws1.append(w_data)
         for col_i in range(1, len(w_data) + 1):
             cell = ws1.cell(row=row_idx, column=col_i)
@@ -1831,12 +2046,13 @@ def generate_period_report_xlsx(
         f"{b['meta']['month_label']}({b['meta']['month_start'].isoformat()}~{b['meta']['month_cutoff'].isoformat()})"
         for b in mtd_bundles
     )
+    complaint_seg6 = f" | {complaint_note}" if complaint_note else ""
     ws6.cell(
         row=1,
         column=1,
         value=(
             f"供暖集团当月累计完成与月度计划对标分析表 "
-            f"[口径: {scope_detail_label} | 统计周期: {start.isoformat()} ~ {end.isoformat()} | 累计口径: {month_range_desc}]"
+            f"[口径: {scope_detail_label} | 统计周期: {start.isoformat()} ~ {end.isoformat()} | 累计口径: {month_range_desc}{complaint_seg6}]"
         )
     )
     headers6 = [
@@ -1949,12 +2165,13 @@ def generate_period_report_xlsx(
     ws7 = wb.create_sheet(title="历周精选指标趋势")
     weekly_periods = build_weekly_periods(start, end)
     weekly_nov1 = get_heating_season_nov1(start)
+    complaint_seg7 = f"；{complaint_note}" if complaint_note else ""
     ws7.cell(
         row=1,
         column=1,
         value=(
             f"供暖集团历周精选指标趋势对标表 [自{weekly_nov1.isoformat()}起按7天切分历周并附本期({start.isoformat()}~{end.isoformat()}) | "
-            f"口径: {scope_detail_label}；工商业售热量=高温水+售汽×{STEAM_HEAT_FACTOR}；热网补水含主城区一次网电厂补水]"
+            f"口径: {scope_detail_label}；工商业售热量=高温水+售汽×{STEAM_HEAT_FACTOR}；热网补水含主城区一次网电厂补水{complaint_seg7}]"
         ),
     )
     headers7 = [
@@ -1990,17 +2207,23 @@ def generate_period_report_xlsx(
                 w_sync_vals = {(c, k): values.get(("sync", c, k)) for c, _ in active_subjects for k in weekly_biz_keys}
             elif wp_start is not None and wp_end is not None:
                 w_sync_vals, _ = _query_subjects_metrics(
-                    engine, weekly_biz_keys, wp_start, wp_end, include_peer=False, subjects=active_subjects
+                    engine, weekly_biz_keys, wp_start, wp_end,
+                    include_peer=False, subjects=active_subjects,
+                    kdocs_bundle=kdocs_bundle, db=db, area_cache=area_cache, policy=policy,
                 )
             else:
                 w_sync_vals = {}
         else:
             w_curr_vals, _ = _query_subjects_metrics(
-                engine, weekly_biz_keys, w_start_d, w_end_d, include_peer=False, subjects=active_subjects
+                engine, weekly_biz_keys, w_start_d, w_end_d,
+                include_peer=False, subjects=active_subjects,
+                kdocs_bundle=kdocs_bundle, db=db, area_cache=area_cache, policy=policy,
             )
             if wp_start is not None and wp_end is not None:
                 w_sync_vals, _ = _query_subjects_metrics(
-                    engine, weekly_biz_keys, wp_start, wp_end, include_peer=False, subjects=active_subjects
+                    engine, weekly_biz_keys, wp_start, wp_end,
+                    include_peer=False, subjects=active_subjects,
+                    kdocs_bundle=kdocs_bundle, db=db, area_cache=area_cache, policy=policy,
                 )
             else:
                 w_sync_vals = {}
@@ -2100,6 +2323,11 @@ def generate_period_report_xlsx(
         daily_weather_map=wide_weather_map,
         subjects=active_subjects,
         scope_desc=scope_detail_label,
+        kdocs_bundle=kdocs_bundle,
+        db=db,
+        area_cache=area_cache,
+        policy=policy,
+        complaint_note=complaint_note,
         data_font=data_font,
         bold_data_font=bold_data_font,
         data_border=data_border,

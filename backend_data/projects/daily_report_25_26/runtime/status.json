@@ -22722,9 +22722,9 @@
         }
       },
       "publish": {
-        "status": "pending",
-        "published_by": null,
-        "published_at": null
+        "status": "published",
+        "published_by": "ww870411",
+        "published_at": "2026-12-20T17:11:12.404866+08:00"
       }
     }
   }

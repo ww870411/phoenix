@@ -362,23 +362,25 @@ class PeriodReportTests(TestCase):
             ws1 = wb1['指标对标全景总表']
             self.assertIn('当月累计(2026-11): 2026-11-01 ~ 2026-11-28 (28/30天, 时间进度93.3%)', ws1['A1'].value)
             headers1 = list(ws1.values)[1]
-            self.assertEqual(headers1[10:14], ('月度计划值', '当月累计实际值', '月计划完成率', '月计划偏差'))
+            self.assertEqual(headers1[7:10], ('同期实际值', '同比增减', '同比增幅'))
+            self.assertEqual(headers1[10:13], ('期间计划分解测算', '期间计划完成率', '期间计划进度偏差'))
+            self.assertEqual(headers1[13:17], ('月度计划值', '当月累计实际值', '月计划完成率', '月计划偏差'))
 
-            # 校验 Group 供热量行
+            # 校验 Group 供热量行（has_prev=False 时月计划组位于列索引 13..16）
             rows1 = list(ws1.values)[2:]
             grp_heat = next(r for r in rows1 if r[0] == 'Group' and r[3] == 'amount_heat_supply')
             self.assertAlmostEqual(grp_heat[6], 584547.59, places=2)
-            self.assertAlmostEqual(grp_heat[10], 1725699.24, places=2)
-            self.assertAlmostEqual(grp_heat[11], 1999288.65, places=2)
-            self.assertAlmostEqual(grp_heat[12], round(1999288.65 / 1725699.24, 4), places=4)
-            self.assertAlmostEqual(grp_heat[13], round(1999288.65 - 1725699.24, 2), places=2)
+            self.assertAlmostEqual(grp_heat[13], 1725699.24, places=2)
+            self.assertAlmostEqual(grp_heat[14], 1999288.65, places=2)
+            self.assertAlmostEqual(grp_heat[15], round(1999288.65 / 1725699.24, 4), places=4)
+            self.assertAlmostEqual(grp_heat[16], round(1999288.65 - 1725699.24, 2), places=2)
 
             # 校验 Group 供暖热单耗行（累计单耗 vs 月度单耗计划）
             grp_rate = next(r for r in rows1 if r[0] == 'Group' and r[3] == 'rate_heat_per_10k_m2')
             self.assertAlmostEqual(grp_rate[6], 120.96, places=2)
-            self.assertAlmostEqual(grp_rate[10], 325.10, places=2)
-            self.assertAlmostEqual(grp_rate[11], 420.33, places=2)
-            self.assertAlmostEqual(grp_rate[12], round(420.33 / 325.10, 4), places=4)
+            self.assertAlmostEqual(grp_rate[13], 325.10, places=2)
+            self.assertAlmostEqual(grp_rate[14], 420.33, places=2)
+            self.assertAlmostEqual(grp_rate[15], round(420.33 / 325.10, 4), places=4)
 
             # 校验 Sheet 6 当月累计与月计划对标
             ws6 = wb1['当月累计与月计划对标']
@@ -401,9 +403,9 @@ class PeriodReportTests(TestCase):
             ws2_1 = wb2['指标对标全景总表']
             self.assertIn('当月累计(2026-12): 2026-12-01 ~ 2026-12-05', ws2_1['A1'].value)
             dec_row1 = next(r for r in list(ws2_1.values)[2:] if r[0] == 'Group' and r[3] == 'amount_heat_supply')
-            self.assertAlmostEqual(dec_row1[10], 2000000.0, places=2)
-            self.assertAlmostEqual(dec_row1[11], 400000.0, places=2)
-            self.assertAlmostEqual(dec_row1[12], 0.2, places=4)
+            self.assertAlmostEqual(dec_row1[13], 2000000.0, places=2)
+            self.assertAlmostEqual(dec_row1[14], 400000.0, places=2)
+            self.assertAlmostEqual(dec_row1[15], 0.2, places=4)
 
             rows2_6 = list(wb2['当月累计与月计划对标'].values)[2:]
             nov_row6 = next(r for r in rows2_6 if r[0] == '2026-11' and r[5] == 'Group' and r[8] == 'amount_heat_supply')
@@ -890,8 +892,8 @@ class PeriodReportTests(TestCase):
             rows1 = list(ws1.values)[2:]
             eff_row = next(r for r in rows1 if r[0] == 'Group' and r[3] == 'rate_overall_efficiency')
             self.assertAlmostEqual(eff_row[6], 0.8523, places=4)
-            self.assertAlmostEqual(eff_row[14], 0.8400, places=4)
-            self.assertAlmostEqual(eff_row[15], 0.0123, places=4)
+            self.assertAlmostEqual(eff_row[7], 0.8400, places=4)
+            self.assertAlmostEqual(eff_row[8], 0.0123, places=4)
             ic_row = next(r for r in rows1 if r[0] == 'Group' and r[3] == 'amount_industrial_commercial_heat_sales')
             self.assertAlmostEqual(ic_row[6], 300.0 + 20.0 * 2.952, places=2)
             wf_row = next(r for r in rows1 if r[0] == 'Group' and r[3] == 'consumption_total_network_fill_water')
@@ -900,7 +902,7 @@ class PeriodReportTests(TestCase):
             eff_row_idx = next(idx for idx, r in enumerate(ws1.iter_rows(min_row=3, values_only=True), start=3)
                                if r[0] == 'Group' and r[3] == 'rate_overall_efficiency')
             self.assertEqual(ws1.cell(row=eff_row_idx, column=7).number_format, '0.00%')
-            self.assertEqual(ws1.cell(row=eff_row_idx, column=16).number_format, '+0.00%;-0.00%;0.00%')
+            self.assertEqual(ws1.cell(row=eff_row_idx, column=9).number_format, '+0.00%;-0.00%;0.00%')
             # 确认 Sheet 1 包含 6 项新增辅材/燃油耗量指标且覆盖全部 10 家主体
             aux_expected = {
                 'consumption_oil': ('耗油量', 43.12, 14.67, 12.50),
@@ -917,7 +919,7 @@ class PeriodReportTests(TestCase):
                 bh_aux = next(r for r in aux_rows if r[0] == 'BeiHai')
                 self.assertEqual((grp_aux[4], grp_aux[5]), (aux_cn, '吨'))
                 self.assertAlmostEqual(grp_aux[6], grp_curr, places=2)
-                self.assertAlmostEqual(grp_aux[14], grp_sync, places=2)
+                self.assertAlmostEqual(grp_aux[7], grp_sync, places=2)
                 self.assertAlmostEqual(bh_aux[6], bh_curr, places=2)
 
             # 2. 验证 Sheet 7 历周精选指标趋势（第1周 + 第2周(本期)）
@@ -1371,3 +1373,130 @@ class PeriodReportTests(TestCase):
         self.assertAlmostEqual(m_incl[('ZhuChengQu', 'consumption_station_heat')], 1000.0, places=2)
         self.assertAlmostEqual(m_incl[('Group', 'consumption_station_heat')], 2075.0, places=2)
         self.assertAlmostEqual(p_incl[('Group', 'consumption_station_heat')], 2075.0, places=2)
+
+    def test_export_xlsx_recomputes_gongre_net_complaints_from_kdocs_across_all_sheets(self):
+        """26-27 底表覆盖范围内：Sheet 1/6/7/8 的供热公司、主城区、集团净投诉量及万㎡净投诉量联动重算，2025 同期保持原库值。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        start, end = date(2026, 11, 8), date(2026, 11, 14)
+        fake_kdocs = {
+            'ok': True,
+            'daily_counts': {
+                date(2026, 11, 2): 3,  # 第1周 (11.01~11.07)
+                date(2026, 11, 9): 2,  # 本期 (11.08~11.14)
+                date(2026, 11, 12): 1, # 本期 (11.08~11.14)
+            },
+            'min_date': date(2026, 11, 1),
+            'max_date': date(2026, 11, 14),
+            'filename': 'fake_12345.xlsx',
+            'note': '主城区/供热公司净投诉量已按12345底表重算(2026-11-01~2026-11-14，去年同期沿用库值)',
+        }
+        area_rows = [
+            {'company': 'GongRe', 'value': 2000.0},
+            {'company': 'ZhuangHe', 'value': 400.0},
+            {'company': 'YanJiuYuan', 'value': 100.0},
+        ]
+        db = MagicMock()
+
+        def fake_execute(sql_obj, params=None):
+            m = MagicMock()
+            if 'constant_data' in str(sql_obj):
+                m.mappings.return_value.all.return_value = area_rows
+            else:
+                m.mappings.return_value.all.return_value = []
+            return m
+
+        db.execute.side_effect = fake_execute
+
+        def fake_analysis(company, keys, s, e, **kwargs):
+            # 模拟数据库原值：2026 期间供热公司有旧值 9（应被 KDocs 覆盖），2025 同期值为 5（应保留）
+            if s.year == 2025:
+                base = 5.0 if company in ('GongRe', 'ZhuChengQu', 'Group') else 0.0
+                return {
+                    'amount_daily_net_complaints': {'value_biz_date': base},
+                    'amount_daily_net_complaints_per_10k_m2': {'value_biz_date': base / 2000.0 if base else 0.0},
+                }
+            if company == 'ZhuangHe':
+                return {
+                    'amount_daily_net_complaints': {'value_biz_date': 4.0},
+                    'amount_daily_net_complaints_per_10k_m2': {'value_biz_date': 4.0 / 400.0},
+                }
+            if company == 'GongRe':
+                return {
+                    'amount_daily_net_complaints': {'value_biz_date': 9.0},
+                    'amount_daily_net_complaints_per_10k_m2': {'value_biz_date': 9.0 / 2000.0},
+                }
+            if company == 'ZhuChengQu':
+                return {
+                    'amount_daily_net_complaints': {'value_biz_date': 9.0},
+                    'amount_daily_net_complaints_per_10k_m2': {'value_biz_date': 9.0 / 2000.0},
+                }
+            if company == 'Group':
+                return {
+                    'amount_daily_net_complaints': {'value_biz_date': 13.0},
+                    'amount_daily_net_complaints_per_10k_m2': {'value_biz_date': 13.0 / 2500.0},
+                }
+            return {}
+
+        from backend.services.heating_metrics.unit_scope import UnitScopePolicy
+        with patch(module + '.resolve_scope_policy', return_value=UnitScopePolicy(
+            global_mode='comparable', effective_mode='comparable',
+            cutoff_date=date(2026, 12, 17), stop_denom_mode='end_period',
+        )), patch(module + '._load_kdocs_gongre_net_complaints', return_value=fake_kdocs), \
+                patch(module + '.HeatingAnalysisEngine') as analysis, \
+                patch(module + '.compute_period_and_month_plans', return_value=({}, {})), \
+                patch(module + '.compute_period_weather', return_value={}), \
+                patch(module + '.DailyDashboardEngine') as daily:
+            analysis.return_value.compute_analysis_rows.side_effect = fake_analysis
+            daily.return_value.compute_temperature_data.return_value = []
+
+            wb = openpyxl.load_workbook(generate_period_report_xlsx(db, start, end, include_prev=True, north_three_scope='exclude'))
+
+        # Sheet 1：本期[6]=3/7, 同期[7]=5, 上期[10]=3/7, 当月累计[17]=6/10
+        ws1 = wb['指标对标全景总表']
+        self.assertIn('已按12345底表重算', ws1['A1'].value)
+        headers1 = list(ws1.values)[1]
+        self.assertEqual(
+            headers1[6:],
+            (
+                '本期实际值', '同期实际值', '同比增减', '同比增幅',
+                '上期实际值', '环比增减', '环比增幅',
+                '期间计划分解测算', '期间计划完成率', '期间计划进度偏差',
+                '月度计划值', '当月累计实际值', '月计划完成率', '月计划偏差',
+            ),
+        )
+        s1_rows = list(ws1.values)[2:]
+        gr_s1 = next(r for r in s1_rows if r[0] == 'GongRe' and r[3] == 'amount_daily_net_complaints')
+        grp_s1 = next(r for r in s1_rows if r[0] == 'Group' and r[3] == 'amount_daily_net_complaints')
+        grp_rate_s1 = next(r for r in s1_rows if r[0] == 'Group' and r[3] == 'amount_daily_net_complaints_per_10k_m2')
+        self.assertEqual((gr_s1[6], gr_s1[7], gr_s1[10], gr_s1[17]), (3.0, 5.0, 3.0, 6.0))
+        self.assertEqual((grp_s1[6], grp_s1[7], grp_s1[10], grp_s1[17]), (7.0, 5.0, 7.0, 10.0))
+        self.assertAlmostEqual(grp_rate_s1[6], 7.0 / 2500.0, places=6)
+
+        # Sheet 6：当月累计供热=6, 集团=10
+        ws6 = wb['当月累计与月计划对标']
+        self.assertIn('已按12345底表重算', ws6['A1'].value)
+        s6_rows = list(ws6.values)[2:]
+        gr_s6 = next(r for r in s6_rows if r[5] == 'GongRe' and r[8] == 'amount_daily_net_complaints')
+        grp_s6 = next(r for r in s6_rows if r[5] == 'Group' and r[8] == 'amount_daily_net_complaints')
+        self.assertEqual(gr_s6[11], 6.0)
+        self.assertEqual(grp_s6[11], 10.0)
+
+        # Sheet 7：第1周 (11.01~11.07) 供热=3, 集团=7；本期 (11.08~11.14) 供热=3, 集团=7
+        ws7 = wb['历周精选指标趋势']
+        self.assertIn('已按12345底表重算', ws7['A1'].value)
+        s7_rows = list(ws7.values)[2:]
+        w1_gr = next(r for r in s7_rows if r[0] == '第1周' and r[5] == 'GongRe' and r[8] == 'amount_daily_net_complaints')
+        w1_grp = next(r for r in s7_rows if r[0] == '第1周' and r[5] == 'Group' and r[8] == 'amount_daily_net_complaints')
+        w2_gr = next(r for r in s7_rows if '本期' in r[0] and r[5] == 'GongRe' and r[8] == 'amount_daily_net_complaints')
+        self.assertEqual((w1_gr[11], w1_grp[11], w2_gr[11]), (3.0, 7.0, 3.0))
+
+        # Sheet 8：逐日宽表 2026-11-09 供热=2, 集团=6；2026-11-10 供热=0, 集团=4
+        ws8 = wb['每日分主体指标宽表']
+        self.assertIn('已按12345底表重算', ws8['A1'].value)
+        headers8 = list(ws8.values)[1]
+        net_col = headers8.index('当日净投诉量(件)')
+        s8_rows = list(ws8.values)[2:]
+        d09_gr = next(r for r in s8_rows if r[0] == '2026-11-09' and r[1] == 'GongRe')
+        d09_grp = next(r for r in s8_rows if r[0] == '2026-11-09' and r[1] == 'Group')
+        d10_gr = next(r for r in s8_rows if r[0] == '2026-11-10' and r[1] == 'GongRe')
+        self.assertEqual((d09_gr[net_col], d09_grp[net_col], d10_gr[net_col]), (2.0, 6.0, 0.0))

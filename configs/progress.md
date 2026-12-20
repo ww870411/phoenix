@@ -1,5 +1,21 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-20 调整导出 XLSX《指标对标全景总表》列顺序：同比、环比组置于计划组之前 (`period_report_export.py`, `test_period_report.py`)
+- **改动点**：
+  - `backend/projects/daily_report_25_26/services/period_report_export.py`：Sheet 1 列顺序调整为 `基础信息(1-6)` → `本期实际值(7)` → `同比组(8-10)` → `环比组(11-13，可选)` → `期间计划分解测算组(3列)` → `月度计划/当月累计组(4列)`；同步动态计算 `percent_cols1` 与 `diff_cols1` 并按字段名构造末尾气象行，避免 `include_prev` 开关切换时样式/数值错位。
+  - `backend/projects/daily_report_25_26/tests/test_period_report.py`：同步更新 Sheet 1 列索引断言。
+- **验证**：`python -m pytest backend/projects/daily_report_25_26/tests/test_period_report.py -k "test_export_monthly_cumulative_comparison_single_and_cross_month or test_export_xlsx_recomputes_gongre_net_complaints_from_kdocs_across_all_sheets or test_export_xlsx_north_three_exclude_filters_sheets_and_dispatch or test_export_xlsx_endpoint_forwards_scope_and_keeps_default_filename" -v`：**4 passed**；并校验 `has_prev=False`（17 列）与 `has_prev=True`（20 列）逐列格式与气象行全部对齐。
+
+## 2026-12-20 导出 XLSX 全表按金山文档 12345 投诉底表实时重算供热公司/主城区/集团净投诉量 (`period_report_export.py`, `test_period_report.py`)
+- **缘由**：日报表提交后，12345 转办投诉件的状态可能发生变化（如 `未办结 → 已办结` 或 `已办结 → 不合理诉求不通过/撤件`），导致对 `daily_basic_data.amount_daily_net_complaints` 直接 `SUM` 的导出值与实际底表不符（如 `2026-11-01~12-18` `SUM=125` vs 底表实数 `63`）。
+- **改动点**：
+  - `backend/projects/daily_report_25_26/services/period_report_export.py`：复用 `kdocs_complaint_service.download_kdocs_workbook_bytes()` 与 `complaint_statistics.calculate()`，新增 `_load_kdocs_gongre_net_complaints()`、`_fetch_complaint_area_map()`、`_apply_kdocs_gongre_net_complaints()`；每次导出（且 `end >= 2026-11-01` 时）仅拉取解析 1 次，按 `转办 + 已办结 + 类型=投诉` 生成逐日净投诉字典；
+  - 在 `_query_subjects_metrics()`、`compute_monthly_cumulative_data()`、`_write_daily_wide_sheet()` 及 Sheet 1/6/7/8 全链路挂载重算，联动更新 `GongRe`、`ZhuChengQu`、`Group` 的净投诉量与万平方米净投诉量（仅覆盖底表已有日期范围，2025 同期沿用原库值）；拉取失败时优雅回退原库值，并在 Sheet 1/6/7/8 `A1` 标题注明重算范围或回退原因。
+  - `backend/projects/daily_report_25_26/tests/test_period_report.py`：新增 `test_export_xlsx_recomputes_gongre_net_complaints_from_kdocs_across_all_sheets` 覆盖 Sheet 1/6/7/8 重算与同期保护。
+- **验证**：
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_period_report.py -k "test_export_xlsx_recomputes_gongre_net_complaints_from_kdocs_across_all_sheets or test_compute_period_plans_backfills_station_heat_for_special_plants or test_export_monthly_cumulative_comparison_single_and_cross_month or test_export_xlsx_north_three_exclude_filters_sheets_and_dispatch or test_compute_period_plans_exclude_recomputes_group_rates_and_leaves_missing_blank or test_export_xlsx_endpoint_forwards_scope_and_keeps_default_filename" -v`：**6 passed**；
+  - 实库 + 在线金山文档端到端导出验证（`2026-12-12 ~ 2026-12-18`，`exclude` 口径，总耗时 `17.30s`）：Sheet 1 `GongRe` 本期 `0` / 当月累计 `5` / 上期 `2` / 同期 `0`、`Group` 当月累计 `9`；Sheet 6 `GongRe` `5` / `Group` `9`；Sheet 7 全部历周 `GongRe`（`23+31+1+2+4+2+0 = 63`）精确等于供暖期累计快照 `63`；Sheet 8 `2026-12-08=1, 12-09=1`，其余 `0`。
+
 ## 2026-12-20 计划情景分解模型「逐日分解测算」默认测算月份改为当前月份 (`DynamicPlanMetricsView.vue`)
 - **缘由**：`DynamicPlanMetricsView.vue` 中 `dynamicTargetMonth` 初始值与 `handleDynamicDecomposeToggle()` 硬编码了 `'2026-11'`，导致勾选「逐日分解测算」时默认停留在 11 月而非当前月份。
 - **改动点**：`frontend/src/projects/daily_report_25_26/pages/DynamicPlanMetricsView.vue` 新增 `getCurrentBeijingYearMonth()`（北京时间 `YYYY-MM`），将 `dynamicTargetMonth` 默认值及勾选逐日分解测算时的优先选择逻辑改为当前月份（单月区间仍保持该单月；若当前月份不在 `displayedMonths` 内则回退首月）。
