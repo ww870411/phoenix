@@ -1,5 +1,48 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-20 计划情景分解模型「逐日分解测算」默认测算月份改为当前月份 (`DynamicPlanMetricsView.vue`)
+- **缘由**：`DynamicPlanMetricsView.vue` 中 `dynamicTargetMonth` 初始值与 `handleDynamicDecomposeToggle()` 硬编码了 `'2026-11'`，导致勾选「逐日分解测算」时默认停留在 11 月而非当前月份。
+- **改动点**：`frontend/src/projects/daily_report_25_26/pages/DynamicPlanMetricsView.vue` 新增 `getCurrentBeijingYearMonth()`（北京时间 `YYYY-MM`），将 `dynamicTargetMonth` 默认值及勾选逐日分解测算时的优先选择逻辑改为当前月份（单月区间仍保持该单月；若当前月份不在 `displayedMonths` 内则回退首月）。
+- **验证**：`npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 28.16s**（0 错误）。
+
+## 2026-12-20 新增庄河、研究院 26-27 季站内耗热量月计划补齐 SQL 与回滚脚本 (`station_heat_plan_20261220.sql`)
+- **缘由**：按用户确认拟在月度计划表 `paln_and_real_month_data` 中显式补齐庄河环海、研究院的 `consumption_station_heat` 计划行；未写入业务库，交付幂等脚本供核对执行。
+- **改动点**：新增 [station_heat_plan_20261220.sql](file:///D:/编程项目/phoenix/backend/sql/station_heat_plan_20261220.sql) 与 [station_heat_plan_20261220_rollback.sql](file:///D:/编程项目/phoenix/backend/sql/station_heat_plan_20261220_rollback.sql)（仅补 26-27 供暖期 `2026-10-01 ~ 2027-04-01` 共 14 行；25-26 供热公司无该项计划故不补，避免集团汇总失真）；`daily_basic_data` 无需写入。
+- **验证**：实库外层事务 `ROLLBACK` 演练验证首次 `INSERT=14`、重复 `INSERT=0`、回滚 `DELETE=14`，回滚后业务库条数为 `0`。
+
+## 2026-12-20 计划情景分解模型补齐庄河、研究院（及北部三家）站内耗热量月计划与动态日分解 (`dynamic_decomposition_service.py`)
+- **缘由**：`dynamic_month_plan_k` 已配置 `ZhuangHe`、`YanJiuYuan` 及北部三家的 `consumption_station_heat` 校准 `k` 值，但因 `paln_and_real_month_data` 未直报这些主体的站内耗热量计划，导致 `计划情景分解模型（测试）` 页面中对应指标 `month_plan` 与日分解均显示为 `0`，且 `Group` 汇总仍只等于 `GongRe`。
+- **改动点**：`backend/services/dynamic_decomposition_service.py` 的 `_decompose_entity_company()` 复用 `daily_engine.SPECIAL_STATION_HEAT_PLANTS`，在未直报站内耗热量计划且存在 `amount_heat_supply` 时自动推导 `month_plan = max(0, round(供热量 - 高温水销售量, 2))`（庄河、研究院无高温水销售计划即等于供热量），优先使用其 `consumption_station_heat` 的 `k`/`m` 参数（缺失时回退 `amount_heat_supply` 参数）执行动态日分解，并阻止后续空计划补齐循环覆盖；`Group` 聚合层自动向上汇总。
+- **验证**：
+  - 实库只读验证（`2026-12`）：`ZhuangHe`（`205,093.56`，`day0=6,114.69`）、`YanJiuYuan`（`7,694.00`，`day0=224.75`）与各自供热量分解完全一致；`JinZhou/BeiFang/JinPu` 按 `供热量 - 高温水销售量` 与各自 `k` 值分解（`482,200.00 / 251,000.00 / 130,322.01`）；`Group (exclude)` 汇总为 `1,460,018.71`（`day0=39,781.28`），`Group (include)` 汇总为 `2,323,540.72`（`day0=63,661.85`）。
+  - `test_unit_scope_modes.py` 9/9 通过。
+
+## 2026-12-20 补齐导出 XLSX 中庄河、研究院（及含三家口径下北部三家）站内耗热量计划值与集团汇总 (`period_report_export.py`, `test_period_report.py`)
+- **缘由**：实库核查发现 `consumption_station_heat` 的本期/同期/上期/月累计实际值已由 `HeatingAnalysisEngine` 正确计算，但 `paln_and_real_month_data` 计划底表仅含 `GongRe` 站内耗热量计划，导致导出 XLSX 中庄河、研究院（及含三家口径下北部三家）月度与期间计划为空，`Group` 站内耗热量计划仅等于主城区/供热公司（`include` 模式下集团月计划完成率虚高至 `122.37%`）。
+- **改动点**：
+  - `backend/projects/daily_report_25_26/services/period_report_export.py`：复用 `daily_engine.SPECIAL_STATION_HEAT_PLANTS`，新增 `_backfill_station_heat_plans()` 并在 `compute_period_and_month_plans()` 动态分解后执行——庄河、研究院（无高温水销售计划）站内耗热量计划取对应供热量计划，金州/北方/金普（含三家口径）取 `供热量 - 高温水销售量` 计划，并同步按 `active_group_members` 重算 `Group` 月度与期间分解计划（`ZhuChengQu` 保持等于 `GongRe`）。
+  - `backend/projects/daily_report_25_26/tests/test_period_report.py`：新增 `test_compute_period_plans_backfills_station_heat_for_special_plants` 覆盖 `exclude` 与 `include` 两种口径。
+- **验证**：
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_period_report.py -k "test_compute_period_plans_backfills_station_heat_for_special_plants or test_export_monthly_cumulative_comparison_single_and_cross_month or test_export_xlsx_north_three_exclude_filters_sheets_and_dispatch or test_compute_period_plans_exclude_recomputes_group_rates_and_leaves_missing_blank or test_export_xlsx_endpoint_forwards_scope_and_keeps_default_filename" -v`：**5 passed**；
+  - 实库只读导出验证（`2026-12-12 ~ 2026-12-18`）：`exclude` 下 `Group` 月计划由 `1,247,231.15` 修正为 `1,460,018.71`（`rate=72.15%`，与 `570.77` 热单耗计划一致）；`include` 下 `Group` 月计划修正为 `2,323,540.72`（`rate=65.69%`，修正原 `122.37%` 异常，与 `634.43` 热单耗计划一致）。
+
+## 2026-12-20 周期运行汇报「导出数据 (XLSX)」适配含/不含北部三家单位双模式 (`period_report_export.py`, `period_report.py`, `api.js`, `PeriodReportView.vue`, `test_period_report.py`)
+- **缘由**：北部三家单位（金州、北方、金普）已交接出表，需在 `period_report` 的「导出数据 (XLSX)」弹窗中增加与数据看板一致的「含/不含北部三家单位」模式选择及全局管理设置自动匹配逻辑。
+- **改动点**：
+  - **后端导出服务（`backend/projects/daily_report_25_26/services/period_report_export.py`）**：
+    1. `generate_period_report_xlsx()`、`save_period_report_xlsx()`、`compute_period_and_month_plans()`、`compute_monthly_cumulative_data()`、`_query_subjects_metrics()` 与 `_write_daily_wide_sheet()` 全链路支持 `north_three_scope` 局部覆盖，并统一透传至 `HeatingAnalysisEngine`、`DailyDashboardEngine` 与 `get_dynamic_daily_decomposition()`；
+    2. 不含北部三家（`exclude` / `comparable`）模式下，Sheet 1/6/7/8 仅保留 7 家主体（本期、同期、上期、当月累计、历周及逐日宽表全时段剔除北部三家），Sheet 2（设备运行与开停机）与 Sheet 4（调度日志与抢修记录）按 `金州/北方/金普` 关键词同步过滤；
+    3. 留存 5 家口径下，集团总量计划按留存 5 家加总，4 项单耗类月计划及期间分解值按留存 5 家分子计划 ÷ `constant_data` 留存 5 家供暖收费面积（`rate_power_per_10k_m2` 剔除研究院）重算，缺乏必要分子计划时留空而不回退原 8 家计划；
+    4. 默认导出文件名保持原样，各受影响 Sheet 标题动态标注当前口径与主体数（7 家 / 10 家）。
+  - **后端接口（`backend/projects/daily_report_25_26/api/period_report.py`）**：`GET /period-report/export-xlsx` 新增可选查询参数 `north_three_scope` 并透传至生成与保存服务。
+  - **前端弹窗与接口（`frontend/src/projects/daily_report_25_26/services/api.js`, `PeriodReportView.vue`）**：`exportPeriodReportXlsx()` 支持可选 `north_three_scope`（复用 `normalizeNorthThreeScopeParam`）；导出弹窗新增「北部三家单位统计口径」双选卡片与全局模式/截断日 `T` 提示，打开弹窗时实时拉取 `getUnitScopeConfig('daily_report_25_26')`（`normal`/`stop_report` → `include`，`comparable` → `exclude`），并动态更新 9 个 Sheet 说明及主体数量。
+  - **回归测试（`backend/projects/daily_report_25_26/tests/test_period_report.py`）**：新增不含北部三家过滤（Sheet 1/2/4/6/7/8）、集团 4 项单耗计划重算及缺分子留空、接口透传及文件名保持用例，并兼容旧 `fake_plans` 签名。
+- **验证**：
+  - `python -m pytest backend/projects/daily_report_25_26/tests/test_period_report.py -k "test_export_monthly_cumulative_comparison_single_and_cross_month or test_export_xlsx_north_three_exclude_filters_sheets_and_dispatch or test_compute_period_plans_exclude_recomputes_group_rates_and_leaves_missing_blank or test_export_xlsx_endpoint_forwards_scope_and_keeps_default_filename" -v`：**4 passed**；
+  - `test_unit_scope_modes.py` 全量通过；
+  - 实库只读对比（`2026-12-12 ~ 2026-12-18`，当前全局 `comparable` / `T=2026-12-17`）：`include`（映射 `stop_report`）输出 10 家主体与原计划，`exclude` 输出 7 家主体、过滤 Sheet 2/4 金州与北方记录，并重算出集团 2026-12 单耗月计划（标煤 `38.653`、热 `570.77`、电 `2558.65`、水 `71.60`）与期间计划；
+  - `npm --prefix D:\编程项目\phoenix\frontend run build`：**1121 modules transformed，built in 29.83s**（0 错误）。
+
 ## 2026-12-20 修复生产 ARM64 后端构建时清华 PyPI 镜像返回 403
 
 - 前一次成功构建命中 pip 层缓存，基础镜像更新后需重新下载依赖。相同 ARM64 基础镜像中清华源返回 403，官方 PyPI 可下载 FastAPI 0.115.0。仅调整 `backend/Dockerfile.prod` 的 Python 安装步骤，优先官方 PyPI，失败时切换阿里云；启用 BuildKit 缓存、180 秒超时和 10 次连接重试，取消每次升级 pip。

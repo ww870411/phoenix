@@ -1095,9 +1095,15 @@ async function handleImportEnsembleWeather() {
   }
 }
 
+// 获取当前北京时间年月 (YYYY-MM)，用于逐日分解测算的默认目标月份
+function getCurrentBeijingYearMonth() {
+  const beijingNow = new Date(Date.now() + 8 * 3600 * 1000)
+  return beijingNow.toISOString().slice(0, 7)
+}
+
 // ==================== 动态计划月度日分解状态与控制 ====================
 const isDynamicDecomposeEnabled = ref(false) // 默认不选中
-const dynamicTargetMonth = ref('2026-11') // 默认目标月份
+const dynamicTargetMonth = ref(getCurrentBeijingYearMonth()) // 默认目标月份（当前北京时间月份）
 const dynamicDecompLoading = ref(false)
 const dynamicDecompData = ref(null)
 const dynamicDecompError = ref('')
@@ -1186,12 +1192,13 @@ function handleDynamicDecomposeToggle() {
   if (isDynamicDecomposeEnabled.value) {
     showDecompTemperature.value = true // 选中“动态分解”时，默认开启平均气温参考曲线
     showDecompAlgorithmPanel.value = false // 算法与各指标 k 值面板默认保持收起状态
+    const currentYm = getCurrentBeijingYearMonth()
     if (startMonth.value === endMonth.value) {
       dynamicTargetMonth.value = startMonth.value
-    } else if (displayedMonths.value.includes('2026-11')) {
-      dynamicTargetMonth.value = '2026-11'
+    } else if (displayedMonths.value.includes(currentYm)) {
+      dynamicTargetMonth.value = currentYm
     } else {
-      dynamicTargetMonth.value = startMonth.value
+      dynamicTargetMonth.value = displayedMonths.value[0] || startMonth.value
     }
     loadDynamicDecompositionData()
   } else {

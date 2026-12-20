@@ -334,7 +334,7 @@ class PeriodReportTests(TestCase):
                 'rate_heat_per_10k_m2': {'value_biz_date': 120.96, 'value_peer_date': 102.28},
             }
 
-        def fake_plans(_db, s, e):
+        def fake_plans(_db, s, e, **kwargs):
             if s.month == 11 and e.month == 11:
                 m_plan = {
                     ('Group', 'amount_heat_supply'): 1725699.24,
@@ -1148,3 +1148,226 @@ class PeriodReportTests(TestCase):
             # 区块三逐日趋势行存在 2026-11-01
             day_row = next(r for r in rows9 if r[0] == '2026-11-01' and r[1] == 96)
             self.assertAlmostEqual(day_row[11], 648.0, places=2)
+
+    def test_export_xlsx_north_three_exclude_filters_sheets_and_dispatch(self):
+        """不含北部三家单位口径下：Sheet 1/6/7/8 仅保留 7 家主体，Sheet 2/4 过滤北部三家调度记录，默认标题同步标注口径。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        start, end = date(2026, 12, 12), date(2026, 12, 12)
+        db = MagicMock()
+        dispatch_rows = [
+            {
+                'biz_date': start,
+                'boiler_turbine_status': [
+                    {'unit_or_plant': '北海热电联产', 'facility_type': '锅炉', 'standard_name': '#1炉', 'status': '运行'},
+                    {'unit_or_plant': '金州热电', 'facility_type': '锅炉', 'standard_name': '#2炉', 'status': '运行'},
+                    {'unit_or_plant': '北方热电', 'facility_type': '汽机', 'standard_name': '#1机', 'status': '停备'},
+                    {'unit_or_plant': '香海电厂', 'facility_type': '锅炉', 'standard_name': '#4炉', 'status': '运行'},
+                ],
+                'operations_and_tickets': [
+                    {'responsible_org': '北海热电联产', 'time': '08:00', 'raw_description': '北海并汽', 'is_ticket': False},
+                    {'responsible_org': '金州热电', 'time': '09:00', 'raw_description': '金州消缺', 'is_ticket': True},
+                    {'responsible_org': '北方热电', 'time': '10:00', 'raw_description': '北方停炉', 'is_ticket': False},
+                    {'responsible_org': '金普公司', 'time': '11:00', 'raw_description': '金普抢修', 'is_ticket': True},
+                    {'responsible_org': '庄河环海', 'time': '12:00', 'raw_description': '庄河巡检', 'is_ticket': False},
+                ],
+            }
+        ]
+
+        def fake_execute(sql_obj, params=None):
+            m = MagicMock()
+            if 'dispatch_daily_reports' in str(sql_obj):
+                m.mappings.return_value.all.return_value = dispatch_rows
+            else:
+                m.mappings.return_value.all.return_value = []
+            return m
+
+        db.execute.side_effect = fake_execute
+
+        with patch(module + '.resolve_scope_policy') as mock_policy, \
+                patch(module + '.HeatingAnalysisEngine') as analysis, \
+                patch(module + '.compute_period_and_month_plans', return_value=({}, {})), \
+                patch(module + '.compute_period_weather', return_value={}), \
+                patch(module + '.DailyDashboardEngine') as daily:
+            from backend.services.heating_metrics.unit_scope import UnitScopePolicy
+            mock_policy.return_value = UnitScopePolicy(
+                global_mode='normal',
+                effective_mode='comparable',
+                cutoff_date=date(2026, 12, 17),
+                stop_denom_mode='end_period',
+            )
+            analysis.return_value.compute_analysis_rows.return_value = {}
+            daily.return_value.compute_temperature_data.return_value = []
+
+            stream = generate_period_report_xlsx(db, start, end, include_prev=True, north_three_scope='exclude')
+            self.assertEqual(analysis.call_args.kwargs.get('north_three_scope'), 'exclude')
+            self.assertEqual(daily.call_args.kwargs.get('north_three_scope'), 'exclude')
+
+            wb = openpyxl.load_workbook(stream)
+            # Sheet 1 主体校验与标题校验
+            ws1 = wb['指标对标全景总表']
+            self.assertIn('不含北部三家单位（可比模式，7家主体）', ws1['A1'].value)
+            s1_codes = {r[0] for r in list(ws1.values)[2:] if r[0]}
+            self.assertEqual(
+                s1_codes,
+                {'Group', 'ZhuChengQu', 'BeiHai', 'XiangHai', 'GongRe', 'ZhuangHe', 'YanJiuYuan'},
+            )
+            # Sheet 2 设备行过滤北部三家
+            ws2 = wb['设备运行与开停机']
+            self.assertIn('不含北部三家单位（可比模式，7家主体）', ws2['A1'].value)
+            s2_units = {r[1] for r in list(ws2.values)[2:] if r[1]}
+            self.assertEqual(s2_units, {'北海热电联产', '香海电厂'})
+            # Sheet 4 调度日志过滤北部三家
+            ws4 = wb['调度日志与抢修记录']
+            self.assertIn('不含北部三家单位（可比模式，7家主体）', ws4['A1'].value)
+            s4_orgs = {r[2] for r in list(ws4.values)[2:] if r[2]}
+            self.assertEqual(s4_orgs, {'北海热电联产', '庄河环海'})
+            # Sheet 6/7/8 主体校验
+            ws6 = wb['当月累计与月计划对标']
+            self.assertIn('不含北部三家单位（可比模式，7家主体）', ws6['A1'].value)
+            s6_codes = {r[5] for r in list(ws6.values)[2:] if r[5]}
+            self.assertFalse(s6_codes & {'JinZhou', 'BeiFang', 'JinPu'})
+            ws7 = wb['历周精选指标趋势']
+            self.assertIn('7家主体', ws7['A1'].value)
+            s7_codes = {r[5] for r in list(ws7.values)[2:] if r[5]}
+            self.assertFalse(s7_codes & {'JinZhou', 'BeiFang', 'JinPu'})
+            ws8 = wb['每日分主体指标宽表']
+            self.assertIn('不含北部三家单位（可比模式，7家主体）', ws8['A1'].value)
+            s8_codes = {r[1] for r in list(ws8.values)[2:] if r[1]}
+            self.assertFalse(s8_codes & {'JinZhou', 'BeiFang', 'JinPu'})
+
+    def test_compute_period_plans_exclude_recomputes_group_rates_and_leaves_missing_blank(self):
+        """不含北部三家模式下：集团总量计划按留存 5 家加总，4 项单耗按留存 5 家分子/面积重算，缺分子留空。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        plan_rows = [
+            {'company': 'Group', 'item': 'consumption_std_coal', 'value': 150000.0, 'unit': '吨'},
+            {'company': 'Group', 'item': 'rate_heat_per_10k_m2', 'value': 634.43, 'unit': 'GJ/万㎡'},
+            {'company': 'Group', 'item': 'rate_power_per_10k_m2', 'value': 2932.19, 'unit': 'kWh/万㎡'},
+            {'company': 'Group', 'item': 'rate_water_per_10k_m2', 'value': 71.28, 'unit': '吨/万㎡'},
+            {'company': 'JinZhou', 'item': 'consumption_std_coal', 'value': 24000.0, 'unit': '吨'},
+            {'company': 'BeiHai', 'item': 'consumption_std_coal', 'value': 60000.0, 'unit': '吨'},
+            {'company': 'XiangHai', 'item': 'consumption_std_coal', 'value': 40000.0, 'unit': '吨'},
+            {'company': 'ZhuangHe', 'item': 'consumption_std_coal', 'value': 0.0, 'unit': '吨'},
+            {'company': 'GongRe', 'item': 'consumption_station_heat', 'value': 1200000.0, 'unit': 'GJ'},
+            {'company': 'ZhuangHe', 'item': 'amount_heat_supply', 'value': 200000.0, 'unit': 'GJ'},
+            {'company': 'YanJiuYuan', 'item': 'amount_heat_supply', 'value': 8000.0, 'unit': 'GJ'},
+            {'company': 'GongRe', 'item': 'consumption_station_purchased_power', 'value': 500.0, 'unit': '万kWh'},
+            {'company': 'ZhuangHe', 'item': 'consumption_station_purchased_power', 'value': 100.0, 'unit': '万kWh'},
+            {'company': 'YanJiuYuan', 'item': 'consumption_station_purchased_power', 'value': 170.0, 'unit': '万kWh'},
+            # 刻意缺失 GongRe 补水分子计划，验证不会回退原 8 家 Group 水单耗计划
+        ]
+        area_rows = [
+            {'company': 'GongRe', 'value': 2300.0},
+            {'company': 'ZhuangHe', 'value': 200.0},
+            {'company': 'YanJiuYuan', 'value': 10.0},
+        ]
+        db = MagicMock()
+
+        def fake_execute(sql_obj, params=None):
+            m = MagicMock()
+            sql_text = str(sql_obj)
+            if 'paln_and_real_month_data' in sql_text:
+                m.mappings.return_value.all.return_value = plan_rows
+            elif 'constant_data' in sql_text:
+                m.mappings.return_value.all.return_value = area_rows
+            else:
+                m.mappings.return_value.all.return_value = []
+            return m
+
+        db.execute.side_effect = fake_execute
+        from backend.services.heating_metrics.unit_scope import UnitScopePolicy
+        with patch(module + '.resolve_scope_policy', return_value=UnitScopePolicy(
+            global_mode='comparable',
+            effective_mode='comparable',
+            cutoff_date=date(2026, 12, 17),
+            stop_denom_mode='end_period',
+        )), patch(module + '.check_temperature_completeness', return_value=(False, [], [], 31)):
+            month_plans, period_plans = compute_period_and_month_plans(
+                db, date(2026, 12, 1), date(2026, 12, 15), north_three_scope='exclude'
+            )
+
+        area_5 = 2510.0
+        area_5_net = 2500.0
+        self.assertAlmostEqual(month_plans[('Group', 'consumption_std_coal')], 100000.0, places=2)
+        self.assertAlmostEqual(month_plans[('Group', 'rate_std_coal_per_heat')], round(100000.0 / area_5, 4), places=4)
+        self.assertAlmostEqual(month_plans[('Group', 'rate_heat_per_10k_m2')], round((1200000.0 + 200000.0 + 8000.0) / area_5, 4), places=4)
+        # 集团电单耗剔除研究院 (170 万kWh 与 10 万㎡)
+        self.assertAlmostEqual(month_plans[('Group', 'rate_power_per_10k_m2')], round(600.0 * 10000.0 / area_5_net, 4), places=4)
+        # 缺补水分子计划时留空，不得回退原 8 家 Group 水单耗 71.28
+        self.assertNotIn(('Group', 'rate_water_per_10k_m2'), month_plans)
+        self.assertNotIn(('Group', 'rate_water_per_10k_m2'), period_plans)
+
+    def test_export_xlsx_endpoint_forwards_scope_and_keeps_default_filename(self):
+        """export-xlsx 接口应透传 north_three_scope 参数，且默认下载文件名保持原样。"""
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+        app.dependency_overrides[get_current_session] = lambda: SimpleNamespace(group='Global_admin')
+
+        fake_stream = io.BytesIO(b'xlsx-bytes')
+        with patch('backend.projects.daily_report_25_26.api.period_report.SessionLocal'), \
+                patch('backend.projects.daily_report_25_26.api.period_report.generate_period_report_xlsx', return_value=fake_stream) as mock_gen:
+            res = client.get('/period-report/export-xlsx?start=2026-12-12&end=2026-12-18&include_prev=true&north_three_scope=exclude')
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(mock_gen.call_args.kwargs.get('north_three_scope'), 'exclude')
+            cd = res.headers.get('content-disposition', '')
+            self.assertIn('2026-12-12_2026-12-18_', cd)
+            self.assertNotIn('%E4%B8%8D%E5%90%AB%E5%8C%97%E9%83%A8', cd)
+
+    def test_compute_period_plans_backfills_station_heat_for_special_plants(self):
+        """站内耗热量计划值：补齐庄河、研究院（等于供热量）及含三家口径下的北部三家（供热量-高温水销售量），并同步重算集团汇总。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        plan_rows = [
+            {'company': 'GongRe', 'item': 'consumption_station_heat', 'value': 1000.0, 'unit': 'GJ'},
+            {'company': 'ZhuangHe', 'item': 'amount_heat_supply', 'value': 200.0, 'unit': 'GJ'},
+            {'company': 'YanJiuYuan', 'item': 'amount_heat_supply', 'value': 10.0, 'unit': 'GJ'},
+            {'company': 'JinZhou', 'item': 'amount_heat_supply', 'value': 500.0, 'unit': 'GJ'},
+            {'company': 'JinZhou', 'item': 'amount_hot_water_sales', 'value': 20.0, 'unit': 'GJ'},
+            {'company': 'BeiFang', 'item': 'amount_heat_supply', 'value': 300.0, 'unit': 'GJ'},
+            {'company': 'BeiFang', 'item': 'amount_hot_water_sales', 'value': 10.0, 'unit': 'GJ'},
+            {'company': 'JinPu', 'item': 'amount_heat_supply', 'value': 100.0, 'unit': 'GJ'},
+            {'company': 'JinPu', 'item': 'amount_hot_water_sales', 'value': 5.0, 'unit': 'GJ'},
+        ]
+        db = MagicMock()
+
+        def fake_execute(sql_obj, params=None):
+            m = MagicMock()
+            if 'paln_and_real_month_data' in str(sql_obj):
+                m.mappings.return_value.all.return_value = plan_rows
+            else:
+                m.mappings.return_value.all.return_value = []
+            return m
+
+        db.execute.side_effect = fake_execute
+        from backend.services.heating_metrics.unit_scope import UnitScopePolicy
+
+        # 1. 不含北部三家（可比模式）：仅补齐庄河与研究院，Group = 1000 + 200 + 10
+        with patch(module + '.resolve_scope_policy', return_value=UnitScopePolicy(
+            global_mode='comparable', effective_mode='comparable',
+            cutoff_date=date(2026, 12, 17), stop_denom_mode='end_period',
+        )), patch(module + '.check_temperature_completeness', return_value=(False, [], [], 31)):
+            m_excl, p_excl = compute_period_and_month_plans(
+                db, date(2026, 12, 1), date(2026, 12, 31), north_three_scope='exclude'
+            )
+        self.assertAlmostEqual(m_excl[('ZhuangHe', 'consumption_station_heat')], 200.0, places=2)
+        self.assertAlmostEqual(m_excl[('YanJiuYuan', 'consumption_station_heat')], 10.0, places=2)
+        self.assertAlmostEqual(m_excl[('ZhuChengQu', 'consumption_station_heat')], 1000.0, places=2)
+        self.assertAlmostEqual(m_excl[('Group', 'consumption_station_heat')], 1210.0, places=2)
+        self.assertAlmostEqual(p_excl[('Group', 'consumption_station_heat')], 1210.0, places=2)
+        self.assertNotIn(('JinZhou', 'consumption_station_heat'), m_excl)
+
+        # 2. 含北部三家（正常模式）：同步补齐金州/北方/金普，Group = 1210 + 480 + 290 + 95
+        with patch(module + '.resolve_scope_policy', return_value=UnitScopePolicy(
+            global_mode='normal', effective_mode='normal',
+            cutoff_date=None, stop_denom_mode='end_period',
+        )), patch(module + '.check_temperature_completeness', return_value=(False, [], [], 31)):
+            m_incl, p_incl = compute_period_and_month_plans(
+                db, date(2026, 12, 1), date(2026, 12, 31), north_three_scope='include'
+            )
+        self.assertAlmostEqual(m_incl[('ZhuangHe', 'consumption_station_heat')], 200.0, places=2)
+        self.assertAlmostEqual(m_incl[('YanJiuYuan', 'consumption_station_heat')], 10.0, places=2)
+        self.assertAlmostEqual(m_incl[('JinZhou', 'consumption_station_heat')], 480.0, places=2)
+        self.assertAlmostEqual(m_incl[('BeiFang', 'consumption_station_heat')], 290.0, places=2)
+        self.assertAlmostEqual(m_incl[('JinPu', 'consumption_station_heat')], 95.0, places=2)
+        self.assertAlmostEqual(m_incl[('ZhuChengQu', 'consumption_station_heat')], 1000.0, places=2)
+        self.assertAlmostEqual(m_incl[('Group', 'consumption_station_heat')], 2075.0, places=2)
+        self.assertAlmostEqual(p_incl[('Group', 'consumption_station_heat')], 2075.0, places=2)

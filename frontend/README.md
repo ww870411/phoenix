@@ -1,3 +1,7 @@
+## 2026-12-20 前端构建缓存
+
+从仓库根目录构建时，`.dockerignore` 排除 `frontend/README.md` 和 `frontend/src/projects/**/README.md`。仅更新这些说明时，已有的源码复制层和 Vite 编译层可以复用。需要随站点发布的文档请放在 `frontend/public/`。
+
 ## 2026-12-20 生产构建说明
 
 `lo1_new_server.ps1` 的后端阶段已切换 Python 包源。前端仍由 `deploy/Dockerfile.web` 构建，npm 配置、接口地址和推送流程不变。

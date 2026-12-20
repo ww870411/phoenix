@@ -1,3 +1,7 @@
+## 2026-12-20 后端构建缓存
+
+从仓库根目录构建时，`.dockerignore` 排除 `backend/README.md` 和 `backend/projects/**/README.md`。只更新这些说明时，已有的后端源码复制层可以复用。其他 Markdown 文件仍遵循原有规则。
+
 ## 2026-12-20 生产镜像 Python 依赖下载
 
 `Dockerfile.prod` 的构建阶段先从官方 PyPI 安装 `requirements.txt`，整次安装失败后再单独使用阿里云 PyPI 镜像重试。两个源都保留 HTTPS 证书验证。pip 使用基础镜像自带版本，连接超时配置为 180 秒，连接重试次数为 10。BuildKit 挂载 `/root/.cache/pip` 复用下载缓存，运行镜像仅复制安装结果。验证构建可在仓库根目录运行 `docker build --platform linux/arm64 --progress=plain --output=type=cacheonly -f backend/Dockerfile.prod .`，不打标签或推送。

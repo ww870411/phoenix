@@ -175,11 +175,16 @@ def export_xlsx(
     include_prev: bool = Query(True, description='是否包含上期值 (环比对标)'),
     save_to_space: bool = Query(False, description='是否保存至材料仓库空间'),
     filename: str | None = Query(None, description='自定义文件名'),
+    north_three_scope: str | None = Query(
+        None,
+        description='北部三家单位统计口径: include/exclude（兼容 normal/stop_report/comparable），留空跟随全局设置',
+    ),
     session: AuthSession = Depends(get_current_session)
 ):
     """
     导出周期多维生产运行明细 XLSX 报表（包含 43 项全口径指标总表、当月累计与月计划对标、自 11 月 1 日起每日气温与历周精选趋势、逐日宽表及电力现货电厂深度分析等 9 个标准 Sheet）。
     支持直接浏览器流式下载，或一键保存至【材料仓库】供 Agent 深度分析。
+    支持通过 north_three_scope 切换含/不含北部三家单位统计口径。
     """
     check_period_report_session(session)
     try:
@@ -189,16 +194,20 @@ def export_xlsx(
 
     with SessionLocal() as db:
         if save_to_space:
-            saved_meta = save_period_report_xlsx(db, start, end, include_prev, filename)
+            saved_meta = save_period_report_xlsx(
+                db, start, end, include_prev, filename, north_three_scope=north_three_scope
+            )
             return {"ok": True, "file": saved_meta}
 
-        # 内存流式直接下载
+        # 内存流式直接下载（默认文件名保持原样）
         tag = "_生产数据明细(含上期).xlsx" if include_prev else "_生产数据明细.xlsx"
         out_name = filename or f"{start.isoformat()}_{end.isoformat()}{tag}"
         if not out_name.lower().endswith(".xlsx"):
             out_name += ".xlsx"
 
-        stream = generate_period_report_xlsx(db, start, end, include_prev)
+        stream = generate_period_report_xlsx(
+            db, start, end, include_prev, north_three_scope=north_three_scope
+        )
         encoded_name = quote(out_name)
         return Response(
             content=stream.getvalue(),

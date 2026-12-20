@@ -34,7 +34,10 @@ from backend.services.dynamic_decomposition_service import (
     get_dynamic_daily_decomposition,
 )
 from backend.services.heating_metrics.analysis_engine import HeatingAnalysisEngine
-from backend.services.heating_metrics.daily_engine import DailyDashboardEngine
+from backend.services.heating_metrics.daily_engine import (
+    DailyDashboardEngine,
+    SPECIAL_STATION_HEAT_PLANTS,
+)
 from backend.services.heating_metrics.season_utils import get_peer_date, get_season_period
 from .daily_brief import number
 from .period_report import compute_period_plans, compute_period_weather, report_value
@@ -46,7 +49,11 @@ from .spot_analytics_helper import (
     normalize_spot_row,
 )
 
-from backend.services.heating_metrics.unit_scope import resolve_scope_policy
+from backend.services.heating_metrics.unit_scope import (
+    RETAINED_GROUP_COMPANIES,
+    UnitScopePolicy,
+    resolve_scope_policy,
+)
 
 # 10 家标准主体口径定义（顺序保持一致）
 SUBJECTS: List[Tuple[str, str]] = [
@@ -62,12 +69,151 @@ SUBJECTS: List[Tuple[str, str]] = [
     ("YanJiuYuan", "研究院"),
 ]
 
+# 调度设备与日志中识别北部三家单位的关键词
+NORTH_THREE_DISPATCH_KEYWORDS: Tuple[str, ...] = ("金州", "北方", "金普")
 
-def _active_subjects() -> List[Tuple[str, str]]:
-    policy = resolve_scope_policy()
-    if policy.hide_north_three_in_display:
-        return [item for item in SUBJECTS if not policy.is_north_three(item[0])]
+# 可比/留存口径下需要按留存 5 家重算的集团单耗计划键
+GROUP_RATE_PLAN_KEYS = frozenset({
+    "rate_std_coal_per_heat",
+    "rate_heat_per_10k_m2",
+    "rate_power_per_10k_m2",
+    "rate_water_per_10k_m2",
+})
+
+
+def _active_subjects(policy: Optional[UnitScopePolicy] = None) -> List[Tuple[str, str]]:
+    active_policy = policy or resolve_scope_policy()
+    if active_policy.hide_north_three_in_display:
+        return [item for item in SUBJECTS if not active_policy.is_north_three(item[0])]
     return list(SUBJECTS)
+
+
+def _format_scope_desc(policy: UnitScopePolicy, subject_count: int) -> Tuple[str, str]:
+    """返回 (口径短文案, 口径完整说明文案)。"""
+    if policy.is_comparable:
+        short_label = "不含北部三家单位"
+        detail_label = f"不含北部三家单位（可比模式，{subject_count}家主体）"
+    elif policy.is_stop_report:
+        short_label = "含北部三家单位"
+        cutoff_hint = f"，T={policy.cutoff_date.isoformat()}" if policy.cutoff_date else ""
+        detail_label = f"含北部三家单位（停报模式{cutoff_hint}，{subject_count}家主体）"
+    else:
+        short_label = "含北部三家单位"
+        detail_label = f"含北部三家单位（正常模式，{subject_count}家主体）"
+    return short_label, detail_label
+
+
+def _is_north_three_dispatch_name(value: Any) -> bool:
+    """判断调度设备单位或责任单位名称是否属于北部三家单位（金州/北方/金普）。"""
+    text_val = str(value or "").strip()
+    if not text_val:
+        return False
+    return any(kw in text_val for kw in NORTH_THREE_DISPATCH_KEYWORDS)
+
+
+def _fetch_retained_group_areas(db: Session, season_period: str) -> Tuple[float, float]:
+    """读取指定供暖期留存 5 家供暖收费面积（万㎡）及剔除研究院后的净面积。"""
+    rows = db.execute(text("""
+        SELECT company, value
+        FROM constant_data
+        WHERE period = :period
+          AND item = 'amount_heating_fee_area'
+          AND company IN ('BeiHai', 'XiangHai', 'GongRe', 'ZhuangHe', 'YanJiuYuan')
+    """), {"period": season_period}).mappings().all()
+    area_map = {str(r["company"]): float(r["value"] or 0.0) for r in rows}
+    area_5 = sum(area_map.get(c, 0.0) for c in RETAINED_GROUP_COMPANIES)
+    area_5_net = max(0.0, area_5 - area_map.get("YanJiuYuan", 0.0))
+    return area_5, area_5_net
+
+
+def _compute_retained_group_rate_values(
+    plan_map: Dict[Tuple[str, str], float],
+    area_5: float,
+    area_5_net: float,
+) -> Dict[str, float]:
+    """
+    按留存 5 家分子计划值 ÷ 留存 5 家供暖收费面积重算集团 4 项单耗计划值。
+    缺乏必要分子计划项或有效面积时跳过对应单耗项，由调用方保留为空。
+    """
+    out: Dict[str, float] = {}
+    if area_5 <= 0:
+        return out
+
+    # 1. 供热标煤单耗 (吨/万㎡)：需至少具备北海与香海标煤计划
+    if ("BeiHai", "consumption_std_coal") in plan_map and ("XiangHai", "consumption_std_coal") in plan_map:
+        coal_sum = sum(plan_map.get((c, "consumption_std_coal"), 0.0) for c in RETAINED_GROUP_COMPANIES)
+        out["rate_std_coal_per_heat"] = round(coal_sum / area_5, 4)
+
+    # 2. 供暖热单耗 (GJ/万㎡)：供热公司站内耗热 + 庄河/研究院（供热量 - 高温水销售量）
+    if ("GongRe", "consumption_station_heat") in plan_map and ("ZhuangHe", "amount_heat_supply") in plan_map:
+        station_heat_sum = plan_map["GongRe", "consumption_station_heat"]
+        for c in ("ZhuangHe", "YanJiuYuan"):
+            if (c, "amount_heat_supply") in plan_map:
+                station_heat_sum += plan_map[(c, "amount_heat_supply")] - plan_map.get((c, "amount_hot_water_sales"), 0.0)
+        out["rate_heat_per_10k_m2"] = round(station_heat_sum / area_5, 4)
+
+    # 3. 供暖电单耗 (kWh/万㎡)：剔除研究院，沿用 analysis_engine 集团口径
+    if area_5_net > 0 and ("GongRe", "consumption_station_purchased_power") in plan_map and ("ZhuangHe", "consumption_station_purchased_power") in plan_map:
+        power_net_sum = sum(
+            plan_map.get((c, "consumption_station_purchased_power"), 0.0)
+            for c in RETAINED_GROUP_COMPANIES
+            if c != "YanJiuYuan"
+        )
+        out["rate_power_per_10k_m2"] = round(power_net_sum * 10000.0 / area_5_net, 4)
+
+    # 4. 供暖水单耗 (吨/万㎡)：供热公司一次网+换热站补水 + 庄河/研究院热网补水
+    has_gongre_water = (
+        ("GongRe", "consumption_network_fill_water") in plan_map
+        and ("GongRe", "consumption_station_fill_water") in plan_map
+    )
+    if has_gongre_water and ("ZhuangHe", "consumption_network_water") in plan_map:
+        water_sum = (
+            plan_map[("GongRe", "consumption_network_fill_water")]
+            + plan_map[("GongRe", "consumption_station_fill_water")]
+            + plan_map[("ZhuangHe", "consumption_network_water")]
+            + plan_map.get(("YanJiuYuan", "consumption_network_water"), 0.0)
+        )
+        out["rate_water_per_10k_m2"] = round(water_sum / area_5, 4)
+
+    return out
+
+
+def _backfill_station_heat_plans(
+    cur_m: Dict[Tuple[str, str], float],
+    cur_p: Dict[Tuple[str, str], float],
+    active_group_members: Sequence[str],
+) -> None:
+    """
+    对齐 HeatingAnalysisEngine 的站内耗热量口径，补齐特殊主体（庄河、研究院及含三家口径下的金州/北方/金普）
+    的月度与期间分解站内耗热量计划值，并同步重算集团全口径汇总值：
+    - 庄河、研究院无高温水销售计划时，站内耗热量计划 = 供热量计划；
+    - 金州、北方、金普（仅含三家口径存在）= 供热量计划 - 高温水销售量计划。
+    """
+    backfilled = False
+    for comp in active_group_members:
+        if comp not in SPECIAL_STATION_HEAT_PLANTS:
+            continue
+        if (comp, "consumption_station_heat") in cur_m:
+            continue
+        if (comp, "amount_heat_supply") not in cur_m:
+            continue
+        cur_m[(comp, "consumption_station_heat")] = round(
+            cur_m[(comp, "amount_heat_supply")] - cur_m.get((comp, "amount_hot_water_sales"), 0.0),
+            4,
+        )
+        if (comp, "amount_heat_supply") in cur_p:
+            cur_p[(comp, "consumption_station_heat")] = round(
+                cur_p[(comp, "amount_heat_supply")] - cur_p.get((comp, "amount_hot_water_sales"), 0.0),
+                4,
+            )
+        backfilled = True
+
+    if backfilled and any((c, "consumption_station_heat") in cur_m for c in active_group_members):
+        grp_m = sum(cur_m.get((c, "consumption_station_heat"), 0.0) for c in active_group_members)
+        grp_p = sum(cur_p.get((c, "consumption_station_heat"), 0.0) for c in active_group_members)
+        if grp_m > 0:
+            cur_m[("Group", "consumption_station_heat")] = round(grp_m, 4)
+            cur_p[("Group", "consumption_station_heat")] = round(grp_p, 4)
 
 # 蒸汽折算热量系数 (GJ/吨) 与派生指标依赖定义
 STEAM_HEAT_FACTOR = 2.952
@@ -360,6 +506,7 @@ def compute_period_and_month_plans(
     end: date,
     *,
     include_period: bool = True,
+    north_three_scope: Optional[str] = None,
 ) -> Tuple[Dict[Tuple[str, str], float], Dict[Tuple[str, str], float]]:
     """
     从 paln_and_real_month_data 与动态情景分解模型 (dynamic_decomposition_service) 读取并计算：
@@ -369,6 +516,8 @@ def compute_period_and_month_plans(
          对统计区间 [start, end] 在该月内的重合日期逐日分解值直接求和聚合；
        - 当某月气温不完整（has_full_month=False）或无法运行模型时，降级按该月重合天数占比 ratio 折算
          （包含 rate_ 单耗指标同样按 ratio 折算，彻底避免跨月全月单耗直接相加）。
+    3. 当处于可比口径或停报口径整月 >= T 时，集团（Group）总量计划按留存 5 家加总，
+       4 项单耗类计划按留存 5 家分子计划值 ÷ 留存 5 家供暖收费面积重算（缺乏分子计划时留空）。
     """
     if db is None:
         return {}, {}
@@ -380,7 +529,8 @@ def compute_period_and_month_plans(
         month_plans: Dict[Tuple[str, str], float] = {}
         period_plans: Dict[Tuple[str, str], float] = {}
 
-        policy = resolve_scope_policy()
+        policy = resolve_scope_policy(north_three_scope=north_three_scope)
+        active_subjects = _active_subjects(policy)
         zcq_members = ["BeiHai", "XiangHai", "GongRe"]
         group_members_all = ["BeiHai", "XiangHai", "GongRe", "JinZhou", "BeiFang", "JinPu", "ZhuangHe", "YanJiuYuan"]
         group_members_retained = ["BeiHai", "XiangHai", "GongRe", "ZhuangHe", "YanJiuYuan"]
@@ -408,7 +558,7 @@ def compute_period_and_month_plans(
                 c, it = r["company"], r["item"]
                 if policy.hide_north_three_in_display and policy.is_north_three(c):
                     continue
-                if c == "Group" and use_retained_sum and "rate_" not in it:
+                if c == "Group" and use_retained_sum and ("rate_" not in it or it in GROUP_RATE_PLAN_KEYS):
                     continue
                 val = r["value"]
                 if val is not None:
@@ -443,9 +593,11 @@ def compute_period_and_month_plans(
                     has_full_month = False
 
                 if has_full_month is True:
-                    for comp_code, _ in _active_subjects():
+                    for comp_code, _ in active_subjects:
                         try:
-                            decomp = get_dynamic_daily_decomposition(comp_code, ym, db)
+                            decomp = get_dynamic_daily_decomposition(
+                                comp_code, ym, db, north_three_scope=north_three_scope
+                            )
                         except Exception:
                             decomp = {}
                         if not decomp or decomp.get("has_full_month") is not True:
@@ -465,9 +617,24 @@ def compute_period_and_month_plans(
                             agg_val = sum(float(daily_plans[idx]) for idx in valid_indices)
                             cur_p[(comp_code, it_key)] = round(agg_val, 4)
 
+            # 补齐庄河、研究院（及含三家口径下的北部三家）站内耗热量计划值并同步重算集团汇总
+            _backfill_station_heat_plans(cur_m, cur_p, active_group_members)
+
+            # 留存 5 家口径下重算集团 4 项单耗月计划与期间分解值（缺失分子计划时保留为空）
+            if use_retained_sum:
+                try:
+                    area_5, area_5_net = _fetch_retained_group_areas(db, get_season_period(cursor))
+                except Exception:
+                    area_5, area_5_net = 0.0, 0.0
+                for rate_key, rate_val in _compute_retained_group_rate_values(cur_m, area_5, area_5_net).items():
+                    cur_m[("Group", rate_key)] = rate_val
+                for rate_key, rate_val in _compute_retained_group_rate_values(cur_p, area_5, area_5_net).items():
+                    cur_p[("Group", rate_key)] = rate_val
+
             for k, v in cur_m.items():
                 month_plans[k] = month_plans.get(k, 0.0) + v
-                period_plans[k] = period_plans.get(k, 0.0) + cur_p[k]
+                if k in cur_p:
+                    period_plans[k] = period_plans.get(k, 0.0) + cur_p[k]
 
             cursor = cutoff.replace(day=1) + timedelta(days=32)
             cursor = cursor.replace(day=1)
@@ -628,13 +795,15 @@ def _query_subjects_metrics(
     w_end: date,
     *,
     include_peer: bool = False,
+    subjects: Optional[Sequence[Tuple[str, str]]] = None,
 ) -> Tuple[Dict[Tuple[str, str], Optional[float]], Dict[Tuple[str, str], Optional[float]]]:
-    """统一通过 HeatingAnalysisEngine 批量计算 10 家主体指定区间的本期（及可选同期）指标值。"""
+    """统一通过 HeatingAnalysisEngine 批量计算有效主体指定区间的本期（及可选同期）指标值。"""
     engine_keys = _expand_engine_query_keys(keys)
     curr_vals: Dict[Tuple[str, str], Optional[float]] = {}
     peer_vals: Dict[Tuple[str, str], Optional[float]] = {}
+    active_subjects = list(subjects) if subjects is not None else _active_subjects()
 
-    for comp_code, _ in _active_subjects():
+    for comp_code, _ in active_subjects:
         try:
             calculated = engine.compute_analysis_rows(
                 comp_code, engine_keys, w_start, w_end, aggregate=True, clip_to_season=False
@@ -693,17 +862,24 @@ def compute_monthly_cumulative_data(
     engine: HeatingAnalysisEngine,
     keys: List[str],
     month_info: Dict[str, Any],
+    *,
+    subjects: Optional[Sequence[Tuple[str, str]]] = None,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     计算指定月份切片 (月初 ~ 截止日) 各主体各指标的当月累计实际值、同期累计值、月度计划值及气象均值。
     """
     m_start: date = month_info["month_start"]
     m_cutoff: date = month_info["month_cutoff"]
-    curr_vals, peer_vals = _query_subjects_metrics(engine, keys, m_start, m_cutoff, include_peer=True)
+    curr_vals, peer_vals = _query_subjects_metrics(
+        engine, keys, m_start, m_cutoff, include_peer=True, subjects=subjects
+    )
 
     # 复用单月口径提取该月度计划值（含主城区与集团层级自动聚合，Sheet 6 仅需月度计划无需期间动态分解）
     try:
-        single_month_plans, _ = compute_period_and_month_plans(db, m_start, m_cutoff, include_period=False)
+        single_month_plans, _ = compute_period_and_month_plans(
+            db, m_start, m_cutoff, include_period=False, north_three_scope=north_three_scope
+        )
     except TypeError:
         single_month_plans, _ = compute_period_and_month_plans(db, m_start, m_cutoff)
     mtd_weather = compute_period_weather(
@@ -815,6 +991,8 @@ def _write_daily_wide_sheet(
     prev_end: Optional[date],
     has_prev: bool,
     daily_weather_map: Dict[date, Dict[str, Any]],
+    subjects: Optional[Sequence[Tuple[str, str]]] = None,
+    scope_desc: str = "",
     data_font: Font,
     bold_data_font: Font,
     data_border: Border,
@@ -822,15 +1000,17 @@ def _write_daily_wide_sheet(
     summary_fill: PatternFill,
     style_reg: Optional[_StyleRegistry] = None,
 ) -> None:
-    """生成 Sheet 8：本期、同期、上期每日 × 全 10 家主体全量指标宽表。"""
+    """生成 Sheet 8：本期、同期、上期每日 × 当前口径有效主体全量指标宽表。"""
+    active_subjects = list(subjects) if subjects is not None else _active_subjects()
     ws8 = wb.create_sheet(title="每日分主体指标宽表")
     prev_desc = f" | 上期: {prev_start.isoformat()}~{prev_end.isoformat()}" if (has_prev and prev_start and prev_end) else ""
+    scope_seg = f" | 口径: {scope_desc}" if scope_desc else ""
     ws8.cell(
         row=1,
         column=1,
         value=(
             f"供暖集团每日分主体全量指标明细宽表 "
-            f"[本期: {start.isoformat()}~{end.isoformat()} | 同期: {peer_start.isoformat()}~{peer_end.isoformat()}{prev_desc} | "
+            f"[本期: {start.isoformat()}~{end.isoformat()} | 同期: {peer_start.isoformat()}~{peer_end.isoformat()}{prev_desc}{scope_seg} | "
             f"气象四列仅在集团全口径汇总行展示]"
         ),
     )
@@ -859,14 +1039,16 @@ def _write_daily_wide_sheet(
                 continue
             seen_days.add(cur_day)
 
-            day_vals, _ = _query_subjects_metrics(engine, keys, cur_day, cur_day, include_peer=False)
+            day_vals, _ = _query_subjects_metrics(
+                engine, keys, cur_day, cur_day, include_peer=False, subjects=active_subjects
+            )
             w_row = daily_weather_map.get(cur_day, {})
             t_max = w_row.get("max_temp")
             t_min = w_row.get("min_temp")
             t_avg = w_row.get("aver_temp")
             hdd20_day = round(max(20.0 - float(t_avg), 0.0), 2) if t_avg is not None else None
 
-            for comp_code, comp_cn in _active_subjects():
+            for comp_code, comp_cn in active_subjects:
                 is_summary = comp_code in ("Group", "ZhuChengQu")
                 is_group = comp_code == "Group"
                 fill_kind = "summary" if is_summary else ("alt" if row_idx8 % 2 == 1 else "none")
@@ -1200,12 +1382,19 @@ def generate_period_report_xlsx(
     db: Session,
     start: date,
     end: date,
-    include_prev: bool = True
+    include_prev: bool = True,
+    north_three_scope: Optional[str] = None,
 ) -> io.BytesIO:
     """
     生成周期运行汇报综合多维数据分析 XLSX 报表（包含 9 个标准 Sheet）。
+    支持 north_three_scope ('include'/'exclude' 或 'normal'/'stop_report'/'comparable') 控制北部三家单位口径。
     返回内存中的二进制字节流。
     """
+    policy = resolve_scope_policy(north_three_scope=north_three_scope)
+    active_subjects = _active_subjects(policy)
+    _, scope_detail_label = _format_scope_desc(policy, len(active_subjects))
+    exclude_north_three = policy.hide_north_three_in_display
+
     comp_dates = compute_comparison_dates(start, end, include_prev)
     peer_start = comp_dates["peer_start"]
     peer_end = comp_dates["peer_end"]
@@ -1236,7 +1425,7 @@ def generate_period_report_xlsx(
     )
 
     # 3. 提取业务数据（预加载供暖季至今及同期底表，极速批量计算本期、同期、上期与当月累计）
-    engine = HeatingAnalysisEngine(db)
+    engine = HeatingAnalysisEngine(db, north_three_scope=north_three_scope)
     nov1 = get_heating_season_nov1(start)
     preload_curr_start = min(nov1, start.replace(day=1), prev_start or start)
     preload_peer_start = min(get_peer_date(nov1), get_peer_date(start.replace(day=1)), peer_start)
@@ -1257,14 +1446,23 @@ def generate_period_report_xlsx(
     # 批量计算各主体、各窗口指标值
     values: Dict[Tuple[str, str, str], Optional[float]] = {}
     for side, w_start, w_end in windows:
-        side_vals, _ = _query_subjects_metrics(engine, keys, w_start, w_end, include_peer=False)
+        side_vals, _ = _query_subjects_metrics(
+            engine, keys, w_start, w_end, include_peer=False, subjects=active_subjects
+        )
         for (comp_code, k), val in side_vals.items():
             values[(side, comp_code, k)] = val
 
     # 计算所跨月份的本期计划分解测算值，以及各自然月的月初至截止日当月累计数据
-    _, period_plans = compute_period_and_month_plans(db, start, end)
+    _, period_plans = compute_period_and_month_plans(
+        db, start, end, north_three_scope=north_three_scope
+    )
     covered_months = list_covered_months(start, end)
-    mtd_bundles = [compute_monthly_cumulative_data(db, engine, keys, m_info) for m_info in covered_months]
+    mtd_bundles = [
+        compute_monthly_cumulative_data(
+            db, engine, keys, m_info, subjects=active_subjects, north_three_scope=north_three_scope
+        )
+        for m_info in covered_months
+    ]
     end_month_bundle = mtd_bundles[-1]
     end_month_meta = end_month_bundle["meta"]
     is_cross_month = len(covered_months) > 1
@@ -1284,6 +1482,7 @@ def generate_period_report_xlsx(
     if is_cross_month:
         mtd_desc += " [跨月按结束日所在月口径，全部分月详情见《当月累计与月计划对标》]"
     date_desc = (
+        f"口径: {scope_detail_label} | "
         f"统计周期: {start.isoformat()} ~ {end.isoformat()} (共{comp_dates['days_count']}天) | "
         f"{mtd_desc} | "
         f"去年同期: {peer_start.isoformat()} ~ {peer_end.isoformat()}"
@@ -1309,7 +1508,7 @@ def generate_period_report_xlsx(
     row_idx = 3
     end_month_plans = end_month_bundle["plans"]
     end_month_curr = end_month_bundle["curr"]
-    for comp_code, comp_cn in _active_subjects():
+    for comp_code, comp_cn in active_subjects:
         is_summary_comp = comp_code in ("Group", "ZhuChengQu")
         for category, key, label, unit, has_plan, decimals in METRICS_WHITELIST:
             curr_val = values.get(("curr", comp_code, key))
@@ -1404,7 +1603,7 @@ def generate_period_report_xlsx(
     # Sheet 2: 设备运行与开停机
     # =========================================================================
     ws2 = wb.create_sheet(title="设备运行与开停机")
-    ws2.cell(row=1, column=1, value=f"生产调度主设备工况与开停机时序记录表 [{start.isoformat()} ~ {end.isoformat()}]")
+    ws2.cell(row=1, column=1, value=f"生产调度主设备工况与开停机时序记录表 [{start.isoformat()} ~ {end.isoformat()} | 口径: {scope_detail_label}]")
     headers2 = ["业务日期", "所属单位/厂区", "设备类型", "锅炉细分", "设备规范名", "原始名称", "运行状态", "状态来源", "操作时刻", "调度操作与动态描述"]
     ws2.append(headers2)
 
@@ -1428,10 +1627,12 @@ def generate_period_report_xlsx(
         for ev in events:
             if not isinstance(ev, dict):
                 continue
+            org = ev.get("responsible_org") or ""
+            if exclude_north_three and _is_north_three_dispatch_name(org):
+                continue
             desc = ev.get("raw_description") or ev.get("source_description") or ""
             tm = ev.get("time") or ev.get("event_clock") or ""
             full_txt = f"{tm} {desc}".strip()
-            org = ev.get("responsible_org") or ""
             op_map.setdefault(org, []).append(full_txt)
 
         if isinstance(facilities, list) and facilities:
@@ -1439,6 +1640,8 @@ def generate_period_report_xlsx(
                 if not isinstance(fac, dict):
                     continue
                 unit = fac.get("unit_or_plant") or ""
+                if exclude_north_three and _is_north_three_dispatch_name(unit):
+                    continue
                 f_type = fac.get("facility_type") or ""
                 b_type = fac.get("boiler_type") or "-"
                 std_name = fac.get("standard_name") or ""
@@ -1463,7 +1666,10 @@ def generate_period_report_xlsx(
             for ev in events:
                 if not isinstance(ev, dict):
                     continue
-                r_data = [b_date_str, ev.get("responsible_org") or "调度中心", "调度事项", "-", "-", "-", "正常", "log", ev.get("time") or "", ev.get("raw_description") or ""]
+                org = ev.get("responsible_org") or "调度中心"
+                if exclude_north_three and _is_north_three_dispatch_name(org):
+                    continue
+                r_data = [b_date_str, org, "调度事项", "-", "-", "-", "正常", "log", ev.get("time") or "", ev.get("raw_description") or ""]
                 ws2.append(r_data)
                 fill_kind = "alt" if row_idx2 % 2 == 1 else "none"
                 for col_i in range(1, len(r_data) + 1):
@@ -1543,7 +1749,7 @@ def generate_period_report_xlsx(
     # Sheet 4: 调度日志与抢修记录
     # =========================================================================
     ws4 = wb.create_sheet(title="调度日志与抢修记录")
-    ws4.cell(row=1, column=1, value=f"生产调度发令事件与管网抢修/检修工作票记录表 [{start.isoformat()} ~ {end.isoformat()}]")
+    ws4.cell(row=1, column=1, value=f"生产调度发令事件与管网抢修/检修工作票记录表 [{start.isoformat()} ~ {end.isoformat()} | 口径: {scope_detail_label}]")
     headers4 = ["业务日期", "发生时刻", "责任单位", "事项类型", "涉及管线/设备", "调度指令与工况描述", "工期或抢修说明"]
     ws4.append(headers4)
 
@@ -1556,6 +1762,8 @@ def generate_period_report_xlsx(
                 continue
             tm = ev.get("time") or ev.get("event_clock") or "-"
             org = ev.get("responsible_org") or "调度中心"
+            if exclude_north_three and _is_north_three_dispatch_name(org):
+                continue
             is_ticket = ev.get("is_ticket", False)
             ev_type = "抢修工作票" if is_ticket else "调度指令"
             pipe_or_dev = ev.get("pipe_size") or ev.get("location") or "-"
@@ -1591,7 +1799,7 @@ def generate_period_report_xlsx(
     )
     ws5.append(["日期", "最高气温(℃)", "最低气温(℃)", "平均气温(℃)",
                 "同期日期", "同期最高气温(℃)", "同期最低气温(℃)", "同期平均气温(℃)"])
-    temperature_engine = DailyDashboardEngine(db)
+    temperature_engine = DailyDashboardEngine(db, north_three_scope=north_three_scope)
     daily_weather = {
         row["date"]: row
         for row in temperature_engine.compute_temperature_data(weather_start, weather_end)
@@ -1626,7 +1834,10 @@ def generate_period_report_xlsx(
     ws6.cell(
         row=1,
         column=1,
-        value=f"供暖集团当月累计完成与月度计划对标分析表 [统计周期: {start.isoformat()} ~ {end.isoformat()} | 累计口径: {month_range_desc}]"
+        value=(
+            f"供暖集团当月累计完成与月度计划对标分析表 "
+            f"[口径: {scope_detail_label} | 统计周期: {start.isoformat()} ~ {end.isoformat()} | 累计口径: {month_range_desc}]"
+        )
     )
     headers6 = [
         "统计月份", "累计区间", "累计天数", "全月天数", "时间进度",
@@ -1648,7 +1859,7 @@ def generate_period_report_xlsx(
         m_peer = bundle["peer"]
         m_plans = bundle["plans"]
 
-        for comp_code, comp_cn in _active_subjects():
+        for comp_code, comp_cn in active_subjects:
             is_summary_comp = comp_code in ("Group", "ZhuChengQu")
             for category, key, label, unit, has_plan, decimals in METRICS_WHITELIST:
                 mtd_actual = m_curr.get((comp_code, key))
@@ -1743,7 +1954,7 @@ def generate_period_report_xlsx(
         column=1,
         value=(
             f"供暖集团历周精选指标趋势对标表 [自{weekly_nov1.isoformat()}起按7天切分历周并附本期({start.isoformat()}~{end.isoformat()}) | "
-            f"覆盖全部10家主体；工商业售热量=高温水+售汽×{STEAM_HEAT_FACTOR}；热网补水含主城区一次网电厂补水]"
+            f"口径: {scope_detail_label}；工商业售热量=高温水+售汽×{STEAM_HEAT_FACTOR}；热网补水含主城区一次网电厂补水]"
         ),
     )
     headers7 = [
@@ -1771,7 +1982,6 @@ def generate_period_report_xlsx(
         w_range_str = f"{w_start_d.isoformat()} ~ {w_end_d.isoformat()}"
         wp_range_str = f"{wp_start.isoformat()} ~ {wp_end.isoformat()}" if (wp_start and wp_end) else "—"
 
-        active_subjects = _active_subjects()
         # 业务指标：本期区间直接复用已计算的 values，避免重复查询
         if w_period["is_current"]:
             w_curr_vals = {(c, k): values.get(("curr", c, k)) for c, _ in active_subjects for k in weekly_biz_keys}
@@ -1779,13 +1989,19 @@ def generate_period_report_xlsx(
             if wp_start == peer_start and wp_end == peer_end:
                 w_sync_vals = {(c, k): values.get(("sync", c, k)) for c, _ in active_subjects for k in weekly_biz_keys}
             elif wp_start is not None and wp_end is not None:
-                w_sync_vals, _ = _query_subjects_metrics(engine, weekly_biz_keys, wp_start, wp_end, include_peer=False)
+                w_sync_vals, _ = _query_subjects_metrics(
+                    engine, weekly_biz_keys, wp_start, wp_end, include_peer=False, subjects=active_subjects
+                )
             else:
                 w_sync_vals = {}
         else:
-            w_curr_vals, _ = _query_subjects_metrics(engine, weekly_biz_keys, w_start_d, w_end_d, include_peer=False)
+            w_curr_vals, _ = _query_subjects_metrics(
+                engine, weekly_biz_keys, w_start_d, w_end_d, include_peer=False, subjects=active_subjects
+            )
             if wp_start is not None and wp_end is not None:
-                w_sync_vals, _ = _query_subjects_metrics(engine, weekly_biz_keys, wp_start, wp_end, include_peer=False)
+                w_sync_vals, _ = _query_subjects_metrics(
+                    engine, weekly_biz_keys, wp_start, wp_end, include_peer=False, subjects=active_subjects
+                )
             else:
                 w_sync_vals = {}
 
@@ -1827,8 +2043,8 @@ def generate_period_report_xlsx(
             )
             row_idx7 += 1
 
-        # 2) 写入该周全部主体的精选生产与单耗指标
-        for comp_code, comp_cn in _active_subjects():
+        # 2) 写入该周全部有效主体的精选生产与单耗指标
+        for comp_code, comp_cn in active_subjects:
             is_summary_comp = comp_code in ("Group", "ZhuChengQu")
             for b_cat, b_key, b_label, b_unit, b_dec in WEEKLY_BUSINESS_METRICS:
                 bc_val = w_curr_vals.get((comp_code, b_key))
@@ -1882,6 +2098,8 @@ def generate_period_report_xlsx(
         prev_end=prev_end,
         has_prev=has_prev,
         daily_weather_map=wide_weather_map,
+        subjects=active_subjects,
+        scope_desc=scope_detail_label,
         data_font=data_font,
         bold_data_font=bold_data_font,
         data_border=data_border,
@@ -1919,7 +2137,8 @@ def save_period_report_xlsx(
     start: date,
     end: date,
     include_prev: bool = True,
-    filename: Optional[str] = None
+    filename: Optional[str] = None,
+    north_three_scope: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     生成并在服务器物理持久化保存 XLSX 报表至【材料仓库】空间。
@@ -1937,7 +2156,9 @@ def save_period_report_xlsx(
             filename = os.path.splitext(filename)[0] + ".xlsx"
 
     target_path = store_dir / filename
-    stream = generate_period_report_xlsx(db, start, end, include_prev)
+    stream = generate_period_report_xlsx(
+        db, start, end, include_prev, north_three_scope=north_three_scope
+    )
     target_path.write_bytes(stream.getvalue())
 
     stat = target_path.stat()

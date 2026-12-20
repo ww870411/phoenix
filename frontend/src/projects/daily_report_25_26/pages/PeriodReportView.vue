@@ -1767,7 +1767,47 @@
             </div>
           </section>
 
-          <!-- 区块二：对标口径与文件命名 -->
+          <!-- 区块二：统计口径与导出选项 -->
+          <section class="export-section-card">
+            <div class="export-section-head">
+              <span class="export-section-title">🏢 北部三家单位统计口径</span>
+              <span class="export-scope-meta">
+                全局：{{ exportGlobalUnitScopeLabel }}
+                <template v-if="exportHasGlobalCutoffDate && exportGlobalUnitScopeMode && exportGlobalUnitScopeMode !== 'normal'">
+                  · T={{ exportGlobalUnitCutoffDate }}
+                </template>
+              </span>
+            </div>
+
+            <div class="export-scope-grid" role="radiogroup" aria-label="北部三家单位统计口径">
+              <label
+                v-for="opt in exportNorthThreeScopeOptions"
+                :key="opt.value"
+                class="export-scope-option"
+                :class="{
+                  'is-selected': exportNorthThreeScope === opt.value,
+                  'is-disabled': isExporting
+                }"
+              >
+                <div class="export-scope-option__head">
+                  <input
+                    type="radio"
+                    name="exportNorthThreeScope"
+                    class="export-scope-radio"
+                    :value="opt.value"
+                    :checked="exportNorthThreeScope === opt.value"
+                    :disabled="isExporting"
+                    @change="handleExportScopeChange(opt.value)"
+                  />
+                  <span class="export-scope-option__title">{{ opt.label }}</span>
+                  <span class="export-scope-option__tag">{{ opt.tag }}</span>
+                </div>
+                <p class="export-scope-option__desc">{{ opt.desc }}</p>
+              </label>
+            </div>
+          </section>
+
+          <!-- 区块三：对标口径与文件命名 -->
           <section class="export-section-card">
             <div class="export-section-head">
               <span class="export-section-title">⚙️ 导出选项与命名</span>
@@ -1807,26 +1847,28 @@
             {{ exportStatus.text }}
           </div>
 
-          <!-- 区块三：9 个工作表结构（默认紧凑标签矩阵，可展开完整说明） -->
+          <!-- 区块四：9 个工作表结构（默认紧凑标签矩阵，可展开完整说明） -->
           <section class="sheets-preview-card">
             <button
               type="button"
               class="sheets-toggle-head"
               @click="showExportSheetsDetail = !showExportSheetsDetail"
             >
-              <span class="sheets-toggle-title">📋 导出包含 9 个标准化 Sheet（10 主体 × 43 项指标）</span>
+              <span class="sheets-toggle-title">
+                📋 导出包含 9 个标准化 Sheet（{{ exportSubjectCount }} 主体 × 43 项指标 · {{ exportNorthThreeScopeLabel }}）
+              </span>
               <span class="sheets-toggle-action">{{ showExportSheetsDetail ? '收起详情 ▴' : '查看详细说明 ▾' }}</span>
             </button>
 
             <div v-if="!showExportSheetsDetail" class="sheets-chips-grid">
-              <div v-for="item in EXPORT_SHEETS_META" :key="item.badge" class="sheet-chip" :title="item.desc">
+              <div v-for="item in exportSheetsMeta" :key="item.badge" class="sheet-chip" :title="item.desc">
                 <span class="sheet-badge">{{ item.badge }}</span>
                 <span class="sheet-chip-name">{{ item.title }}</span>
               </div>
             </div>
 
             <div v-else class="sheets-detail-list">
-              <div v-for="item in EXPORT_SHEETS_META" :key="item.badge" class="sheet-item">
+              <div v-for="item in exportSheetsMeta" :key="item.badge" class="sheet-item">
                 <span class="sheet-badge">{{ item.badge }}</span>
                 <div class="sheet-item-content">
                   <strong>{{ item.title }}：</strong>
@@ -1848,7 +1890,7 @@
             <button
               type="button"
               class="btn-primary export-btn btn-export-down"
-              :disabled="isExporting || Boolean(exportValidationError)"
+              :disabled="isExporting || Boolean(exportValidationError) || exportScopeLoading"
               @click="handleExportXlsxDownload"
             >
               <span v-if="exportingDownload" class="spinner"></span>
@@ -1857,7 +1899,7 @@
             <button
               type="button"
               class="btn-success export-btn"
-              :disabled="isExporting || Boolean(exportValidationError)"
+              :disabled="isExporting || Boolean(exportValidationError) || exportScopeLoading"
               @click="handleExportXlsxSaveToSpace"
             >
               <span v-if="exportingSpace" class="spinner"></span>
@@ -2319,6 +2361,7 @@ import {
   renamePeriodReportFile,
   exportPeriodReportXlsx,
   getDashboardBizDate,
+  getUnitScopeConfig,
   fetchWorkflowFiles,
   fetchWorkflowFileContent,
   fetchWorkflowFileBlob,
@@ -2536,55 +2579,110 @@ const exportRangeDirty = ref(false)
 const exportStatus = ref({ type: '', text: '' })
 const systemBizDate = ref('')
 const latestDataDate = ref('')
+const exportGlobalUnitScopeMode = ref('')
+const exportGlobalUnitCutoffDate = ref('')
+const exportNorthThreeScope = ref('')
+const exportScopeDirty = ref(false)
+const exportScopeLoading = ref(false)
 let exportAbortController = null
 
-const EXPORT_SHEETS_META = [
+const exportNorthThreeScopeOptions = [
   {
-    badge: 'Sheet 1',
-    title: '指标对标全景总表',
-    desc: '10家主体 × 43项核心指标（含耗油/耗酸/耗碱/耗石灰石粉/耗石灰石/耗氨水量、全厂热效率、工商业售热量、热网补水量、完整收支与总成本；期间计划按情景分解逐日聚合，含当月累计及同环比）。'
+    value: 'include',
+    label: '含北部三家单位',
+    tag: '10 家主体',
+    desc: '对应全局正常/停报模式：始终保留金州、北方、金普三家（停报模式自 T 日起本期数据及暖收入记为 0，累计保留 T 前历史，按期末面积计算）。'
   },
   {
-    badge: 'Sheet 2',
-    title: '设备运行与开停机',
-    desc: '各电厂/单位汽机与锅炉状态、开停机时序、点火并汽并网等真实调度操作记录。'
-  },
-  {
-    badge: 'Sheet 3',
-    title: '电力现货电价走势',
-    desc: '自供暖季 11 月 1 日起至统计结束日的辽宁电力现货 15 分钟/96 点日前、实时、账单实时电价、价差及北海/香海分厂上网电量。'
-  },
-  {
-    badge: 'Sheet 4',
-    title: '调度日志与抢修记录',
-    desc: '调度发令事件、管网抢修/检修工作票、责任单位与工期执行明细。'
-  },
-  {
-    badge: 'Sheet 5',
-    title: '每日气温明细',
-    desc: '自供暖季 11 月 1 日起至结束日期后 7 日，每日的本期与去年同期最高、最低、平均气温（℃），按北京时间统计，缺测留空。'
-  },
-  {
-    badge: 'Sheet 6',
-    title: '当月累计与月计划对标',
-    desc: '按所选期间覆盖月份汇总各主体 × 43 项指标月初至结束日累计完成值，并与月度计划、时间进度及同期累计对比。'
-  },
-  {
-    badge: 'Sheet 7',
-    title: '历周精选指标趋势',
-    desc: '自 11 月 1 日起按周切片（并附本期对照）的 10 家主体 30 项业务指标与平均气温、累计/日均 HDD20 及同期周数据。'
-  },
-  {
-    badge: 'Sheet 8',
-    title: '每日分主体指标宽表',
-    desc: '本期、同期及上期（若开启）逐日 × 10 家主体的全部 43 项指标及主城区气温、HDD20 横向宽表。'
-  },
-  {
-    badge: 'Sheet 9',
-    title: '电力现货电厂分析',
-    desc: '本期与自 11 月 1 日起两厂结算量价（实时账单与日前测算）、波形相关系数、单价区间上网电量分布及逐日量价趋势。'
+    value: 'exclude',
+    label: '不含北部三家单位',
+    tag: '7 家主体',
+    desc: '对应可比模式：本期/同期/上期、集团汇总、调度与开停机记录均剔除北部三家；集团总量与 4 项单耗计划按留存 5 家重算（缺分子留空）。'
   }
 ]
+
+const exportHasGlobalCutoffDate = computed(() => Boolean(String(exportGlobalUnitCutoffDate.value || '').trim()))
+const normalizeExportGlobalMode = (val) => {
+  const clean = typeof val === 'string' ? val.trim() : ''
+  if (clean === 'stop_report' || clean === 'comparable' || clean === 'normal') return clean
+  return 'normal'
+}
+const defaultExportScopeForGlobalMode = (mode) => (
+  normalizeExportGlobalMode(mode) === 'comparable' ? 'exclude' : 'include'
+)
+const exportGlobalUnitScopeLabel = computed(() => {
+  if (!exportGlobalUnitScopeMode.value) return '读取中…'
+  const mode = normalizeExportGlobalMode(exportGlobalUnitScopeMode.value)
+  if (mode === 'comparable') return '可比模式'
+  if (mode === 'stop_report') return '停报模式'
+  return '正常模式'
+})
+const exportNorthThreeScopeLabel = computed(() => {
+  if (!exportNorthThreeScope.value) return '读取口径中…'
+  return exportNorthThreeScope.value === 'exclude' ? '不含北部三家单位' : '含北部三家单位'
+})
+const exportSubjectCount = computed(() => (exportNorthThreeScope.value === 'exclude' ? 7 : 10))
+
+function handleExportScopeChange(scope) {
+  exportScopeDirty.value = true
+  exportNorthThreeScope.value = scope === 'exclude' ? 'exclude' : 'include'
+}
+
+const exportSheetsMeta = computed(() => {
+  const cnt = exportSubjectCount.value
+  const isExclude = exportNorthThreeScope.value === 'exclude'
+  return [
+    {
+      badge: 'Sheet 1',
+      title: '指标对标全景总表',
+      desc: `${cnt}家主体 × 43项核心指标（含耗油/耗酸/耗碱/耗石灰石粉/耗石灰石/耗氨水量、全厂热效率、工商业售热量、热网补水量、完整收支与总成本；${isExclude ? '集团总量与4项单耗计划按留存5家重算，缺分子留空' : '期间计划按情景分解逐日聚合，含当月累计及同环比'}）。`
+    },
+    {
+      badge: 'Sheet 2',
+      title: '设备运行与开停机',
+      desc: isExclude
+        ? '已同步过滤剔除北部三家（金州、北方、金普）的设备工况、开停机时序与关联调度说明。'
+        : '各电厂/单位汽机与锅炉状态、开停机时序、点火并汽并网等真实调度操作记录。'
+    },
+    {
+      badge: 'Sheet 3',
+      title: '电力现货电价走势',
+      desc: '自供暖季 11 月 1 日起至统计结束日的辽宁电力现货 15 分钟/96 点日前、实时、账单实时电价、价差及北海/香海分厂上网电量。'
+    },
+    {
+      badge: 'Sheet 4',
+      title: '调度日志与抢修记录',
+      desc: isExclude
+        ? '调度发令事件与管网抢修/检修工作票（已同步过滤北部三家相关记录）。'
+        : '调度发令事件、管网抢修/检修工作票、责任单位与工期执行明细。'
+    },
+    {
+      badge: 'Sheet 5',
+      title: '每日气温明细',
+      desc: '自供暖季 11 月 1 日起至结束日期后 7 日，每日的本期与去年同期最高、最低、平均气温（℃），按北京时间统计，缺测留空。'
+    },
+    {
+      badge: 'Sheet 6',
+      title: '当月累计与月计划对标',
+      desc: `按所选期间覆盖月份汇总 ${cnt} 家主体 × 43 项指标月初至结束日累计完成值，并与月度计划、时间进度及同期累计对比。`
+    },
+    {
+      badge: 'Sheet 7',
+      title: '历周精选指标趋势',
+      desc: `自 11 月 1 日起按周切片（并附本期对照）的 ${cnt} 家主体 30 项业务指标与平均气温、累计/日均 HDD20 及同期周数据。`
+    },
+    {
+      badge: 'Sheet 8',
+      title: '每日分主体指标宽表',
+      desc: `本期、同期及上期（若开启）逐日 × ${cnt} 家主体的全部 43 项指标及主城区气温、HDD20 横向宽表。`
+    },
+    {
+      badge: 'Sheet 9',
+      title: '电力现货电厂分析',
+      desc: '本期与自 11 月 1 日起两厂结算量价（实时账单与日前测算）、波形相关系数、单价区间上网电量分布及逐日量价趋势。'
+    }
+  ]
+})
 
 const isExporting = computed(() => exportingDownload.value || exportingSpace.value)
 
@@ -3011,13 +3109,18 @@ async function loadFiles() {
   }
 }
 
-// 打开导出 XLSX 数据配置弹窗：默认选择以业务日期为结尾的 7 天区间
+// 打开导出 XLSX 数据配置弹窗：默认选择以业务日期为结尾的 7 天区间，并自动匹配全局管理口径
 function openExportXlsxModal() {
   applyExportSevenDayWindow(resolveDefaultExportBizEnd())
   exportIncludePrev.value = includePrev.value
   exportFilename.value = ''
   exportStatus.value = { type: '', text: '' }
   showExportSheetsDetail.value = false
+  exportScopeDirty.value = false
+  exportScopeLoading.value = true
+  exportNorthThreeScope.value = ''
+  exportGlobalUnitScopeMode.value = ''
+  exportGlobalUnitCutoffDate.value = ''
   showExportXlsxModal.value = true
 
   // 异步校正最新业务日期（若用户未手动改动区间则自动同步）
@@ -3032,6 +3135,28 @@ function openExportXlsxModal() {
       }
     })
     .catch(() => {})
+
+  // 同步全局管理页面的北部三家单位口径设置，与数据看板匹配规则保持一致
+  getUnitScopeConfig('daily_report_25_26')
+    .then((cfg) => {
+      const mode = normalizeExportGlobalMode(cfg?.mode)
+      const cutoff = typeof cfg?.cutoff_date === 'string' ? cfg.cutoff_date.trim() : ''
+      exportGlobalUnitScopeMode.value = mode
+      exportGlobalUnitCutoffDate.value = cutoff
+      if (!exportScopeDirty.value) {
+        exportNorthThreeScope.value = defaultExportScopeForGlobalMode(mode)
+      }
+    })
+    .catch(() => {
+      exportGlobalUnitScopeMode.value = 'normal'
+      exportGlobalUnitCutoffDate.value = ''
+      if (!exportScopeDirty.value) {
+        exportNorthThreeScope.value = 'include'
+      }
+    })
+    .finally(() => {
+      exportScopeLoading.value = false
+    })
 }
 
 function closeExportXlsxModal() {
@@ -3061,7 +3186,8 @@ async function handleExportXlsxDownload() {
         end: exportEnd.value,
         include_prev: exportIncludePrev.value,
         save_to_space: false,
-        filename: customName
+        filename: customName,
+        north_three_scope: exportNorthThreeScope.value || undefined
       },
       { signal: exportAbortController.signal }
     )
@@ -3100,7 +3226,8 @@ async function handleExportXlsxSaveToSpace() {
         end: exportEnd.value,
         include_prev: exportIncludePrev.value,
         save_to_space: true,
-        filename: customName
+        filename: customName,
+        north_three_scope: exportNorthThreeScope.value || undefined
       },
       { signal: exportAbortController.signal }
     )
@@ -5671,6 +5798,116 @@ kbd {
   padding: 10px 12px;
 }
 
+.export-scope-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: #0369a1;
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+  border-radius: 9999px;
+  padding: 2px 9px;
+  white-space: nowrap;
+}
+
+.export-scope-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.export-scope-option {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.export-scope-option:hover:not(.is-disabled) {
+  border-color: #7dd3fc;
+}
+
+.export-scope-option.is-selected {
+  border-color: #0284c7;
+  background: #f0f9ff;
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.12);
+}
+
+.export-scope-option.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.export-scope-option__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.export-scope-radio {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: #0284c7;
+  flex-shrink: 0;
+}
+
+.export-scope-option__title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.export-scope-option__tag {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  background: #e2e8f0;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.export-scope-option.is-selected .export-scope-option__tag {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.export-scope-option__desc {
+  margin: 0 0 0 22px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.dark-theme .export-scope-meta {
+  background: rgba(2, 132, 199, 0.22);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+.dark-theme .export-scope-option.is-selected {
+  background: rgba(2, 132, 199, 0.18);
+  border-color: #38bdf8;
+}
+
+.dark-theme .export-scope-option__tag {
+  background: rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+
+.dark-theme .export-scope-option.is-selected .export-scope-option__tag {
+  background: #0284c7;
+  color: #ffffff;
+}
+
 .checkbox-label {
   display: flex;
   align-items: center;
@@ -5952,7 +6189,8 @@ kbd {
     padding: 16px;
     max-height: 92vh;
   }
-  .export-date-grid {
+  .export-date-grid,
+  .export-scope-grid {
     grid-template-columns: 1fr;
   }
   .sheets-chips-grid {

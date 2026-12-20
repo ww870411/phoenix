@@ -26,6 +26,12 @@ tmp/
 *.png
 外部导入项目-*/
 
+# 开发说明不参与源码层缓存计算，保留业务 Markdown 和前端公开资源
+backend/README.md
+backend/projects/**/README.md
+frontend/README.md
+frontend/src/projects/**/README.md
+
 # 前端依赖与构建产物（保留 frontend/src 等源码以兼容 frontend/Dockerfile）
 node_modules/
 **/node_modules/

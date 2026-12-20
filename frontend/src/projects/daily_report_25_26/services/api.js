@@ -374,7 +374,10 @@ export async function downloadWorkflowArchive(folder = '', { signal } = {}) {
   return { ok: true, filename }
 }
 
-export async function exportPeriodReportXlsx({ start, end, include_prev = true, save_to_space = false, filename = null }, { signal } = {}) {
+export async function exportPeriodReportXlsx(
+  { start, end, include_prev = true, save_to_space = false, filename = null, north_three_scope = '' },
+  { signal } = {},
+) {
   const params = new URLSearchParams({
     start,
     end,
@@ -383,6 +386,10 @@ export async function exportPeriodReportXlsx({ start, end, include_prev = true, 
   })
   if (filename) {
     params.set('filename', filename)
+  }
+  const normalizedScope = normalizeNorthThreeScopeParam(north_three_scope)
+  if (normalizedScope) {
+    params.set('north_three_scope', normalizedScope)
   }
   const url = `${projectPath('daily_report_25_26')}/period-report/export-xlsx?${params.toString()}`
 

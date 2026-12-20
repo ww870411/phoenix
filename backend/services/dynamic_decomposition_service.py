@@ -448,6 +448,51 @@ def _decompose_entity_company(
         metrics_list.append(m_data)
         metrics_map[item_key] = m_data
 
+    # 对齐 HeatingAnalysisEngine 与日报导出服务：当特殊主体未直报站内耗热量月计划时，
+    # 自动按（供热量 - 高温水销售量）推导月计划并参与动态日分解（庄河、研究院无高温水销售计划即等于供热量）。
+    from backend.services.heating_metrics.daily_engine import SPECIAL_STATION_HEAT_PLANTS
+    if (
+        company in SPECIAL_STATION_HEAT_PLANTS
+        and "consumption_station_heat" not in seen_items
+        and "amount_heat_supply" in metrics_map
+    ):
+        heat_plan = float(metrics_map["amount_heat_supply"]["month_plan"] or 0.0)
+        hot_water_plan = float(metrics_map.get("amount_hot_water_sales", {}).get("month_plan") or 0.0)
+        derived_month_plan = max(0.0, round(heat_plan - hot_water_plan, 2))
+        k_info = k_map.get("consumption_station_heat") or k_map.get("amount_heat_supply")
+        k_val = k_info[0] if k_info else 0.0
+        item_cn = (k_info[1] if k_map.get("consumption_station_heat") else None) or "站内耗热量"
+        unit = (k_info[2] if k_map.get("consumption_station_heat") else None) or metrics_map["amount_heat_supply"]["unit"] or "GJ"
+        m_val = k_info[3] if k_info else 1.0
+        effective_k = k_val * m_val
+        has_k = (k_info is not None and abs(k_val) > 1e-9)
+        daily_plans, daily_weights = decompose_single_series(
+            month_plan=derived_month_plan,
+            k_value=effective_k,
+            hdd20_series=hdd20_series,
+            avg_hdd20=avg_hdd20,
+            precision=2,
+        )
+        m_data = {
+            "item": "consumption_station_heat",
+            "item_cn": item_cn,
+            "unit": unit,
+            "k_value": k_val,
+            "m_value": m_val,
+            "effective_k": effective_k,
+            "has_k": has_k,
+            "month_plan": derived_month_plan,
+            "daily_plans": daily_plans,
+            "daily_weights": daily_weights,
+            "is_ratio": False,
+            "is_rate": False,
+            "is_rollup": False,
+            "derived_from": "amount_heat_supply" if hot_water_plan == 0.0 else "amount_heat_supply-amount_hot_water_sales",
+        }
+        seen_items.add("consumption_station_heat")
+        metrics_list.append(m_data)
+        metrics_map["consumption_station_heat"] = m_data
+
     # 若 k_rows 还有尚未包含的项，也补全
     for kr in k_rows:
         item_key = kr[0]
