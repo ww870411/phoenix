@@ -867,7 +867,7 @@
                     </span>
                   </div>
                   <div v-if="!pureDispatchEvents.length" class="dispatch-events-empty">
-                    当日无生产运行调度事件
+                    各热源厂、高温水网及蒸汽管网运行正常
                   </div>
                   <div v-else class="dispatch-events-timeline">
                     <div

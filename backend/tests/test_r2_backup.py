@@ -146,7 +146,14 @@ class R2BackupServiceTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(len(objs), 2)
         self.assertEqual(objs[0]["key"], "phoenix-backups/20261129_100000/b.tar.gz")
+        self.assertEqual(objs[0]["last_modified"], "2026-11-29 10:00:00")
+        self.assertEqual(objs[0]["last_modified_utc"], "2026-11-29T02:00:00.000Z")
         self.assertEqual(objs[1]["size"], 1024)
+        self.assertEqual(objs[1]["last_modified"], "2026-11-29 09:00:00")
+        self.assertEqual(
+            r2_backup.format_timestamp_east8("Mon, 21 Dec 2026 08:25:12 GMT"),
+            "2026-12-21 16:25:12",
+        )
 
     def test_multipart_upload_and_abort_on_failure(self) -> None:
         client = r2_backup.R2S3Client(
@@ -362,6 +369,199 @@ class R2BackupServiceTests(unittest.TestCase):
                 self.assertTrue(d_res["ok"])
                 self.assertEqual(d_res["deleted_count"], 2)
                 self.assertEqual(len(deleted_batches), 1)
+
+    def test_pull_restore_endpoints_and_verification(self) -> None:
+        import hashlib
+
+        fake_session = SimpleNamespace(username="admin", unit="系统管理员", group="Global_admin")
+        db_dir = self.tmp_dir / "shared" / "db_backup"
+        db_dir.mkdir(parents=True)
+        r2_backup.save_r2_config(
+            self.tmp_dir,
+            {
+                "account_id": "acc123",
+                "bucket_name": "prod-r2",
+                "access_key_id": "ak",
+                "secret_access_key": "sk",
+                "prefix": "phoenix-osaka",
+            },
+        )
+        dump_bytes = b"PGDMP-VALID-CONTENT"
+        dump_sha = hashlib.sha256(dump_bytes).hexdigest()
+        manifest_bytes = json.dumps(
+            {
+                "database": {
+                    "key": "phoenix-osaka/20261221_120000/phoenix_backup_20261221_120000.dump",
+                    "filename": "phoenix_backup_20261221_120000.dump",
+                    "sha256": dump_sha,
+                }
+            }
+        ).encode("utf-8")
+
+        def _fake_download_ok(_self, object_key, dest_path: Path, progress_cb=None, cancel_cb=None, **_kwargs):
+            dest_path.write_bytes(dump_bytes)
+            if progress_cb:
+                progress_cb(len(dump_bytes), len(dump_bytes))
+            return {"key": object_key, "size": len(dump_bytes), "sha256": dump_sha}
+
+        with (
+            patch.object(admin_console, "DATA_ROOT", self.tmp_dir),
+            patch.object(admin_console, "DB_BACKUP_DIR", db_dir),
+            patch.object(admin_console, "_ensure_admin_console_access", return_value=None),
+            patch.object(admin_console.audit_log, "append_events", return_value=None),
+        ):
+            # 1) 非数据库文件扩展名必须被拒绝
+            with self.assertRaises(HTTPException) as ctx_bad_ext:
+                admin_console.start_r2_backup_pull_restore(
+                    admin_console.R2PullRestoreStartPayload(key="phoenix-osaka/20261221_120000/backend_data.tar.gz"),
+                    session=fake_session,
+                )
+            self.assertEqual(ctx_bad_ext.exception.status_code, 400)
+
+            cfg = r2_backup.load_r2_config(self.tmp_dir)
+            client = r2_backup.R2S3Client.from_config(cfg)
+            target_key = "phoenix-osaka/20261221_120000/phoenix_backup_20261221_120000.dump"
+
+            # 2) 正常拉取 + 自动从 manifest 校验 SHA-256 + pg_restore 全量归档校验 + 原子落盘
+            job_ok = r2_backup.R2PullJob("r2pull_ok", "prod-r2", target_key, "phoenix_backup_20261221_120000.dump")
+            with (
+                patch.object(r2_backup.R2S3Client, "head_object", return_value={"key": target_key, "size": len(dump_bytes)}),
+                patch.object(r2_backup.R2S3Client, "get_object_bytes", return_value=manifest_bytes),
+                patch.object(r2_backup.R2S3Client, "download_file", _fake_download_ok),
+                patch.object(admin_console, "_verify_pg_dump_archive", return_value=(True, None)),
+            ):
+                admin_console._execute_r2_pull_restore_job(
+                    job=job_ok,
+                    payload=admin_console.R2PullRestoreStartPayload(key=target_key, verify_archive=True),
+                    client=client,
+                    session=fake_session,
+                )
+            snap_ok = job_ok.snapshot()
+            self.assertEqual(snap_ok["status"], "completed")
+            self.assertTrue(snap_ok["result"]["sha256_verified"])
+            self.assertTrue(snap_ok["result"]["archive_verified"])
+            self.assertEqual((db_dir / "phoenix_backup_20261221_120000.dump").read_bytes(), dump_bytes)
+
+            # 3) SHA-256 不匹配时必须失败且清理临时文件，不覆盖现有正式文件
+            existing_file = db_dir / "bad_sha.dump"
+            existing_file.write_bytes(b"OLD-SAFE-BACKUP")
+            job_sha_fail = r2_backup.R2PullJob("r2pull_sha", "prod-r2", "phoenix-osaka/bad_sha.dump", "bad_sha.dump")
+
+            def _fake_download_bad(_self, object_key, dest_path: Path, **_kwargs):
+                dest_path.write_bytes(b"CORRUPTED")
+                return {"key": object_key, "size": 9, "sha256": "0" * 64}
+
+            with (
+                patch.object(r2_backup.R2S3Client, "head_object", return_value={"key": "phoenix-osaka/bad_sha.dump", "size": 9}),
+                patch.object(r2_backup.R2S3Client, "download_file", _fake_download_bad),
+            ):
+                admin_console._execute_r2_pull_restore_job(
+                    job=job_sha_fail,
+                    payload=admin_console.R2PullRestoreStartPayload(
+                        key="phoenix-osaka/bad_sha.dump",
+                        expected_sha256="f" * 64,
+                        verify_archive=True,
+                    ),
+                    client=client,
+                    session=fake_session,
+                )
+            self.assertEqual(job_sha_fail.snapshot()["status"], "failed")
+            self.assertEqual(existing_file.read_bytes(), b"OLD-SAFE-BACKUP")
+            self.assertFalse((db_dir / ".bad_sha.dump.downloading_r2pull_sha").exists())
+
+            # 4) 归档损坏时必须失败且清理临时文件
+            job_corrupt = r2_backup.R2PullJob("r2pull_bad", "prod-r2", target_key, "corrupt.dump")
+            with (
+                patch.object(r2_backup.R2S3Client, "head_object", return_value={"key": target_key, "size": len(dump_bytes)}),
+                patch.object(r2_backup.R2S3Client, "get_object_bytes", return_value=manifest_bytes),
+                patch.object(r2_backup.R2S3Client, "download_file", _fake_download_ok),
+                patch.object(admin_console, "_verify_pg_dump_archive", return_value=(False, "unexpected EOF")),
+            ):
+                admin_console._execute_r2_pull_restore_job(
+                    job=job_corrupt,
+                    payload=admin_console.R2PullRestoreStartPayload(key=target_key, verify_archive=True),
+                    client=client,
+                    session=fake_session,
+                )
+            self.assertEqual(job_corrupt.snapshot()["status"], "failed")
+            self.assertIn("unexpected EOF", job_corrupt.snapshot()["error"])
+            self.assertFalse((db_dir / ".corrupt.dump.downloading_r2pull_bad").exists())
+
+            # 5) 取消任务接口测试
+            admin_console.R2_PULL_JOBS["r2pull_c"] = r2_backup.R2PullJob("r2pull_c", "prod-r2", target_key, "c.dump")
+            cancel_res = admin_console.cancel_r2_backup_pull_restore_job("r2pull_c", session=fake_session)
+            self.assertTrue(cancel_res["ok"])
+            self.assertTrue(admin_console.R2_PULL_JOBS["r2pull_c"].cancel_requested)
+
+    def test_parallel_range_download_and_sha256(self) -> None:
+        import hashlib
+
+        payload = bytes((i * 37) % 256 for i in range(2500))
+        expected_sha = hashlib.sha256(payload).hexdigest()
+        client = r2_backup.R2S3Client(
+            endpoint_url="https://acc123.r2.cloudflarestorage.com",
+            bucket_name="my-bucket",
+            access_key_id="AK",
+            secret_access_key="SK",
+        )
+        seen_ranges = []
+        dest = self.tmp_dir / "parallel.dump"
+
+        class _FakeStreamResp:
+            def __init__(self, status_code, headers, body):
+                self.status_code = status_code
+                self.headers = headers
+                self._body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def iter_bytes(self, chunk_size=1024):
+                for i in range(0, len(self._body), chunk_size):
+                    yield self._body[i : i + chunk_size]
+
+            def read(self):
+                return self._body
+
+        def _fake_stream(self_http, method, url, headers=None):
+            rng = (headers or {}).get("Range", "")
+            seen_ranges.append(rng)
+            span = rng.replace("bytes=", "")
+            s_str, e_str = span.split("-")
+            s, e = int(s_str), int(e_str)
+            body = payload[s : e + 1]
+            return _FakeStreamResp(
+                206,
+                {"Content-Range": f"bytes {s}-{e}/{len(payload)}"},
+                body,
+            )
+
+        logs = []
+        progress = []
+        with (
+            patch.object(r2_backup, "RANGE_DOWNLOAD_THRESHOLD_BYTES", 500),
+            patch.object(r2_backup, "RANGE_DOWNLOAD_MIN_PART_BYTES", 400),
+            patch.object(r2_backup, "RANGE_DOWNLOAD_MAX_PART_BYTES", 800),
+            patch.object(httpx.Client, "stream", _fake_stream),
+        ):
+            res = client.download_file(
+                object_key="bk/parallel.dump",
+                dest_path=dest,
+                total_size=len(payload),
+                range_workers=4,
+                progress_cb=lambda done, total: progress.append((done, total)),
+                log_cb=logs.append,
+            )
+
+        self.assertGreaterEqual(len(seen_ranges), 4)
+        self.assertEqual(res["size"], len(payload))
+        self.assertEqual(res["sha256"], expected_sha)
+        self.assertEqual(dest.read_bytes(), payload)
+        self.assertEqual(progress[-1], (len(payload), len(payload)))
+        self.assertTrue(any("并发分片下载" in line for line in logs))
 
 
 if __name__ == "__main__":

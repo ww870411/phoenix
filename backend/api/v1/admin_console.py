@@ -1957,7 +1957,7 @@ class RestoreJob:
         self.status = "running"
         self.logs: List[str] = []
         self.returncode: Optional[int] = None
-        self.created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.created_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
         self.finished_at: Optional[str] = None
         self.lock = threading.Lock()
 
@@ -3549,6 +3549,7 @@ def pull_remote_backup(payload: RemoteSyncPullPayload, session: AuthSession = De
 # --------------------------------------------------------------------------
 
 R2_UPLOAD_JOBS: Dict[str, r2_backup.R2UploadJob] = {}
+R2_PULL_JOBS: Dict[str, r2_backup.R2PullJob] = {}
 
 
 class R2ConfigPayload(BaseModel):
@@ -4150,6 +4151,266 @@ def cancel_r2_backup_upload_job(job_id: str, session: AuthSession = Depends(get_
         if job.status == "running":
             job.cancel_requested = True
             job.message = "正在取消上传任务并清理暂存文件..."
+    return {"ok": True, "job_id": job_id, "status": job.status}
+
+
+class R2PullRestoreStartPayload(BaseModel):
+    key: str = Field(..., description="R2 中待恢复的数据库备份对象 Key（.dump/.sql/.bak/.custom）")
+    manifest_key: Optional[str] = Field(None, description="可选同批次 manifest.json Key，用于自动读取 SHA-256 校验")
+    expected_sha256: Optional[str] = Field(None, description="可选预期 SHA-256 摘要")
+    verify_archive: bool = Field(True, description="下载后执行 pg_restore 全量归档完整性校验（非 .sql）")
+
+
+def _try_resolve_manifest_sha256(
+    client: r2_backup.R2S3Client,
+    object_key: str,
+    manifest_key: Optional[str],
+    target_filename: str,
+    job: r2_backup.R2PullJob,
+) -> Optional[str]:
+    """尝试从同批次 manifest.json 解析目标数据库文件的 SHA-256；不存在时返回 None 不阻断流程。"""
+    candidate_manifest_key = (manifest_key or "").strip().lstrip("/")
+    if not candidate_manifest_key and "/" in object_key:
+        parent_prefix = object_key.rsplit("/", 1)[0]
+        candidate_manifest_key = f"{parent_prefix}/manifest.json"
+    if not candidate_manifest_key:
+        return None
+    try:
+        raw = client.get_object_bytes(candidate_manifest_key)
+        manifest = json.loads(raw.decode("utf-8"))
+        db_info = manifest.get("database") if isinstance(manifest, dict) else None
+        if not isinstance(db_info, dict):
+            return None
+        db_sha = str(db_info.get("sha256") or "").strip().lower()
+        db_key = str(db_info.get("key") or "").strip().lstrip("/")
+        db_fn = str(db_info.get("filename") or "").strip()
+        if db_sha and (db_key == object_key or db_fn == target_filename):
+            job.append_log(f"已从批次清单读取 SHA-256 校验基准: {db_sha[:16]}...")
+            return db_sha
+    except Exception as exc:
+        logger.debug("尝试读取 R2 manifest 校验信息跳过 (%s): %s", candidate_manifest_key, exc)
+    return None
+
+
+def _execute_r2_pull_restore_job(
+    job: r2_backup.R2PullJob,
+    payload: R2PullRestoreStartPayload,
+    client: r2_backup.R2S3Client,
+    session: AuthSession,
+) -> None:
+    clean_key = job.object_key
+    safe_name = job.filename
+    DB_BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    final_path = (DB_BACKUP_DIR / safe_name).resolve()
+    if final_path.parent != DB_BACKUP_DIR.resolve():
+        with job.lock:
+            job.status = "failed"
+            job.error = "非法备份文件名，拒绝写入"
+            job.message = job.error
+            job.finished_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+        return
+
+    tmp_path = DB_BACKUP_DIR / f".{safe_name}.downloading_{job.job_id}"
+
+    def _is_cancelled() -> bool:
+        with job.lock:
+            return bool(job.cancel_requested)
+
+    try:
+        if _is_cancelled():
+            raise r2_backup.R2CancelledError("任务已取消")
+
+        job.set_phase("meta", "正在读取云端文件元数据与校验基准...")
+        meta = client.head_object(clean_key)
+        expected_size = int(meta.get("size") or 0)
+        with job.lock:
+            job.total_bytes = expected_size
+        job.append_log(
+            f"目标云端对象: {clean_key}（{r2_backup.format_size_human(expected_size) if expected_size > 0 else '未知大小'}）"
+        )
+
+        expected_sha256 = (payload.expected_sha256 or "").strip().lower() or None
+        if not expected_sha256:
+            expected_sha256 = _try_resolve_manifest_sha256(
+                client=client,
+                object_key=clean_key,
+                manifest_key=payload.manifest_key,
+                target_filename=safe_name,
+                job=job,
+            )
+
+        if _is_cancelled():
+            raise r2_backup.R2CancelledError("任务已取消")
+
+        job.set_phase("downloading", f"正在从 R2 流式拉取 {safe_name}...")
+        job.append_log(f"开始从 R2 下载到本地临时文件: {tmp_path.name}")
+        dl_res = client.download_file(
+            object_key=clean_key,
+            dest_path=tmp_path,
+            total_size=expected_size,
+            progress_cb=lambda done, total: job.update_download_progress(done, total),
+            cancel_cb=_is_cancelled,
+            log_cb=job.append_log,
+        )
+        actual_size = int(dl_res["size"])
+        actual_sha256 = str(dl_res["sha256"]).lower()
+        size_h = r2_backup.format_size_human(actual_size)
+        job.append_log(f"✅ 下载完成：{size_h}，SHA-256: {actual_sha256[:16]}...")
+
+        if expected_sha256:
+            job.set_phase("verify_sha256", "正在比对 SHA-256 摘要完整性...")
+            if actual_sha256 != expected_sha256:
+                raise RuntimeError(
+                    f"SHA-256 完整性校验失败（预期 {expected_sha256[:16]}...，实际 {actual_sha256[:16]}...），已丢弃临时文件，禁止用于还原"
+                )
+            job.append_log("✅ SHA-256 校验通过")
+
+        if payload.verify_archive and not safe_name.lower().endswith(".sql"):
+            job.set_phase("verify_archive", "正在执行 pg_restore 全量归档数据块校验...")
+            job.append_log("开始执行 pg_restore -f - 全量归档校验...")
+            valid, err_msg = _verify_pg_dump_archive(tmp_path)
+            if not valid:
+                raise RuntimeError(f"备份归档完整性校验失败（文件可能损坏或截断，已丢弃临时文件）: {err_msg}")
+            job.append_log("✅ pg_restore 全量归档校验通过")
+
+        if _is_cancelled():
+            raise r2_backup.R2CancelledError("任务已取消")
+
+        # 原子替换写入本地备份目录，避免损坏或半成品覆盖现有文件
+        os.replace(str(tmp_path), str(final_path))
+        job.append_log(f"✅ 已安全落盘至服务器备份目录: {safe_name}")
+
+        summary_msg = f"已从 R2 拉取并校验完成 {safe_name}（{size_h}），可立即配置并还原数据库"
+        audit_log.append_events([{
+            "actor_user_id": session.username,
+            "actor_display_name": getattr(session, "unit", session.username),
+            "action": "r2_backup_pull_restore",
+            "target_type": "r2_backup",
+            "target_id": clean_key,
+            "detail": {
+                "bucket_name": client.bucket_name,
+                "key": clean_key,
+                "filename": safe_name,
+                "size": actual_size,
+                "sha256": actual_sha256,
+                "sha256_verified": bool(expected_sha256),
+                "archive_verified": bool(payload.verify_archive and not safe_name.lower().endswith(".sql")),
+            },
+        }])
+
+        with job.lock:
+            job.status = "completed"
+            job.phase = "done"
+            job.message = summary_msg
+            job.result = {
+                "filename": safe_name,
+                "key": clean_key,
+                "file_size": actual_size,
+                "file_size_h": size_h,
+                "sha256": actual_sha256,
+                "sha256_verified": bool(expected_sha256),
+                "archive_verified": bool(payload.verify_archive and not safe_name.lower().endswith(".sql")),
+            }
+            job.finished_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+    except r2_backup.R2CancelledError as ce:
+        with job.lock:
+            job.status = "cancelled"
+            job.phase = "cancelled"
+            job.message = str(ce)
+            job.error = str(ce)
+            job.finished_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+        job.append_log(f"🛑 {ce}")
+    except r2_backup.R2StorageError as exc:
+        err_msg = str(exc)
+        with job.lock:
+            job.status = "failed"
+            job.phase = "failed"
+            job.message = err_msg
+            job.error = err_msg
+            job.finished_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+        job.append_log(f"❌ {err_msg}")
+    except Exception as exc:
+        logger.exception("执行 R2 数据库备份拉取校验异常: %s", exc)
+        err_msg = str(exc)
+        with job.lock:
+            job.status = "failed"
+            job.phase = "failed"
+            job.message = err_msg
+            job.error = err_msg
+            job.finished_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+        job.append_log(f"❌ {err_msg}")
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except Exception as clean_exc:
+                logger.warning("清理 R2 下载临时文件失败 (%s): %s", tmp_path, clean_exc)
+
+
+@router.post("/admin/r2-backup/restore/pull-start", summary="从 Cloudflare R2 异步拉取并校验数据库备份以准备恢复")
+def start_r2_backup_pull_restore(
+    payload: R2PullRestoreStartPayload,
+    session: AuthSession = Depends(get_current_session),
+):
+    _ensure_admin_console_access(session)
+    clean_key = (payload.key or "").strip().lstrip("/")
+    if not clean_key:
+        raise HTTPException(status_code=400, detail="请指定待恢复的 R2 数据库备份对象 Key")
+    if not r2_backup.is_database_backup_key(clean_key):
+        allowed = "、".join(r2_backup.ALLOWED_RESTORE_DB_SUFFIXES)
+        raise HTTPException(status_code=400, detail=f"仅支持从数据库备份文件（{allowed}）恢复数据库")
+
+    safe_name = Path(clean_key).name
+    cfg = r2_backup.load_r2_config(DATA_ROOT)
+    try:
+        client = r2_backup.R2S3Client.from_config(cfg, timeout_seconds=120.0)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    job_id = f"r2pull_{uuid.uuid4().hex[:8]}"
+    job = r2_backup.R2PullJob(
+        job_id=job_id,
+        bucket_name=client.bucket_name,
+        object_key=clean_key,
+        filename=safe_name,
+    )
+    R2_PULL_JOBS[job_id] = job
+    threading.Thread(
+        target=_execute_r2_pull_restore_job,
+        args=(job, payload, client, session),
+        daemon=True,
+    ).start()
+
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "status": "running",
+        "bucket_name": client.bucket_name,
+        "object_key": clean_key,
+        "filename": safe_name,
+        "created_at": job.created_at,
+    }
+
+
+@router.get("/admin/r2-backup/restore/pull-job/{job_id}", summary="获取 R2 数据库备份拉取与校验任务实时进度")
+def get_r2_backup_pull_restore_job(job_id: str, session: AuthSession = Depends(get_current_session)):
+    _ensure_admin_console_access(session)
+    job = R2_PULL_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="R2 拉取任务不存在或已过期")
+    return job.snapshot()
+
+
+@router.post("/admin/r2-backup/restore/pull-job/{job_id}/cancel", summary="取消正在执行的 R2 数据库备份拉取任务")
+def cancel_r2_backup_pull_restore_job(job_id: str, session: AuthSession = Depends(get_current_session)):
+    _ensure_admin_console_access(session)
+    job = R2_PULL_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="R2 拉取任务不存在")
+    with job.lock:
+        if job.status == "running":
+            job.cancel_requested = True
+            job.message = "正在取消下载任务并清理临时文件..."
     return {"ok": True, "job_id": job_id, "status": job.status}
 
 

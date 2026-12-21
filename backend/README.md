@@ -1,3 +1,8 @@
+## 2026-12-21 R2 云端备份新增数据库拉取校验与恢复接口 (`r2_backup.py`, `admin_console.py`)
+
+- 新增管理后台接口（需 `Global_admin` 权限）：`POST /admin/r2-backup/restore/pull-start`、`GET /admin/r2-backup/restore/pull-job/{job_id}`、`POST /admin/r2-backup/restore/pull-job/{job_id}/cancel`。
+- 仅允许 `.dump` / `.sql` / `.bak` / `.custom`；大于 `8 MiB` 自动启用 `12` 路并发 HTTP Range 分片下载（Keep-Alive 复用、单分片重试与断点续传、流式块 `1 MiB`、不支持 `206` 自动回退单连接）至 `DB_BACKUP_DIR` 临时文件，自动尝试从同批次 `manifest.json` 比对 SHA-256 并对非 `.sql` 执行 `pg_restore -f -` 全量归档校验，通过后原子替换落盘并写审计日志；随后前端复用 `/admin/database/inspect` 与 `/admin/database/restore` 完成恢复。
+
 ## 2026-12-21 月报查询接口新增 `exclude_eb_yjy_for_heating_power_rate` 参数 (`workspace.py`)
 
 - `QueryRequest` 与 `MonthlyAiReportStartPayload` 新增可选布尔字段 `exclude_eb_yjy_for_heating_power_rate`（后端默认 `False` 以兼容 `competition_service.py` 等历史调用方；前端查询工具页默认传 `true`）。

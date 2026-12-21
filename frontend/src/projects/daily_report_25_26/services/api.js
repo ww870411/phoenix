@@ -3699,6 +3699,43 @@ export async function deleteAdminR2BackupBatch(keys) {
   return response.json()
 }
 
+export async function startAdminR2BackupPullRestore(payload = {}) {
+  const response = await authAwareFetch(normalized('/admin/r2-backup/restore/pull-start'), {
+    method: 'POST',
+    headers: attachAuthHeaders(JSON_HEADERS),
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '启动 R2 数据库备份拉取任务失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function getAdminR2BackupPullRestoreJob(jobId) {
+  const response = await authAwareFetch(normalized(`/admin/r2-backup/restore/pull-job/${encodeURIComponent(jobId)}`), {
+    headers: attachAuthHeaders(),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '获取 R2 数据库备份拉取进度失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function cancelAdminR2BackupPullRestoreJob(jobId) {
+  const response = await authAwareFetch(normalized(`/admin/r2-backup/restore/pull-job/${encodeURIComponent(jobId)}/cancel`), {
+    method: 'POST',
+    headers: attachAuthHeaders(JSON_HEADERS),
+    body: JSON.stringify({}),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '取消 R2 数据库备份拉取任务失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
 // ----------------------------------------------------------------------
 // 管件现场动态库存与安装使用量填报 API (Fitting Inventory & Daily Usage)
 // ----------------------------------------------------------------------

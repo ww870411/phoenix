@@ -1,5 +1,37 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-21 R2 数据库备份拉取升级为 12 路并发 HTTP Range 分片下载 (`r2_backup.py`, `admin_console.py`, `test_r2_backup.py`)
+- **缘由**：原 `R2S3Client.download_file()` 采用单连接、单线程顺序 `GET` 拉取（块大小 `256 KB` 且高频锁回调），跨网/跨境连接 Cloudflare R2 时易受单条 TCP 拥塞窗口限制；且当前环境未安装 `h2` 无法走 HTTP/2 多路复用。
+- **改动点**：
+  - `backend/services/r2_backup.py`：超过 `8 MiB` 且已知总大小时自动启用 `12` 路并发 HTTP Range 分片下载（自适应单片 `2~8 MiB`、每线程独立 Keep-Alive 连接池、预分配目标文件随机写释放内存、单分片最多 3 次指数退避重试与断点续传、服务端未返回 `206` 时自动回退单连接）；流式读写块大小提升至 `1 MiB`，进度回调限流 `0.15s`；并发完成后调用 `compute_file_sha256()` 校验整包摘要。
+  - `backend/api/v1/admin_console.py`：向 `download_file()` 传入 `log_cb=job.append_log`，在终端日志中展示并发路数、分片数与重试信息。
+  - `backend/tests/test_r2_backup.py`：新增 `test_parallel_range_download_and_sha256`。
+- **验证**：`python -m pytest backend/tests/test_r2_backup.py -v`：**9 passed**。
+
+## 2026-12-21 修复 R2 云端备份文件修改时间与恢复任务时间未转为东八区问题 (`r2_backup.py`, `admin_console.py`, `AdminConsoleView.vue`, `test_r2_backup.py`)
+- **缘由**：R2 S3 接口（`ListObjectsV2` / `HeadObject`）返回的 `LastModified` 为 UTC 时间，此前前端原样展示（平铺表头亦标注为 `UTC`）；另 `RestoreJob.created_at` 未显式指定 `tz=EAST_8`。
+- **改动点**：
+  - `backend/services/r2_backup.py`：新增 `format_timestamp_east8()`（兼容 ISO-8601 与 HTTP-date），在 `list_objects()` 与 `head_object()` 中将 `last_modified` 转为东八区 `YYYY-MM-DD HH:MM:SS` 并保留原始 `last_modified_utc` 用于排序与悬停提示。
+  - `backend/api/v1/admin_console.py`：`RestoreJob.__init__` 统一使用 `datetime.now(tz=EAST_8)`。
+  - `frontend/src/projects/daily_report_25_26/pages/AdminConsoleView.vue`：平铺表头改为 `修改时间 (北京时间)`，批次文件行与桌面表格通过 `title` 悬停展示原始 UTC。
+  - `backend/tests/test_r2_backup.py`：补充 ISO-8601 与 HTTP-date 时区转换断言。
+- **验证**：`python -m pytest backend/tests/test_r2_backup.py -v`：**8 passed**；`npm --prefix frontend run build`：**1121 modules transformed，built in 23.14s**（0 错误）。
+
+## 2026-12-21 R2 云端备份后台新增「使用云端备份直接恢复数据库」功能 (`r2_backup.py`, `admin_console.py`, `AdminConsoleView.vue`, `api.js`, `test_r2_backup.py`)
+- **缘由**：`AdminConsoleView.vue` 的「☁️ R2 云端备份」Tab 此前仅支持上传、预览清单、下载和删除，缺少从 R2 数据库备份文件直接恢复数据库的入口。
+- **改动点**：
+  - `backend/services/r2_backup.py`：新增 `ALLOWED_RESTORE_DB_SUFFIXES`、`is_database_backup_key()`、`R2S3Client.download_file()`（流式写入 + 实时 SHA-256 + 进度回调 + 取消支持）与 `R2PullJob` 异步任务容器。
+  - `backend/api/v1/admin_console.py`：新增 `POST /admin/r2-backup/restore/pull-start`、`GET /admin/r2-backup/restore/pull-job/{job_id}`、`POST /admin/r2-backup/restore/pull-job/{job_id}/cancel`；后台先下载至 `DB_BACKUP_DIR/.downloading_<job_id>`，自动尝试从同批次 `manifest.json` 读取并比对 SHA-256、对非 `.sql` 执行 `_verify_pg_dump_archive()` 全量数据块校验，全部通过后再原子替换落盘并记录 `audit_log`（`r2_backup_pull_restore`）；失败或取消自动清理临时文件且不覆盖现有本地备份。
+  - `frontend/src/projects/daily_report_25_26/services/api.js`：封装上述 3 个 API 调用函数。
+  - `frontend/src/projects/daily_report_25_26/pages/AdminConsoleView.vue`：在批次头（`batch.has_database`）、批次数据库文件行及平铺列表（桌面端/手机端）新增「🔄 恢复数据库 / 恢复」按钮，新增 R2 拉取与校验实时进度卡片；校验通过后刷新本地备份列表并自动弹出既有「高级数据库还原配置控制台」供二次确认后启动 `pg_restore`/`psql`。`onBeforeUnmount` 中补充清理 `r2PullPollTimer`。
+  - `backend/tests/test_r2_backup.py`：新增 `test_pull_restore_endpoints_and_verification` 覆盖扩展名拦截、manifest SHA-256 校验、归档损坏清理防覆盖及任务取消。
+- **验证**：`python -m pytest backend/tests/test_r2_backup.py backend/tests/test_admin_database_sync.py -v`：**19 passed**；`npm --prefix frontend run build`：**1121 modules transformed，built in 24.91s**（0 错误）。
+
+## 2026-12-21 数据看板「生产运行调度事件」空态文案优化 (`DashBoard.vue`)
+- **缘由**：当当日无有效生产运行调度事件时，原文案「当日无生产运行调度事件」偏冷硬，调整为与调度信息一致的表述。
+- **改动点**：`frontend/src/projects/daily_report_25_26/pages/DashBoard.vue` 将 `.dispatch-events-empty` 文案由「当日无生产运行调度事件」改为「各热源厂、高温水网及蒸汽管网运行正常」。
+- **验证**：`npm --prefix frontend run build` 通过（见下方构建结果）。
+
 ## 2026-12-21 月报查询工具新增「供暖电耗率不含主城区电锅炉与研究院」选项并默认选中 (`workspace.py`, `MonthlyDataShowQueryToolView.vue`, `queryToolExcelExport.js`, `test_query_tool_scope.py`, `queryToolExcelExport.test.mjs`)
 - **缘由**：按业务需求，在 `monthly_data_show/query-tool` 中提供可切换选项并默认选中，使集团 `全口径` 计算「供暖电耗率」时分子（`热网耗电量`）与分母（`期末供暖收费面积`）同步剔除 `主城区电锅炉` 与 `研究院` 的对应数值。
 - **改动点**：

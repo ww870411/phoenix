@@ -12,7 +12,9 @@ import tarfile
 import threading
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import quote, urlparse
@@ -26,6 +28,11 @@ R2_CONFIG_FILENAME = "r2_backup_config.json"
 R2_STAGING_DIRNAME = ".r2_staging"
 MULTIPART_THRESHOLD_BYTES = 16 * 1024 * 1024  # 超过 16 MiB 自动启用分片上传
 MULTIPART_PART_SIZE_BYTES = 8 * 1024 * 1024   # 单片 8 MiB（满足 S3/R2 最小 5 MiB 要求）
+RANGE_DOWNLOAD_THRESHOLD_BYTES = 8 * 1024 * 1024  # 超过 8 MiB 自动启用并发 Range 分片下载
+RANGE_DOWNLOAD_WORKERS = 12                       # 默认 12 路并发连接跑满 Cloudflare R2 链路
+RANGE_DOWNLOAD_MIN_PART_BYTES = 2 * 1024 * 1024   # 单片最小 2 MiB
+RANGE_DOWNLOAD_MAX_PART_BYTES = 8 * 1024 * 1024   # 单片最大 8 MiB
+STREAM_CHUNK_BYTES = 1024 * 1024                  # 流式读写块大小 1 MiB
 
 
 class R2CancelledError(Exception):
@@ -152,6 +159,27 @@ def format_size_human(size_bytes: int) -> str:
     if size_bytes >= 1024:
         return f"{size_bytes / 1024:.1f} KB"
     return f"{size_bytes} B"
+
+
+def format_timestamp_east8(raw_value: str) -> str:
+    """将 S3/R2 返回的 UTC ISO-8601 或 HTTP-date 时间字符串转换为东八区 YYYY-MM-DD HH:MM:SS。"""
+    text = str(raw_value or "").strip()
+    if not text:
+        return ""
+    parsed: Optional[datetime] = None
+    try:
+        iso_text = text[:-1] + "+00:00" if text.endswith("Z") else text
+        parsed = datetime.fromisoformat(iso_text)
+    except ValueError:
+        try:
+            parsed = parsedate_to_datetime(text)
+        except (TypeError, ValueError):
+            parsed = None
+    if parsed is None:
+        return text
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(EAST_8).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def compute_file_sha256(file_path: Path) -> str:
@@ -392,7 +420,9 @@ class R2S3Client:
                             if ftag == "Key":
                                 obj["key"] = field.text or ""
                             elif ftag == "LastModified":
-                                obj["last_modified"] = field.text or ""
+                                raw_lm = (field.text or "").strip()
+                                obj["last_modified_utc"] = raw_lm
+                                obj["last_modified"] = format_timestamp_east8(raw_lm)
                             elif ftag == "Size":
                                 obj["size"] = int(field.text or 0)
                             elif ftag == "ETag":
@@ -405,7 +435,7 @@ class R2S3Client:
                     break
                 continuation_token = next_token
 
-        items.sort(key=lambda x: x.get("last_modified", ""), reverse=True)
+        items.sort(key=lambda x: x.get("last_modified_utc") or x.get("last_modified", ""), reverse=True)
         return items
 
     def test_connection(self, prefix: str = "") -> Dict[str, Any]:
@@ -462,12 +492,14 @@ class R2S3Client:
         with httpx.Client(timeout=httpx.Timeout(self.timeout_seconds)) as client:
             resp = self._request(client, "HEAD", object_key=clean_key, max_retries=2)
             raw_len = resp.headers.get("content-length")
+            raw_lm = (resp.headers.get("last-modified") or "").strip()
             return {
                 "key": clean_key,
                 "size": int(raw_len) if raw_len and raw_len.isdigit() else None,
                 "content_type": resp.headers.get("content-type") or "application/octet-stream",
                 "etag": (resp.headers.get("etag") or "").strip('"'),
-                "last_modified": resp.headers.get("last-modified") or "",
+                "last_modified_utc": raw_lm,
+                "last_modified": format_timestamp_east8(raw_lm),
             }
 
     def get_object_bytes(self, object_key: str) -> bytes:
@@ -480,7 +512,7 @@ class R2S3Client:
     def iter_object_chunks(
         self,
         object_key: str,
-        chunk_size: int = 256 * 1024,
+        chunk_size: int = STREAM_CHUNK_BYTES,
     ) -> Iterator[bytes]:
         """流式分块读取 R2 对象字节，用于后端代理向浏览器下载大文件。"""
         clean_key = object_key.strip().lstrip("/")
@@ -493,6 +525,250 @@ class R2S3Client:
                 for chunk in resp.iter_bytes(chunk_size=chunk_size):
                     if chunk:
                         yield chunk
+
+    @staticmethod
+    def _parse_content_range(value: Optional[str]) -> Optional[Tuple[int, int, Optional[int]]]:
+        if not value:
+            return None
+        parts = str(value).strip().split()
+        if len(parts) != 2 or parts[0].lower() != "bytes" or "/" not in parts[1]:
+            return None
+        span, total_str = parts[1].split("/", 1)
+        if "-" not in span:
+            return None
+        start_str, end_str = span.split("-", 1)
+        if not (start_str.isdigit() and end_str.isdigit()):
+            return None
+        total = int(total_str) if total_str.isdigit() else None
+        return int(start_str), int(end_str), total
+
+    @staticmethod
+    def _compute_range_part_size(total_size: int, workers: int) -> int:
+        if total_size <= 0 or workers <= 0:
+            return RANGE_DOWNLOAD_MAX_PART_BYTES
+        target = total_size // max(1, workers)
+        return max(RANGE_DOWNLOAD_MIN_PART_BYTES, min(RANGE_DOWNLOAD_MAX_PART_BYTES, target))
+
+    def download_file(
+        self,
+        object_key: str,
+        dest_path: Path,
+        total_size: int = 0,
+        chunk_size: int = STREAM_CHUNK_BYTES,
+        range_workers: int = RANGE_DOWNLOAD_WORKERS,
+        max_retries: int = 3,
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+        cancel_cb: Optional[Callable[[], bool]] = None,
+        log_cb: Optional[Callable[[str], None]] = None,
+    ) -> Dict[str, Any]:
+        """
+        从 R2 下载对象到本地文件，同步返回 SHA-256 摘要。
+
+        大于 `RANGE_DOWNLOAD_THRESHOLD_BYTES` 且已知总大小时，自动启用多线程并发 HTTP Range
+        分片下载（每线程独立 Keep-Alive 连接 + 单分片断点重试），显著提升跨境链路吞吐。
+        """
+        clean_key = object_key.strip().lstrip("/")
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        if cancel_cb and cancel_cb():
+            raise R2CancelledError("用户主动取消下载任务")
+
+        expected_total = max(0, int(total_size or 0))
+        effective_workers = max(1, int(range_workers or 1))
+        timeout_cfg = httpx.Timeout(connect=30.0, read=max(60.0, self.timeout_seconds), write=60.0, pool=30.0)
+
+        def _check_cancel() -> None:
+            if cancel_cb and cancel_cb():
+                raise R2CancelledError("用户主动取消下载任务")
+
+        def _single_stream_download() -> Dict[str, Any]:
+            url, headers = self._build_signed_request(method="GET", object_key=clean_key)
+            digest = hashlib.sha256()
+            downloaded = 0
+            known_total = expected_total
+            last_emit = 0.0
+            with httpx.Client(timeout=timeout_cfg) as client:
+                with client.stream("GET", url, headers=headers) as resp:
+                    if resp.status_code >= 400:
+                        body_text = resp.read().decode("utf-8", errors="ignore")
+                        raise _parse_s3_error(resp.status_code, body_text)
+                    if known_total <= 0:
+                        raw_len = resp.headers.get("content-length")
+                        if raw_len and raw_len.isdigit():
+                            known_total = int(raw_len)
+                    with open(dest_path, "wb") as f:
+                        for chunk in resp.iter_bytes(chunk_size=chunk_size):
+                            _check_cancel()
+                            if not chunk:
+                                continue
+                            f.write(chunk)
+                            digest.update(chunk)
+                            downloaded += len(chunk)
+                            now_t = time.monotonic()
+                            if progress_cb and (now_t - last_emit >= 0.15 or (known_total > 0 and downloaded >= known_total)):
+                                last_emit = now_t
+                                progress_cb(downloaded, known_total)
+            if progress_cb:
+                progress_cb(downloaded, known_total or downloaded)
+            return {
+                "key": clean_key,
+                "size": downloaded,
+                "sha256": digest.hexdigest(),
+            }
+
+        if expected_total <= RANGE_DOWNLOAD_THRESHOLD_BYTES or effective_workers <= 1:
+            return _single_stream_download()
+
+        part_size = self._compute_range_part_size(expected_total, effective_workers)
+        slices: List[Tuple[int, int]] = []
+        cursor = 0
+        while cursor < expected_total:
+            s_end = min(cursor + part_size - 1, expected_total - 1)
+            slices.append((cursor, s_end))
+            cursor = s_end + 1
+
+        if len(slices) <= 1:
+            return _single_stream_download()
+
+        workers = min(effective_workers, len(slices))
+        if log_cb:
+            log_cb(
+                f"已启用 R2 并发分片下载（{workers} 路并发，共 {len(slices)} 片，单片 {format_size_human(part_size)}）"
+            )
+
+        with open(dest_path, "wb") as f:
+            f.truncate(expected_total)
+
+        file_lock = threading.Lock()
+        progress_lock = threading.Lock()
+        clients_lock = threading.Lock()
+        thread_local = threading.local()
+        worker_clients: List[httpx.Client] = []
+        total_downloaded = 0
+        last_emit = 0.0
+        fallback_to_single = threading.Event()
+
+        def _get_worker_client() -> httpx.Client:
+            wc = getattr(thread_local, "client", None)
+            if wc is None:
+                wc = httpx.Client(
+                    timeout=timeout_cfg,
+                    limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
+                )
+                thread_local.client = wc
+                with clients_lock:
+                    worker_clients.append(wc)
+            return wc
+
+        def _add_progress(delta: int, force_emit: bool = False) -> None:
+            nonlocal total_downloaded, last_emit
+            if delta == 0 and not force_emit:
+                return
+            with progress_lock:
+                total_downloaded = max(0, total_downloaded + delta)
+                cur = total_downloaded
+                now_t = time.monotonic()
+                emit = progress_cb is not None and (
+                    force_emit or now_t - last_emit >= 0.15 or cur >= expected_total
+                )
+                if emit:
+                    last_emit = now_t
+            if emit and progress_cb:
+                progress_cb(cur, expected_total)
+
+        def _fetch_slice(s_start: int, s_end: int) -> int:
+            part_expected = s_end - s_start + 1
+            buf = bytearray()
+            live_reported = 0
+            last_err: Optional[Exception] = None
+            for attempt in range(1, max_retries + 1):
+                _check_cancel()
+                if fallback_to_single.is_set():
+                    return 0
+                if len(buf) < 64 * 1024:
+                    if live_reported > 0:
+                        _add_progress(-live_reported)
+                        live_reported = 0
+                    buf.clear()
+                req_start = s_start + len(buf)
+                url, headers = self._build_signed_request(method="GET", object_key=clean_key)
+                headers["Range"] = f"bytes={req_start}-{s_end}"
+                wc = _get_worker_client()
+                try:
+                    with wc.stream("GET", url, headers=headers) as resp:
+                        if resp.status_code == 200:
+                            # 服务端未返回 206 时标记回退单连接模式
+                            fallback_to_single.set()
+                            return 0
+                        if resp.status_code in (408, 429, 500, 502, 503, 504):
+                            body_text = resp.read().decode("utf-8", errors="ignore")
+                            raise _parse_s3_error(resp.status_code, body_text)
+                        if resp.status_code >= 400:
+                            body_text = resp.read().decode("utf-8", errors="ignore")
+                            raise _parse_s3_error(resp.status_code, body_text)
+                        if resp.status_code != 206:
+                            raise R2StorageError(resp.status_code, "UnexpectedStatus", f"分片期望 206，实际 {resp.status_code}")
+                        cr = self._parse_content_range(resp.headers.get("Content-Range"))
+                        if not cr or cr[0] != req_start or cr[1] != s_end:
+                            raise R2StorageError(502, "InvalidContentRange", f"分片范围错位: {resp.headers.get('Content-Range')}")
+                        for data in resp.iter_bytes(chunk_size=min(chunk_size, 512 * 1024)):
+                            _check_cancel()
+                            if fallback_to_single.is_set():
+                                return 0
+                            if not data:
+                                continue
+                            buf.extend(data)
+                            live_reported += len(data)
+                            _add_progress(len(data))
+                    if len(buf) != part_expected:
+                        raise R2StorageError(502, "TruncatedPart", f"分片截断: 期望 {part_expected}，实际 {len(buf)}")
+                    with file_lock:
+                        with open(dest_path, "r+b") as f:
+                            f.seek(s_start)
+                            f.write(buf)
+                    buf.clear()
+                    _add_progress(0, force_emit=True)
+                    return part_expected
+                except R2CancelledError:
+                    raise
+                except R2StorageError as exc:
+                    if exc.status_code in (400, 401, 403, 404):
+                        raise
+                    last_err = exc
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    last_err = exc
+                if log_cb:
+                    log_cb(f"分片 [{s_start}-{s_end}] 第 {attempt}/{max_retries} 次重试: {last_err}")
+                if attempt < max_retries:
+                    time.sleep(min(2 ** (attempt - 1), 6))
+            raise R2StorageError(502, "PartDownloadFailed", f"分片 [{s_start}-{s_end}] 重试失败: {last_err}")
+
+        try:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(_fetch_slice, s0, s1) for s0, s1 in slices]
+                for fut in as_completed(futures):
+                    fut.result()
+        finally:
+            for wc in worker_clients:
+                try:
+                    wc.close()
+                except Exception:
+                    pass
+
+        if fallback_to_single.is_set():
+            if log_cb:
+                log_cb("R2 未返回 206 分片响应，已自动回退单连接流式下载")
+            return _single_stream_download()
+
+        actual_size = dest_path.stat().st_size
+        if actual_size != expected_total:
+            raise R2StorageError(502, "SizeMismatch", f"下载总大小不一致: 期望 {expected_total}，实际 {actual_size}")
+        if progress_cb:
+            progress_cb(actual_size, expected_total)
+        return {
+            "key": clean_key,
+            "size": actual_size,
+            "sha256": compute_file_sha256(dest_path),
+        }
 
     def upload_file(
         self,
@@ -613,11 +889,20 @@ def _classify_r2_object_kind(filename: str) -> str:
     lower = filename.lower()
     if lower == "manifest.json":
         return "manifest"
-    if lower.endswith((".dump", ".sql", ".bak", ".custom")):
+    if lower.endswith(ALLOWED_RESTORE_DB_SUFFIXES):
         return "database"
     if lower.endswith((".tar.gz", ".tgz", ".zip")):
         return "backend_data"
     return "other"
+
+
+ALLOWED_RESTORE_DB_SUFFIXES: Tuple[str, ...] = (".dump", ".sql", ".bak", ".custom")
+
+
+def is_database_backup_key(key: str) -> bool:
+    """判断 R2 对象 Key 是否为受支持的数据库备份文件。"""
+    filename = Path(str(key or "").strip()).name.lower()
+    return bool(filename) and filename.endswith(ALLOWED_RESTORE_DB_SUFFIXES)
 
 
 def group_objects_into_batches(objects: List[Dict[str, Any]], base_prefix: str = "") -> List[Dict[str, Any]]:
@@ -825,6 +1110,81 @@ class R2UploadJob:
                 "batch_prefix": self.batch_prefix,
                 "current_file": self.current_file,
                 "uploaded_bytes": self.uploaded_bytes,
+                "total_bytes": self.total_bytes,
+                "percent": percent,
+                "speed_bps": round(self.speed_bps, 1),
+                "eta_seconds": eta_seconds,
+                "logs": list(self.logs),
+                "result": self.result,
+                "error": self.error,
+                "created_at": self.created_at,
+                "finished_at": self.finished_at,
+            }
+
+
+class R2PullJob:
+    """异步 R2 云端数据库备份拉取与完整性校验任务状态容器。"""
+
+    def __init__(self, job_id: str, bucket_name: str, object_key: str, filename: str):
+        self.job_id = job_id
+        self.status = "running"
+        self.phase = "init"
+        self.message = "正在初始化 R2 数据库备份拉取任务..."
+        self.bucket_name = bucket_name
+        self.object_key = object_key
+        self.filename = filename
+        self.downloaded_bytes = 0
+        self.total_bytes = 0
+        self.speed_bps = 0.0
+        self.logs: List[str] = []
+        self.result: Optional[Dict[str, Any]] = None
+        self.error: Optional[str] = None
+        self.cancel_requested = False
+        self.created_at = datetime.now(tz=EAST_8).strftime("%Y-%m-%d %H:%M:%S")
+        self.finished_at: Optional[str] = None
+        self._download_started_mono: Optional[float] = None
+        self.lock = threading.Lock()
+
+    def append_log(self, line: str) -> None:
+        ts = datetime.now(tz=EAST_8).strftime("%H:%M:%S")
+        with self.lock:
+            self.logs.append(f"[{ts}] {line}")
+            if len(self.logs) > 200:
+                del self.logs[:-200]
+
+    def set_phase(self, phase: str, message: str) -> None:
+        with self.lock:
+            self.phase = phase
+            self.message = message
+
+    def update_download_progress(self, downloaded: int, total: int) -> None:
+        now = time.monotonic()
+        with self.lock:
+            if self._download_started_mono is None:
+                self._download_started_mono = now
+            elapsed = max(0.2, now - self._download_started_mono)
+            self.downloaded_bytes = downloaded
+            self.total_bytes = total
+            self.speed_bps = downloaded / elapsed
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self.lock:
+            percent: Optional[float] = None
+            eta_seconds: Optional[int] = None
+            if self.total_bytes > 0:
+                percent = round(min(100.0, (self.downloaded_bytes / self.total_bytes) * 100.0), 2)
+                if self.speed_bps > 1.0 and self.downloaded_bytes < self.total_bytes:
+                    eta_seconds = int((self.total_bytes - self.downloaded_bytes) / self.speed_bps)
+            return {
+                "ok": True,
+                "job_id": self.job_id,
+                "status": self.status,
+                "phase": self.phase,
+                "message": self.message,
+                "bucket_name": self.bucket_name,
+                "object_key": self.object_key,
+                "filename": self.filename,
+                "downloaded_bytes": self.downloaded_bytes,
                 "total_bytes": self.total_bytes,
                 "percent": percent,
                 "speed_bps": round(self.speed_bps, 1),

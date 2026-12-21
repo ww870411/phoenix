@@ -1,3 +1,7 @@
+## 2026-12-21 R2 云端备份后台新增「恢复数据库」入口 (`AdminConsoleView.vue`, `api.js`)
+
+- `src/projects/daily_report_25_26/pages/AdminConsoleView.vue` 的「☁️ R2 云端备份」Tab 在批次头、批次数据库文件行与平铺列表新增「🔄 恢复数据库 / 恢复」按钮及拉取校验进度卡片；通过新增 API 拉取并校验完整性后，自动刷新本地备份列表并打开既有「高级数据库还原配置控制台」（二次确认后再执行恢复）。
+
 ## 2026-12-21 月报查询工具新增「供暖电单耗不含电锅炉」选项 (`MonthlyDataShowQueryToolView.vue`, `queryToolExcelExport.js`)
 
 - `src/projects/monthly_data_show/pages/MonthlyDataShowQueryToolView.vue` 在「集团全口径与单位范围」栏新增复选框「供暖电单耗不含电锅炉」，默认选中（`excludeEbYjyForHeatingPowerRate: true`，重置后保持选中）；向查询/对比/AI 报告接口透传 `exclude_eb_yjy_for_heating_power_rate`，并在「查看公式」弹窗动态展示剔除后的 `全口径`（不含 `主城区电锅炉` 与 `研究院`）与 `主城区`（不含 `主城区电锅炉`）公式。

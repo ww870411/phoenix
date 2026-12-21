@@ -1816,6 +1816,66 @@
             <pre ref="r2LogBoxRef" class="dark-terminal-log-box r2-log-box">{{ (r2UploadJob.logs || []).join('\n') || '等待日志...' }}</pre>
           </div>
 
+          <!-- R2 数据库备份拉取与校验进度面板 -->
+          <div v-if="r2PullJob.job_id" class="inner-card r2-progress-card">
+            <div class="r2-progress-head">
+              <div class="r2-progress-title-wrap">
+                <strong>
+                  {{
+                    r2PullJob.status === 'running'
+                      ? '⏳ 正在拉取并校验云端数据库备份'
+                      : r2PullJob.status === 'completed'
+                        ? '✅ 拉取校验完成，可配置恢复'
+                        : r2PullJob.status === 'cancelled'
+                          ? '🛑 已取消拉取'
+                          : '❌ 拉取或校验失败'
+                  }}
+                </strong>
+                <span class="r2-progress-meta">
+                  <code>{{ r2PullJob.bucket_name }}/{{ r2PullJob.object_key }}</code>
+                </span>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span v-if="r2PullJob.total_bytes > 0" class="r2-progress-bytes">
+                  {{ formatR2Bytes(r2PullJob.downloaded_bytes) }} / {{ formatR2Bytes(r2PullJob.total_bytes) }}
+                  <template v-if="r2PullJob.percent !== null">（{{ r2PullJob.percent }}%）</template>
+                  <template v-if="r2PullJob.status === 'running' && r2PullJob.speed_bps > 0">
+                    · {{ formatR2Speed(r2PullJob.speed_bps) }}
+                  </template>
+                </span>
+                <button
+                  v-if="r2Pulling && r2PullJob.job_id"
+                  class="btn danger btn-sm"
+                  type="button"
+                  :disabled="r2PullCancelling"
+                  @click="handleCancelR2PullRestore"
+                >
+                  <span>{{ r2PullCancelling ? '取消中...' : '🛑 取消' }}</span>
+                </button>
+                <button
+                  v-if="r2PullJob.status === 'completed' && r2PullJob.result?.filename"
+                  class="btn primary btn-sm"
+                  type="button"
+                  @click="openRestoreFromR2PullResult"
+                >
+                  🚀 配置并恢复数据库
+                </button>
+              </div>
+            </div>
+
+            <div class="r2-progress-msg">{{ r2PullJob.message }}</div>
+
+            <div v-if="r2PullJob.total_bytes > 0" class="r2-progress-bar-track">
+              <div
+                class="r2-progress-bar-fill"
+                :class="`is-${r2PullJob.status}`"
+                :style="{ width: `${Math.min(100, r2PullJob.percent || 0)}%` }"
+              ></div>
+            </div>
+
+            <pre ref="r2PullLogBoxRef" class="dark-terminal-log-box r2-log-box">{{ (r2PullJob.logs || []).join('\n') || '等待日志...' }}</pre>
+          </div>
+
           <!-- R2 云端对象列表与管理 -->
           <div class="inner-card r2-objects-card">
             <div class="section-header r2-objects-toolbar">
@@ -1885,6 +1945,15 @@
                     </div>
                     <div class="r2-batch-actions">
                       <button
+                        v-if="batch.has_database"
+                        class="btn primary btn-sm"
+                        type="button"
+                        :disabled="r2Pulling"
+                        @click="handleRestoreFromR2Batch(batch)"
+                      >
+                        {{ r2Pulling && r2PullTargetKey === getBatchDatabaseFile(batch)?.key ? '拉取中...' : '🔄 恢复数据库' }}
+                      </button>
+                      <button
                         v-if="batch.manifest_key"
                         class="btn ghost btn-sm"
                         type="button"
@@ -1912,11 +1981,21 @@
                       <div class="r2-batch-file-meta">
                         <div class="r2-batch-file-nums">
                           <span class="r2-batch-file-size">{{ f.size_h }}</span>
-                          <span class="r2-batch-file-time">{{ f.last_modified }}</span>
+                          <span class="r2-batch-file-time" :title="f.last_modified_utc ? `UTC: ${f.last_modified_utc}` : ''">{{ f.last_modified }}</span>
                         </div>
                         <div class="r2-batch-file-btns">
                           <button
+                            v-if="f.kind === 'database'"
                             class="btn primary btn-sm"
+                            type="button"
+                            style="padding: 2px 10px; height: 26px; font-size: 12px;"
+                            :disabled="r2Pulling"
+                            @click="handleStartR2PullRestore(f.key, batch.manifest_key)"
+                          >
+                            {{ r2Pulling && r2PullTargetKey === f.key ? '拉取中...' : '🔄 恢复' }}
+                          </button>
+                          <button
+                            class="btn ghost btn-sm"
                             type="button"
                             style="padding: 2px 10px; height: 26px; font-size: 12px;"
                             @click="handleDownloadR2Object(f.key)"
@@ -1959,8 +2038,8 @@
                       <tr style="background: #f8fafc; border-bottom: 2px solid #cbd5e1; position: sticky; top: 0; z-index: 5;">
                         <th style="text-align: left; padding: 10px 14px; color: #475569; font-weight: 600;">对象 Key</th>
                         <th style="text-align: right; padding: 10px 14px; color: #475569; font-weight: 600; width: 100px;">大小</th>
-                        <th style="text-align: left; padding: 10px 14px; color: #475569; font-weight: 600; width: 185px;">修改时间 (UTC)</th>
-                        <th style="text-align: center; padding: 10px 14px; color: #475569; font-weight: 600; width: 180px;">操作</th>
+                        <th style="text-align: left; padding: 10px 14px; color: #475569; font-weight: 600; width: 185px;">修改时间 (北京时间)</th>
+                        <th style="text-align: center; padding: 10px 14px; color: #475569; font-weight: 600; width: 230px;">操作</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1971,13 +2050,23 @@
                         <td style="padding: 10px 14px; text-align: right; color: #334155; white-space: nowrap;">
                           {{ obj.size_h }}
                         </td>
-                        <td style="padding: 10px 14px; color: #64748b; white-space: nowrap;">
+                        <td style="padding: 10px 14px; color: #64748b; white-space: nowrap;" :title="obj.last_modified_utc ? `UTC: ${obj.last_modified_utc}` : ''">
                           {{ obj.last_modified }}
                         </td>
                         <td style="padding: 10px 14px; text-align: center;">
                           <div style="display: flex; gap: 6px; justify-content: center; align-items: center; white-space: nowrap;">
                             <button
+                              v-if="isR2DatabaseObject(obj.key)"
                               class="btn primary btn-sm"
+                              type="button"
+                              style="padding: 2px 8px; height: 26px; font-size: 12px;"
+                              :disabled="r2Pulling"
+                              @click="handleStartR2PullRestore(obj.key)"
+                            >
+                              {{ r2Pulling && r2PullTargetKey === obj.key ? '拉取中...' : '🔄 恢复' }}
+                            </button>
+                            <button
+                              class="btn ghost btn-sm"
                               type="button"
                               style="padding: 2px 8px; height: 26px; font-size: 12px;"
                               @click="handleDownloadR2Object(obj.key)"
@@ -2018,7 +2107,16 @@
                       <span>🕒 {{ obj.last_modified }}</span>
                     </div>
                     <div class="r2-flat-mobile-actions">
-                      <button class="btn primary btn-sm" type="button" @click="handleDownloadR2Object(obj.key)">💻 下载</button>
+                      <button
+                        v-if="isR2DatabaseObject(obj.key)"
+                        class="btn primary btn-sm"
+                        type="button"
+                        :disabled="r2Pulling"
+                        @click="handleStartR2PullRestore(obj.key)"
+                      >
+                        {{ r2Pulling && r2PullTargetKey === obj.key ? '拉取中...' : '🔄 恢复' }}
+                      </button>
+                      <button class="btn ghost btn-sm" type="button" @click="handleDownloadR2Object(obj.key)">💻 下载</button>
                       <button
                         v-if="obj.key.endsWith('/manifest.json') || obj.key === 'manifest.json'"
                         class="btn ghost btn-sm"
@@ -3063,6 +3161,9 @@ import {
   getAdminR2BackupDownloadUrl,
   getAdminR2BackupManifest,
   deleteAdminR2BackupBatch,
+  startAdminR2BackupPullRestore,
+  getAdminR2BackupPullRestoreJob,
+  cancelAdminR2BackupPullRestoreJob,
   listAdminProjects,
   listSuperFiles,
   makeSuperDirectory,
@@ -3673,10 +3774,32 @@ const r2ManifestData = ref(null)
 const r2ManifestError = ref('')
 const r2Uploading = ref(false)
 const r2Cancelling = ref(false)
+const r2Pulling = ref(false)
+const r2PullCancelling = ref(false)
+const r2PullTargetKey = ref('')
 const r2StatusMsg = ref('')
 const r2StatusType = ref('success')
 const r2LogBoxRef = ref(null)
+const r2PullLogBoxRef = ref(null)
 let r2PollTimer = null
+let r2PullPollTimer = null
+
+const r2PullJob = reactive({
+  job_id: '',
+  status: '',
+  phase: '',
+  message: '',
+  bucket_name: '',
+  object_key: '',
+  filename: '',
+  downloaded_bytes: 0,
+  total_bytes: 0,
+  percent: null,
+  speed_bps: 0,
+  logs: [],
+  result: null,
+  error: null,
+})
 
 const r2ConfigForm = reactive({
   account_id: '',
@@ -3908,6 +4031,143 @@ function formatR2FileKindLabel(kind) {
   if (kind === 'backend_data') return '业务数据'
   if (kind === 'manifest') return '清单'
   return '文件'
+}
+
+function isR2DatabaseObject(key) {
+  const name = String(key || '').trim().split('/').pop().toLowerCase()
+  return Boolean(name) && (name.endsWith('.dump') || name.endsWith('.sql') || name.endsWith('.bak') || name.endsWith('.custom'))
+}
+
+function getBatchDatabaseFile(batch) {
+  const files = Array.isArray(batch?.files) ? batch.files : []
+  const dbFiles = files.filter((f) => f && f.kind === 'database')
+  if (!dbFiles.length) return null
+  return dbFiles.find((f) => String(f.filename || '').toLowerCase().endsWith('.dump')) || dbFiles[0]
+}
+
+function handleRestoreFromR2Batch(batch) {
+  const dbFile = getBatchDatabaseFile(batch)
+  if (!dbFile) {
+    r2StatusMsg.value = '❌ 该批次中未找到可恢复的数据库备份文件'
+    r2StatusType.value = 'error'
+    return
+  }
+  handleStartR2PullRestore(dbFile.key, batch?.manifest_key || '')
+}
+
+function openRestoreFromR2PullResult() {
+  const fn = r2PullJob.result?.filename
+  if (!fn) return
+  const found = backupList.value.find((b) => b.filename === fn) || { filename: fn }
+  openRestoreModal(found)
+}
+
+function startR2PullPolling(jobId) {
+  if (r2PullPollTimer) clearInterval(r2PullPollTimer)
+  r2PullPollTimer = setInterval(async () => {
+    try {
+      const res = await getAdminR2BackupPullRestoreJob(jobId)
+      if (!res || !res.ok) return
+      Object.assign(r2PullJob, res)
+      nextTick(() => {
+        if (r2PullLogBoxRef.value) {
+          r2PullLogBoxRef.value.scrollTop = r2PullLogBoxRef.value.scrollHeight
+        }
+      })
+      if (res.status !== 'running') {
+        clearInterval(r2PullPollTimer)
+        r2PullPollTimer = null
+        r2Pulling.value = false
+        r2PullCancelling.value = false
+        r2PullTargetKey.value = ''
+        if (res.status === 'completed') {
+          r2StatusMsg.value = `✅ ${res.message}`
+          r2StatusType.value = 'success'
+          await loadBackupList()
+          // 校验完成后自动打开高级恢复配置窗口，由管理员二次确认后再执行 pg_restore
+          openRestoreFromR2PullResult()
+        } else if (res.status === 'cancelled') {
+          r2StatusMsg.value = '🛑 已取消拉取 R2 数据库备份'
+          r2StatusType.value = 'error'
+        } else {
+          r2StatusMsg.value = `❌ 拉取或校验失败: ${res.error || res.message || '未知错误'}`
+          r2StatusType.value = 'error'
+        }
+      }
+    } catch (err) {
+      console.error('轮询 R2 拉取校验进度失败:', err)
+    }
+  }, 600)
+}
+
+async function handleStartR2PullRestore(key, manifestKey = '') {
+  if (!key || r2Pulling.value) return
+  const filename = String(key).split('/').pop() || key
+  if (
+    !confirm(
+      `确认从 Cloudflare R2 拉取以下数据库备份并准备恢复？\n\n${key}\n\n`
+      + '说明：\n'
+      + '1. 系统会先将文件完整下载到服务器备份目录，并执行 SHA-256 与 pg_restore 全量归档校验；\n'
+      + '2. 校验通过后会自动打开「高级数据库还原配置窗口」（不会立即覆盖当前数据库），确认参数后才开始恢复；\n'
+      + `3. 若服务器已存在同名文件（${filename}），仅在新文件全部校验通过后才会原子替换。`,
+    )
+  ) {
+    return
+  }
+
+  r2StatusMsg.value = ''
+  r2Pulling.value = true
+  r2PullTargetKey.value = key
+  Object.assign(r2PullJob, {
+    job_id: '',
+    status: 'running',
+    phase: 'init',
+    message: '正在向服务器提交 R2 数据库备份拉取与校验任务...',
+    bucket_name: r2ConfigForm.bucket_name,
+    object_key: key,
+    filename,
+    downloaded_bytes: 0,
+    total_bytes: 0,
+    percent: null,
+    speed_bps: 0,
+    logs: [],
+    result: null,
+    error: null,
+  })
+
+  try {
+    const res = await startAdminR2BackupPullRestore({
+      key,
+      manifest_key: manifestKey || undefined,
+      verify_archive: true,
+    })
+    if (res && res.ok && res.job_id) {
+      r2PullJob.job_id = res.job_id
+      startR2PullPolling(res.job_id)
+    } else {
+      throw new Error('未能创建 R2 拉取任务')
+    }
+  } catch (err) {
+    r2Pulling.value = false
+    r2PullTargetKey.value = ''
+    r2PullJob.status = 'failed'
+    r2PullJob.error = err?.message || '未知错误'
+    r2PullJob.message = r2PullJob.error
+    r2StatusMsg.value = '❌ 启动 R2 拉取恢复失败: ' + (err?.message || '未知错误')
+    r2StatusType.value = 'error'
+  }
+}
+
+async function handleCancelR2PullRestore() {
+  if (!r2PullJob.job_id || r2PullCancelling.value) return
+  r2PullCancelling.value = true
+  try {
+    await cancelAdminR2BackupPullRestoreJob(r2PullJob.job_id)
+  } catch (err) {
+    console.warn('取消 R2 拉取任务失败:', err)
+  } finally {
+    r2PullCancelling.value = false
+  }
 }
 
 function handleDownloadR2Object(key) {
@@ -6746,6 +7006,10 @@ onBeforeUnmount(() => {
   if (r2PollTimer) {
     clearInterval(r2PollTimer)
     r2PollTimer = null
+  }
+  if (r2PullPollTimer) {
+    clearInterval(r2PullPollTimer)
+    r2PullPollTimer = null
   }
   try {
     if (popupWindowRef.value && !popupWindowRef.value.closed) {
