@@ -174,6 +174,8 @@ FULL_SCOPE_COGEN_PLANTS_RETAINED: Tuple[str, ...] = ("北海", "香海")
 FULL_SCOPE_HEAT_ONLY_PLANTS_ALL: Tuple[str, ...] = ("北海水炉", "金普", "庄河", "研究院", "主城区电锅炉")
 FULL_SCOPE_HEAT_ONLY_PLANTS_RETAINED: Tuple[str, ...] = ("北海水炉", "庄河", "研究院", "主城区电锅炉")
 FULL_SCOPE_HEAT_COAL_DEDUCT_COMPANIES: Tuple[str, ...] = ("研究院", "主城区电锅炉")
+FULL_SCOPE_HEATING_POWER_DEDUCT_COMPANIES: Tuple[str, ...] = ("研究院", "主城区电锅炉")
+MAIN_CITY_HEATING_POWER_DEDUCT_COMPANIES: Tuple[str, ...] = ("主城区电锅炉",)
 FULL_SCOPE_SPECIAL_CALC_ITEMS = frozenset({"供热标准煤耗率", "发电水耗率", "供热水耗率", "供热厂用电率"})
 
 
@@ -239,6 +241,8 @@ class QueryRequest(BaseModel):
     exclude_zero_values: bool = False
     exclude_zero_mode: str = "row"
     north_three_scope: str = "include"
+    # 供暖电耗率是否剔除电锅炉/研究院（分子热网耗电量、分母期末供暖收费面积同时剔除：全口径剔除主城区电锅炉与研究院，主城区剔除主城区电锅炉）；默认 False 兼容既有接口调用方。
+    exclude_eb_yjy_for_heating_power_rate: bool = False
     limit: int = 200
     offset: int = 0
 
@@ -336,6 +340,7 @@ class MonthlyAiReportStartPayload(BaseModel):
     ai_mode_id: str = "monthly_analysis_v1"
     ai_user_prompt: str = ""
     north_three_scope: str = "include"
+    exclude_eb_yjy_for_heating_power_rate: bool = False
 
 
 class MonthlyAiReportStartResponse(BaseModel):
@@ -555,6 +560,10 @@ def _resolve_north_three_scope(request: QueryRequest) -> str:
     return "exclude" if _safe_str(getattr(request, "north_three_scope", "include")).lower() == "exclude" else "include"
 
 
+def _resolve_exclude_eb_yjy_for_heating_power_rate(request: QueryRequest) -> bool:
+    return bool(getattr(request, "exclude_eb_yjy_for_heating_power_rate", False))
+
+
 def _resolve_effective_companies(request: QueryRequest) -> List[str]:
     companies = _normalize_text_list(request.companies)
     if _resolve_north_three_scope(request) == "exclude":
@@ -568,6 +577,7 @@ def _expand_fetch_companies_and_items(
     selected_calc_items: List[str],
     query_base_items: List[str],
     north_three_scope: str,
+    exclude_eb_yjy_for_heating_power_rate: bool = False,
 ) -> Tuple[List[str], List[str], bool]:
     """扩展 SQL 查询所需公司与基础指标，以支撑全口径实时重聚与跨公司率值公式。"""
     need_reaggregate_full = (
@@ -619,6 +629,17 @@ def _expand_fetch_companies_and_items(
                 )
                 fetch_companies.update(heat_only_plants)
             fetch_items.update({"耗水量", "电厂耗水量", "供汽量", "热网耗水量", "供热耗标煤量", "耗标煤总量", "发电量", "供热量"})
+
+    if exclude_eb_yjy_for_heating_power_rate and "供暖电耗率" in selected_calc_items:
+        need_power_area = False
+        if FULL_SCOPE_COMPANY in companies_selected:
+            fetch_companies.update(FULL_SCOPE_HEATING_POWER_DEDUCT_COMPANIES)
+            need_power_area = True
+        if MAIN_CITY_COMPANY in companies_selected:
+            fetch_companies.update(MAIN_CITY_HEATING_POWER_DEDUCT_COMPANIES)
+            need_power_area = True
+        if need_power_area:
+            fetch_items.update({"热网耗电量", "期末供暖收费面积"})
 
     return sorted(fetch_companies), sorted(fetch_items), need_reaggregate_full
 
@@ -885,6 +906,7 @@ def _compute_calculated_indicator(
     company_name: str = "",
     company_metrics_lookup: Optional[Dict[str, Dict[str, float]]] = None,
     north_three_scope: str = "include",
+    exclude_eb_yjy_for_heating_power_rate: bool = False,
 ) -> float:
     if indicator in cache:
         return cache[indicator]
@@ -903,6 +925,7 @@ def _compute_calculated_indicator(
                 company_name=company_name,
                 company_metrics_lookup=company_metrics_lookup,
                 north_three_scope=north_three_scope,
+                exclude_eb_yjy_for_heating_power_rate=exclude_eb_yjy_for_heating_power_rate,
             )
         return _lookup_metric_with_alias(metric_values, item_name)
 
@@ -959,6 +982,22 @@ def _compute_calculated_indicator(
         for plant in heat_only_plants:
             heat_water_total += cval(plant, "耗水量")
         computed = _safe_div(heat_water_total, val("供热量"))
+    elif (
+        company_name == FULL_SCOPE_COMPANY
+        and indicator == "供暖电耗率"
+        and exclude_eb_yjy_for_heating_power_rate
+    ):
+        deduct_power = sum(cval(plant, "热网耗电量") for plant in FULL_SCOPE_HEATING_POWER_DEDUCT_COMPANIES)
+        deduct_area = sum(cval(plant, "期末供暖收费面积") for plant in FULL_SCOPE_HEATING_POWER_DEDUCT_COMPANIES)
+        computed = _safe_div((val("热网耗电量") - deduct_power) * 10000.0, val("期末供暖收费面积") - deduct_area)
+    elif (
+        company_name == MAIN_CITY_COMPANY
+        and indicator == "供暖电耗率"
+        and exclude_eb_yjy_for_heating_power_rate
+    ):
+        deduct_power = sum(cval(plant, "热网耗电量") for plant in MAIN_CITY_HEATING_POWER_DEDUCT_COMPANIES)
+        deduct_area = sum(cval(plant, "期末供暖收费面积") for plant in MAIN_CITY_HEATING_POWER_DEDUCT_COMPANIES)
+        computed = _safe_div((val("热网耗电量") - deduct_power) * 10000.0, val("期末供暖收费面积") - deduct_area)
     else:
         company_override_map = CALCULATED_ITEM_COMPANY_FORMULAS.get(indicator) or {}
         formula = str(company_override_map.get(company_name) or CALCULATED_ITEM_FORMULAS.get(indicator) or "").strip()
@@ -986,6 +1025,7 @@ def _compute_calculated_two_pass(
     company_name: str = "",
     company_metrics_lookup: Optional[Dict[str, Dict[str, float]]] = None,
     north_three_scope: str = "include",
+    exclude_eb_yjy_for_heating_power_rate: bool = False,
 ) -> Dict[str, float]:
     if not selected_calc_items:
         return {}
@@ -1003,6 +1043,7 @@ def _compute_calculated_two_pass(
                 company_name=company_name,
                 company_metrics_lookup=company_metrics_lookup,
                 north_three_scope=north_three_scope,
+                exclude_eb_yjy_for_heating_power_rate=exclude_eb_yjy_for_heating_power_rate,
             )
         working_metrics.update(result)
     return result
@@ -1016,11 +1057,17 @@ def _build_calculated_rows(
     *,
     companion_rows: Optional[List[dict]] = None,
     north_three_scope: Optional[str] = None,
+    exclude_eb_yjy_for_heating_power_rate: Optional[bool] = None,
 ) -> List[dict]:
     if not base_rows or not selected_calc_items:
         return []
 
     resolved_scope = north_three_scope or _resolve_north_three_scope(request)
+    resolved_exclude_eb_yjy = (
+        _resolve_exclude_eb_yjy_for_heating_power_rate(request)
+        if exclude_eb_yjy_for_heating_power_rate is None
+        else bool(exclude_eb_yjy_for_heating_power_rate)
+    )
     use_report_month_scope = bool(
         _safe_str(request.report_month_from) or _safe_str(request.report_month_to)
     )
@@ -1090,6 +1137,7 @@ def _build_calculated_rows(
             company_name=company_name,
             company_metrics_lookup=companion_lookup.get(win_key),
             north_three_scope=resolved_scope,
+            exclude_eb_yjy_for_heating_power_rate=resolved_exclude_eb_yjy,
         )
         for indicator in selected_calc_items:
             company_scope = CALCULATED_ITEM_COMPANY_MAP.get(indicator) or {"all"}
@@ -1770,15 +1818,22 @@ def _build_monthly_ai_payload(payload: MonthlyAiReportStartPayload) -> Dict[str,
 
     start_date, end_date = _parse_window_label_dates(payload.current_window_label)
     scope = "exclude" if _safe_str(getattr(payload, "north_three_scope", "include")).lower() == "exclude" else "include"
+    exclude_eb_yjy = bool(getattr(payload, "exclude_eb_yjy_for_heating_power_rate", False))
     scope_desc = (
         "不含北部三家单位（已剔除金州、北方、金普，全口径实时重算）"
         if scope == "exclude"
         else "含北部三家单位（包含金州、北方、金普）"
     )
+    heating_power_desc = (
+        "；供暖电耗率分子分母剔除口径：全口径不含主城区电锅炉与研究院，主城区不含主城区电锅炉"
+        if exclude_eb_yjy
+        else "；供暖电耗率含主城区电锅炉与研究院"
+    )
     meta = {
-        "unit_label": f"月报查询 · {scope_desc}",
+        "unit_label": f"月报查询 · {scope_desc}{heating_power_desc}",
         "north_three_scope": scope,
         "north_three_scope_label": scope_desc,
+        "exclude_eb_yjy_for_heating_power_rate": exclude_eb_yjy,
         "analysis_mode": "month",
         "analysis_mode_label": "月报分析",
         "start_date": start_date,
@@ -2337,6 +2392,7 @@ def _fetch_compare_map(
     end_date: date,
 ) -> Tuple[dict, Set[str]]:
     scope = _resolve_north_three_scope(request)
+    exclude_eb_yjy = _resolve_exclude_eb_yjy_for_heating_power_rate(request)
     companies = _resolve_effective_companies(request)
     items = _normalize_text_list(request.items)
     periods = _normalize_text_list(request.periods)
@@ -2353,6 +2409,7 @@ def _fetch_compare_map(
         selected_calc_items=selected_calc_items,
         query_base_items=query_base_items,
         north_three_scope=scope,
+        exclude_eb_yjy_for_heating_power_rate=exclude_eb_yjy,
     )
 
     result_map: dict = {}
@@ -2455,6 +2512,7 @@ def _fetch_compare_map(
                 company_name=company,
                 company_metrics_lookup=companion_lookup.get((period, type_value)),
                 north_three_scope=scope,
+                exclude_eb_yjy_for_heating_power_rate=exclude_eb_yjy,
             )
             for indicator in selected_calc_items:
                 company_scope = CALCULATED_ITEM_COMPANY_MAP.get(indicator) or {"all"}
@@ -2498,6 +2556,7 @@ def _fetch_plan_value_map(
     end_date: date,
 ) -> Tuple[Dict[Tuple[str, str, str, str], Optional[float]], Set[Tuple[str, str, str, str]]]:
     scope = _resolve_north_three_scope(request)
+    exclude_eb_yjy = _resolve_exclude_eb_yjy_for_heating_power_rate(request)
     companies = _resolve_effective_companies(request)
     items = _normalize_text_list(request.items)
     periods = _normalize_text_list(request.periods)
@@ -2511,6 +2570,7 @@ def _fetch_plan_value_map(
         selected_calc_items=selected_calc_items,
         query_base_items=query_base_items,
         north_three_scope=scope,
+        exclude_eb_yjy_for_heating_power_rate=exclude_eb_yjy,
     )
 
     result_map: Dict[Tuple[str, str, str, str], Optional[float]] = {}
@@ -2587,6 +2647,7 @@ def _fetch_plan_value_map(
                 company_name=company,
                 company_metrics_lookup=companion_lookup.get((period, "plan")),
                 north_three_scope=scope,
+                exclude_eb_yjy_for_heating_power_rate=exclude_eb_yjy,
             )
             for indicator in selected_calc_items:
                 company_scope = CALCULATED_ITEM_COMPANY_MAP.get(indicator) or {"all"}
@@ -2616,6 +2677,7 @@ def _fetch_annual_plan_value_map(
     target_year: int,
 ) -> Tuple[Dict[Tuple[str, str, str], Optional[float]], Set[Tuple[str, str, str]]]:
     scope = _resolve_north_three_scope(request)
+    exclude_eb_yjy = _resolve_exclude_eb_yjy_for_heating_power_rate(request)
     companies = _resolve_effective_companies(request)
     items = _normalize_text_list(request.items)
     aggregate_companies = bool(request.aggregate_companies)
@@ -2628,6 +2690,7 @@ def _fetch_annual_plan_value_map(
         selected_calc_items=selected_calc_items,
         query_base_items=query_base_items,
         north_three_scope=scope,
+        exclude_eb_yjy_for_heating_power_rate=exclude_eb_yjy,
     )
 
     result_map: Dict[Tuple[str, str, str], Optional[float]] = {}
@@ -2701,6 +2764,7 @@ def _fetch_annual_plan_value_map(
                 company_name=company,
                 company_metrics_lookup=companion_lookup.get(("year", "plan")),
                 north_three_scope=scope,
+                exclude_eb_yjy_for_heating_power_rate=exclude_eb_yjy,
             )
             for indicator in selected_calc_items:
                 company_scope = CALCULATED_ITEM_COMPANY_MAP.get(indicator) or {"all"}
@@ -3190,11 +3254,13 @@ def _fetch_cycle_query_rows(
     include_average_temperature: bool,
 ) -> List[dict]:
     scope = _resolve_north_three_scope(request)
+    exclude_eb_yjy = _resolve_exclude_eb_yjy_for_heating_power_rate(request)
     fetch_companies, fetch_items, need_reaggregate_full = _expand_fetch_companies_and_items(
         companies_selected=companies_selected,
         selected_calc_items=selected_calc_items,
         query_base_items=query_base_items,
         north_three_scope=scope,
+        exclude_eb_yjy_for_heating_power_rate=exclude_eb_yjy,
     )
     run_base_query = bool(fetch_companies and fetch_items)
     if run_base_query:
@@ -3247,6 +3313,7 @@ def _fetch_cycle_query_rows(
         aggregate_months=aggregate_months,
         companion_rows=companion_rows,
         north_three_scope=scope,
+        exclude_eb_yjy_for_heating_power_rate=exclude_eb_yjy,
     )
     selected_base_set = set(selected_base_items)
     output_base_rows = [row for row in base_rows_all if _safe_str(row.get("item")) in selected_base_set]

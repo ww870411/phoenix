@@ -1,3 +1,8 @@
+## 2026-12-21 月报查询接口新增 `exclude_eb_yjy_for_heating_power_rate` 参数 (`workspace.py`)
+
+- `QueryRequest` 与 `MonthlyAiReportStartPayload` 新增可选布尔字段 `exclude_eb_yjy_for_heating_power_rate`（后端默认 `False` 以兼容 `competition_service.py` 等历史调用方；前端查询工具页默认传 `true`）。
+- 为 `True` 且计算 `供暖电耗率` 时，分子（`热网耗电量`）与分母（`期末供暖收费面积`）同步剔除：集团 `全口径` 剔除 `主城区电锅炉` 与 `研究院`，`主城区` 剔除 `主城区电锅炉`（含/不含北部三家模式、单月、跨月聚合及对比/计划接口一致生效）；基础指标原值与单厂口径不受影响。
+
 ## 2026-12-20 后端构建缓存
 
 从仓库根目录构建时，`.dockerignore` 排除 `backend/README.md` 和 `backend/projects/**/README.md`。只更新这些说明时，已有的后端源码复制层可以复用。其他 Markdown 文件仍遵循原有规则。

@@ -274,6 +274,7 @@ export function buildSummaryWorksheet(context) {
       : (filterInfo.aggregateMonths ? '已聚合期间月份' : '逐月列出'),
     `4月5日口径：${filterInfo.useApril5ForCurrent ? '是' : '否'}`,
     `0值过滤：${resolveZeroFilterLabel(filterInfo.zeroFilterMode)}`,
+    `供暖电单耗：${filterInfo.excludeEbYjyForHeatingPowerRate ? '全口径分子分母不含主城区电锅炉与研究院，主城区不含主城区电锅炉' : '含主城区电锅炉与研究院'}`,
     `层次顺序：${resolveOrderLabel(filterInfo.orderFields)}`,
   ]
 

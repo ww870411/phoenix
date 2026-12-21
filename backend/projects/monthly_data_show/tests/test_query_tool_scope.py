@@ -236,6 +236,134 @@ class QueryToolScopeAndFormulaTests(unittest.TestCase):
         self.assertEqual(ai_payload["meta"]["north_three_scope"], "exclude")
         self.assertIn("不含北部三家单位", ai_payload["meta"]["unit_label"])
 
+    def test_full_scope_heating_power_rate_exclude_eb_and_yjy(self) -> None:
+        # 1) include 模式下开启选项，自动补拉研究院与主城区电锅炉及热网耗电量/期末供暖收费面积
+        fetch_companies, fetch_items, need_reagg = workspace._expand_fetch_companies_and_items(
+            companies_selected=["全口径"],
+            selected_calc_items=["供暖电耗率"],
+            query_base_items=["热网耗电量", "期末供暖收费面积"],
+            north_three_scope="include",
+            exclude_eb_yjy_for_heating_power_rate=True,
+        )
+        self.assertFalse(need_reagg)
+        self.assertIn("研究院", fetch_companies)
+        self.assertIn("主城区电锅炉", fetch_companies)
+        self.assertIn("热网耗电量", fetch_items)
+        self.assertIn("期末供暖收费面积", fetch_items)
+
+        # 关闭选项时不额外补拉
+        fetch_companies_off, _fetch_items_off, _ = workspace._expand_fetch_companies_and_items(
+            companies_selected=["全口径"],
+            selected_calc_items=["供暖电耗率"],
+            query_base_items=["热网耗电量", "期末供暖收费面积"],
+            north_three_scope="include",
+            exclude_eb_yjy_for_heating_power_rate=False,
+        )
+        self.assertEqual(fetch_companies_off, ["全口径"])
+
+        # 单独选主城区且开启选项时，自动补拉主城区电锅炉（不拉研究院）
+        fetch_companies_mc, fetch_items_mc, _ = workspace._expand_fetch_companies_and_items(
+            companies_selected=["主城区"],
+            selected_calc_items=["供暖电耗率"],
+            query_base_items=["热网耗电量", "期末供暖收费面积"],
+            north_three_scope="include",
+            exclude_eb_yjy_for_heating_power_rate=True,
+        )
+        self.assertIn("主城区电锅炉", fetch_companies_mc)
+        self.assertNotIn("研究院", fetch_companies_mc)
+        self.assertIn("热网耗电量", fetch_items_mc)
+        self.assertIn("期末供暖收费面积", fetch_items_mc)
+
+        # 2) 公式验证：仅全口径在开关开启时剔除主城区电锅炉与研究院，分子分母同步剔除
+        companion_lookup = {
+            "全口径": {"热网耗电量": 1000.0, "期末供暖收费面积": 36000000.0},
+            "主城区": {"热网耗电量": 500.0, "期末供暖收费面积": 23000000.0},
+            "主城区电锅炉": {"热网耗电量": 6.5, "期末供暖收费面积": 7600.0},
+            "研究院": {"热网耗电量": 109.3, "期末供暖收费面积": 71400.0},
+        }
+        # 开启（include）
+        res_on_incl = workspace._compute_calculated_two_pass(
+            metric_values=companion_lookup["全口径"],
+            selected_calc_items=["供暖电耗率"],
+            day_count=30,
+            company_name="全口径",
+            company_metrics_lookup=companion_lookup,
+            north_three_scope="include",
+            exclude_eb_yjy_for_heating_power_rate=True,
+        )
+        expected_on = (1000.0 - 6.5 - 109.3) * 10000.0 / (36000000.0 - 7600.0 - 71400.0)
+        self.assertAlmostEqual(res_on_incl["供暖电耗率"], expected_on, places=6)
+
+        # 开启（exclude）
+        res_on_excl = workspace._compute_calculated_two_pass(
+            metric_values=companion_lookup["全口径"],
+            selected_calc_items=["供暖电耗率"],
+            day_count=30,
+            company_name="全口径",
+            company_metrics_lookup=companion_lookup,
+            north_three_scope="exclude",
+            exclude_eb_yjy_for_heating_power_rate=True,
+        )
+        self.assertAlmostEqual(res_on_excl["供暖电耗率"], expected_on, places=6)
+
+        # 关闭（保留原值）
+        res_off = workspace._compute_calculated_two_pass(
+            metric_values=companion_lookup["全口径"],
+            selected_calc_items=["供暖电耗率"],
+            day_count=30,
+            company_name="全口径",
+            company_metrics_lookup=companion_lookup,
+            north_three_scope="exclude",
+            exclude_eb_yjy_for_heating_power_rate=False,
+        )
+        self.assertAlmostEqual(res_off["供暖电耗率"], 1000.0 * 10000.0 / 36000000.0, places=6)
+
+        # 开启时主城区同步剔除主城区电锅炉（不扣研究院）；关闭时保留原值；研究院自身不变
+        res_mc = workspace._compute_calculated_two_pass(
+            metric_values=companion_lookup["主城区"],
+            selected_calc_items=["供暖电耗率"],
+            day_count=30,
+            company_name="主城区",
+            company_metrics_lookup=companion_lookup,
+            north_three_scope="exclude",
+            exclude_eb_yjy_for_heating_power_rate=True,
+        )
+        expected_mc_on = (500.0 - 6.5) * 10000.0 / (23000000.0 - 7600.0)
+        self.assertAlmostEqual(res_mc["供暖电耗率"], expected_mc_on, places=6)
+
+        res_mc_off = workspace._compute_calculated_two_pass(
+            metric_values=companion_lookup["主城区"],
+            selected_calc_items=["供暖电耗率"],
+            day_count=30,
+            company_name="主城区",
+            company_metrics_lookup=companion_lookup,
+            north_three_scope="exclude",
+            exclude_eb_yjy_for_heating_power_rate=False,
+        )
+        self.assertAlmostEqual(res_mc_off["供暖电耗率"], 500.0 * 10000.0 / 23000000.0, places=6)
+
+        res_yjy = workspace._compute_calculated_two_pass(
+            metric_values=companion_lookup["研究院"],
+            selected_calc_items=["供暖电耗率"],
+            day_count=30,
+            company_name="研究院",
+            company_metrics_lookup=companion_lookup,
+            north_three_scope="exclude",
+            exclude_eb_yjy_for_heating_power_rate=True,
+        )
+        self.assertAlmostEqual(res_yjy["供暖电耗率"], 109.3 * 10000.0 / 71400.0, places=6)
+
+        # AI 报告载荷同步透传开关状态与口径描述
+        ai_payload = workspace._build_monthly_ai_payload(
+            workspace.MonthlyAiReportStartPayload(
+                current_window_label="2026-11-01 ~ 2026-11-30",
+                north_three_scope="exclude",
+                exclude_eb_yjy_for_heating_power_rate=True,
+            )
+        )
+        self.assertTrue(ai_payload["meta"]["exclude_eb_yjy_for_heating_power_rate"])
+        self.assertIn("不含主城区电锅炉与研究院", ai_payload["meta"]["unit_label"])
+
 
 if __name__ == "__main__":
     unittest.main()

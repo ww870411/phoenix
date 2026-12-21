@@ -63,6 +63,18 @@
                   />
                   <span>{{ opt.label }}</span>
                 </label>
+                <span class="scope-switch-divider" aria-hidden="true"></span>
+                <label
+                  class="scope-chip"
+                  :class="{ 'is-selected': filters.excludeEbYjyForHeatingPowerRate }"
+                  title="选中后，计算供暖电耗率时分子（热网耗电量）和分母（期末供暖收费面积）同步剔除：集团“全口径”不含主城区电锅炉与研究院，“主城区”不含主城区电锅炉；不改变基础指标原值及其他口径"
+                >
+                  <input
+                    type="checkbox"
+                    v-model="filters.excludeEbYjyForHeatingPowerRate"
+                  />
+                  <span>供暖电单耗不含电锅炉</span>
+                </label>
               </div>
             </div>
             <div class="check-list company-list">
@@ -758,6 +770,7 @@ const hasSearched = ref(false)
 const loading = ref(false)
 const exportLoading = ref(false)
 const lastQueriedNorthThreeScope = ref('include')
+const lastQueriedExcludeEbYjyForHeatingPowerRate = ref(true)
 const lastQueriedSignature = ref('')
 const lastQueriedFilterSummary = ref(null)
 const errorMessage = ref('')
@@ -801,6 +814,7 @@ const filters = reactive({
   penetrateHistory: false,
   zeroFilterMode: 'off',
   northThreeScope: 'include',
+  excludeEbYjyForHeatingPowerRate: true,
 })
 const northThreeScopeOptions = [
   { value: 'include', label: '含北部三家单位' },
@@ -985,15 +999,18 @@ const temperatureSummary = reactive({
   yoyAvgRate: null,
 })
 const calculatedFormulaRows = computed(() => (indicatorConfig.calculatedItems || []).map((x) => {
+  const itemName = String(x?.name || '')
   const baseFormula = String(x?.formula || '')
-  const companyFormulas = x?.company_formulas && typeof x.company_formulas === 'object' ? x.company_formulas : null
-  const extraParts = companyFormulas
-    ? Object.entries(companyFormulas)
-        .filter(([comp, expr]) => String(comp || '').trim() && String(expr || '').trim())
-        .map(([comp, expr]) => `${comp}：${expr}`)
-    : []
+  const companyFormulas = x?.company_formulas && typeof x.company_formulas === 'object' ? { ...x.company_formulas } : {}
+  if (itemName === '供暖电耗率' && filters.excludeEbYjyForHeatingPowerRate) {
+    companyFormulas['全口径'] = '({{热网耗电量}} - {{主城区电锅炉::热网耗电量}} - {{研究院::热网耗电量}}) * 10000 / ({{期末供暖收费面积}} - {{主城区电锅炉::期末供暖收费面积}} - {{研究院::期末供暖收费面积}})'
+    companyFormulas['主城区'] = '({{热网耗电量}} - {{主城区电锅炉::热网耗电量}}) * 10000 / ({{期末供暖收费面积}} - {{主城区电锅炉::期末供暖收费面积}})'
+  }
+  const extraParts = Object.entries(companyFormulas)
+    .filter(([comp, expr]) => String(comp || '').trim() && String(expr || '').trim())
+    .map(([comp, expr]) => `${comp}：${expr}`)
   return {
-    item: String(x?.name || ''),
+    item: itemName,
     formula: extraParts.length ? `${baseFormula}（${extraParts.join('；')}）` : baseFormula,
     unit: String(x?.unit || ''),
   }
@@ -1638,6 +1655,7 @@ function buildCurrentFilterSummary() {
     useApril5ForCurrent: Boolean(filters.useApril5ForCurrent),
     penetrateHistory: Boolean(filters.penetrateHistory),
     zeroFilterMode: filters.zeroFilterMode,
+    excludeEbYjyForHeatingPowerRate: Boolean(filters.excludeEbYjyForHeatingPowerRate),
   }
 }
 
@@ -1645,6 +1663,7 @@ function buildQuerySyncSignature() {
   return JSON.stringify({
     ...buildCurrentFilterSummary(),
     northThreeScope: filters.northThreeScope,
+    excludeEbYjyForHeatingPowerRate: Boolean(filters.excludeEbYjyForHeatingPowerRate),
   })
 }
 
@@ -1767,6 +1786,7 @@ async function triggerAiReport() {
       ai_mode_id: aiModeId.value,
       ai_user_prompt: aiUserPrompt.value.trim(),
       north_three_scope: lastQueriedNorthThreeScope.value || filters.northThreeScope,
+      exclude_eb_yjy_for_heating_power_rate: Boolean(lastQueriedExcludeEbYjyForHeatingPowerRate.value),
     })
     const jobId = String(payload?.ai_report_job_id || '')
     if (!jobId) {
@@ -1859,6 +1879,7 @@ function buildPayload() {
     exclude_zero_values: filters.zeroFilterMode !== 'off',
     exclude_zero_mode: filters.zeroFilterMode === 'off' ? 'row' : filters.zeroFilterMode,
     north_three_scope: filters.northThreeScope,
+    exclude_eb_yjy_for_heating_power_rate: Boolean(filters.excludeEbYjyForHeatingPowerRate),
     limit: filters.penetrateHistory ? 1000 : limit,
     offset: offset.value,
   }
@@ -1939,6 +1960,7 @@ async function buildMonthlyChatContext() {
       companies_scope: filters.companies.join(', '),
       north_three_scope: filters.northThreeScope,
       north_three_scope_label: resolveNorthThreeScopeMeta(filters.northThreeScope).detailLabel,
+      exclude_eb_yjy_for_heating_power_rate: Boolean(filters.excludeEbYjyForHeatingPowerRate),
       items_scope: filters.items.join(', '),
       date_range: `${filters.dateMonthFrom} 至 ${filters.dateMonthTo || '至今'}`,
       use_april_5_for_current: Boolean(filters.useApril5ForCurrent),
@@ -2112,6 +2134,7 @@ async function runQuery(resetOffset = false) {
     stopAiReportPolling()
     resetAiReportState()
     lastQueriedNorthThreeScope.value = filters.northThreeScope
+    lastQueriedExcludeEbYjyForHeatingPowerRate.value = Boolean(filters.excludeEbYjyForHeatingPowerRate)
     lastQueriedSignature.value = ''
     lastQueriedFilterSummary.value = null
     rows.value = []
@@ -2150,6 +2173,7 @@ async function runQuery(resetOffset = false) {
       queryMonthlyDataShowComparison('monthly_data_show', queryPayload),
     ])
     lastQueriedNorthThreeScope.value = queryPayload.north_three_scope || filters.northThreeScope
+    lastQueriedExcludeEbYjyForHeatingPowerRate.value = Boolean(queryPayload.exclude_eb_yjy_for_heating_power_rate)
     lastQueriedFilterSummary.value = queryFilterSnapshot
     lastQueriedSignature.value = querySignatureSnapshot
     rows.value = Array.isArray(payload?.rows) ? payload.rows : []
@@ -2256,6 +2280,7 @@ async function resetFilters() {
   filters.penetrateHistory = false
   filters.zeroFilterMode = 'off'
   filters.northThreeScope = 'include'
+  filters.excludeEbYjyForHeatingPowerRate = true
   selectedPenetrationItem.value = ''
   selectedPenetrationCompany.value = 'all'
   if (penetrationChartInstance) {
@@ -3200,6 +3225,13 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.scope-switch-divider {
+  display: inline-block;
+  width: 1px;
+  height: 18px;
+  background: #cbd5e1;
 }
 
 .scope-chip {

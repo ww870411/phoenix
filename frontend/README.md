@@ -1,3 +1,8 @@
+## 2026-12-21 月报查询工具新增「供暖电单耗不含电锅炉」选项 (`MonthlyDataShowQueryToolView.vue`, `queryToolExcelExport.js`)
+
+- `src/projects/monthly_data_show/pages/MonthlyDataShowQueryToolView.vue` 在「集团全口径与单位范围」栏新增复选框「供暖电单耗不含电锅炉」，默认选中（`excludeEbYjyForHeatingPowerRate: true`，重置后保持选中）；向查询/对比/AI 报告接口透传 `exclude_eb_yjy_for_heating_power_rate`，并在「查看公式」弹窗动态展示剔除后的 `全口径`（不含 `主城区电锅炉` 与 `研究院`）与 `主城区`（不含 `主城区电锅炉`）公式。
+- `src/projects/monthly_data_show/utils/queryToolExcelExport.js` 在导出 Excel「汇总信息」页的「聚合与过滤配置」中标注该口径状态。
+
 ## 2026-12-20 前端构建缓存
 
 从仓库根目录构建时，`.dockerignore` 排除 `frontend/README.md` 和 `frontend/src/projects/**/README.md`。仅更新这些说明时，已有的源码复制层和 Vite 编译层可以复用。需要随站点发布的文档请放在 `frontend/public/`。

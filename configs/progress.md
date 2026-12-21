@@ -1,5 +1,19 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-21 月报查询工具新增「供暖电耗率不含主城区电锅炉与研究院」选项并默认选中 (`workspace.py`, `MonthlyDataShowQueryToolView.vue`, `queryToolExcelExport.js`, `test_query_tool_scope.py`, `queryToolExcelExport.test.mjs`)
+- **缘由**：按业务需求，在 `monthly_data_show/query-tool` 中提供可切换选项并默认选中，使集团 `全口径` 计算「供暖电耗率」时分子（`热网耗电量`）与分母（`期末供暖收费面积`）同步剔除 `主城区电锅炉` 与 `研究院` 的对应数值。
+- **改动点**：
+  - `backend/projects/monthly_data_show/api/workspace.py`：新增 `FULL_SCOPE_HEATING_POWER_DEDUCT_COMPANIES`、`MAIN_CITY_HEATING_POWER_DEDUCT_COMPANIES`、`QueryRequest.exclude_eb_yjy_for_heating_power_rate`（默认 `False`，兼容 `competition_service.py` 等历史调用方）、`MonthlyAiReportStartPayload.exclude_eb_yjy_for_heating_power_rate` 与 `_resolve_exclude_eb_yjy_for_heating_power_rate()`；在 `_expand_fetch_companies_and_items()` 自动补拉所需扣除公司（`全口径` → `研究院` + `主城区电锅炉`，`主城区` → `主城区电锅炉`）与两项基础指标；在 `_compute_calculated_indicator()` 对 `全口径` 扣除 `主城区电锅炉` 与 `研究院`，对 `主城区` 扣除 `主城区电锅炉`（基础指标原值与单厂公式保持不变）；全链路透传至 `query`、`query-comparison`（含月计划/年计划）与 `_build_monthly_ai_payload()`。
+  - `frontend/src/projects/monthly_data_show/pages/MonthlyDataShowQueryToolView.vue`：在口径切换栏新增复选框「供暖电单耗不含电锅炉」（`title` 保留完整说明），`filters.excludeEbYjyForHeatingPowerRate` 默认 `true`（重置亦回到 `true`）；同步查询签名、请求载荷、AI 对话上下文、AI 报告载荷及公式说明弹窗（同时展示 `全口径` 与 `主城区` 的剔除公式）。
+  - `frontend/src/projects/monthly_data_show/utils/queryToolExcelExport.js`：汇总信息表「聚合与过滤配置」同步写入 `供暖电单耗` 剔除口径说明。
+  - `backend/projects/monthly_data_show/tests/test_query_tool_scope.py`、`frontend/src/projects/monthly_data_show/tests/queryToolExcelExport.test.mjs`：补充单元与导出断言。
+- **影响**：仅在请求传入 `exclude_eb_yjy_for_heating_power_rate=True`（query-tool 默认勾选）且计算 `全口径` 的 `供暖电耗率` 时生效；不修改数据库，不影响其他接口默认行为。
+- **验证**：
+  - `python -m pytest backend/projects/monthly_data_show/tests/test_query_tool_scope.py -v`：**5 passed**。
+  - `node --test frontend/src/projects/monthly_data_show/tests/queryToolExcelExport.test.mjs`：**2 passed**。
+  - 实库端到端校验 `2026-11` 与 `2026-10~2026-11` 跨月聚合（不含北部三家+开启剔除：`0.21818818` / 环比 `2026-10`：`0.00775972` / 跨月聚合：`0.22587812`；含北部三家+开启剔除：`0.25315281`；基础指标与 `主城区` 不变）。
+  - `npm --prefix frontend run build`：**1121 modules transformed，built in 19.10s**（0 错误）。
+
 ## 2026-12-20 调整导出 XLSX《指标对标全景总表》列顺序：同比、环比组置于计划组之前 (`period_report_export.py`, `test_period_report.py`)
 - **改动点**：
   - `backend/projects/daily_report_25_26/services/period_report_export.py`：Sheet 1 列顺序调整为 `基础信息(1-6)` → `本期实际值(7)` → `同比组(8-10)` → `环比组(11-13，可选)` → `期间计划分解测算组(3列)` → `月度计划/当月累计组(4列)`；同步动态计算 `percent_cols1` 与 `diff_cols1` 并按字段名构造末尾气象行，避免 `include_prev` 开关切换时样式/数值错位。

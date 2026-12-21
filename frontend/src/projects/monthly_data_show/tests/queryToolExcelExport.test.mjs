@@ -7,7 +7,7 @@ import {
   resolveNorthThreeScopeMeta,
 } from '../utils/queryToolExcelExport.js'
 
-function createSampleContext(northThreeScope = 'include') {
+function createSampleContext(northThreeScope = 'include', excludeEbYjyForHeatingPowerRate = true) {
   return {
     monthTag: '2025-11',
     northThreeScope,
@@ -28,6 +28,7 @@ function createSampleContext(northThreeScope = 'include') {
       useApril5ForCurrent: false,
       penetrateHistory: false,
       zeroFilterMode: 'off',
+      excludeEbYjyForHeatingPowerRate,
     },
     comparisonMeta: {
       currentWindowLabel: '2025-11-01 ~ 2025-11-30',
@@ -134,6 +135,22 @@ test('include 与 exclude 两种模式均在文件名、汇总信息与各工作
   assert.equal(inclSummary[`B${inclRow}`]?.s?.fill?.fgColor?.rgb, 'DBEAFE')
   assert.match(String(exclSummary[`B${exclRow}`]?.v || ''), /不含北部三家单位/)
   assert.equal(exclSummary[`B${exclRow}`]?.s?.fill?.fgColor?.rgb, 'FEF3C7')
+
+  // 汇总信息页体现供暖电耗率剔除主城区电锅炉与研究院的口径说明
+  const findConfigRow = (ws, label) => {
+    for (let r = 1; r <= 30; r += 1) {
+      if (String(ws[`A${r}`]?.v || '') === label) return r
+    }
+    return -1
+  }
+  const aggRow = findConfigRow(exclSummary, '聚合与过滤配置')
+  assert.ok(aggRow > 0)
+  assert.match(String(exclSummary[`B${aggRow}`]?.v || ''), /供暖电单耗：全口径分子分母不含主城区电锅炉与研究院，主城区不含主城区电锅炉/)
+
+  const inclWithEb = buildQueryToolWorkbook(createSampleContext('include', false))
+  const aggRowOff = findConfigRow(inclWithEb.wb.Sheets['汇总信息'], '聚合与过滤配置')
+  assert.ok(aggRowOff > 0)
+  assert.match(String(inclWithEb.wb.Sheets['汇总信息'][`B${aggRowOff}`]?.v || ''), /供暖电单耗：含主城区电锅炉与研究院/)
 })
 
 test('导出工作簿具备商务样式、双层分组表头、数字精度格式与二进制写出可回读能力', () => {
