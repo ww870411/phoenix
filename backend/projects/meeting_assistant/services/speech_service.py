@@ -232,6 +232,7 @@ def query_entries(
     *,
     only_golden: bool = False,
     session_id: Optional[int] = None,
+    session_ids: Optional[List[int]] = None,
     speaker: Optional[str] = None,
     topic: Optional[str] = None,
     unit: Optional[str] = None,
@@ -239,7 +240,7 @@ def query_entries(
     limit: int = 200,
     offset: int = 0,
 ) -> Dict[str, Any]:
-    """多维组合查询讲话条目（支持金句速览 only_golden=True 与全文搜索）。"""
+    """多维组合查询讲话条目（支持金句速览 only_golden=True、多选会议 session_ids 与全文搜索）。"""
     ensure_meeting_schema()
     safe_limit = max(1, min(int(limit or 200), 500))
     safe_offset = max(0, int(offset or 0))
@@ -249,7 +250,11 @@ def query_entries(
 
     if only_golden:
         conditions.append("e.is_golden = TRUE")
-    if session_id is not None:
+    normalized_ids = [int(i) for i in (session_ids or []) if int(i) > 0]
+    if normalized_ids:
+        conditions.append("e.session_id = ANY(%s)")
+        params.append(normalized_ids)
+    elif session_id is not None:
         conditions.append("e.session_id = %s")
         params.append(int(session_id))
     if speaker and speaker.strip():

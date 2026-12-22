@@ -93,7 +93,8 @@ def api_get_speeches_meta(session: AuthSession = Depends(get_current_session)):
 @router.get("/speeches/entries", summary="多维查询讲话记录与金句速览")
 def api_query_speech_entries(
     only_golden: bool = Query(False, description="仅看金句"),
-    session_id: Optional[int] = Query(None, description="按会议筛选"),
+    session_id: Optional[int] = Query(None, description="按单场会议筛选（向后兼容）"),
+    session_ids: Optional[str] = Query(None, description="按多场会议筛选（逗号分隔 ID）"),
     speaker: Optional[str] = Query(None, description="按发言人筛选"),
     topic: Optional[str] = Query(None, description="按主题短标签筛选"),
     unit: Optional[str] = Query(None, description="按单位简称筛选"),
@@ -103,9 +104,18 @@ def api_query_speech_entries(
     session: AuthSession = Depends(get_current_session),
 ):
     _require_global_admin(session)
+    parsed_session_ids: List[int] = []
+    if session_ids:
+        for part in session_ids.split(","):
+            s = part.strip()
+            if s.isdigit() and int(s) > 0:
+                val = int(s)
+                if val not in parsed_session_ids:
+                    parsed_session_ids.append(val)
     result = query_entries(
         only_golden=only_golden,
         session_id=session_id,
+        session_ids=parsed_session_ids or None,
         speaker=speaker,
         topic=topic,
         unit=unit,

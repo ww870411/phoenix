@@ -51,7 +51,7 @@
 
       <!-- 筛选面板 -->
       <section class="card filter-card">
-        <div class="filter-row">
+        <div class="filter-row search-primary-row">
           <input
             v-model="filters.keyword"
             type="text"
@@ -59,71 +59,125 @@
             placeholder="搜原话、金句、数字（如 125万 / 9月20日 / 破窗）…"
             @input="onKeywordInput"
           />
-          <select v-model="filters.sessionId" class="filter-select" @change="loadEntries">
-            <option value="">全部会议</option>
-            <option v-for="s in meta.sessions" :key="s.id" :value="String(s.id)">
-              {{ s.meeting_date }} · {{ s.meeting_title }}（{{ viewMode === 'golden' ? s.golden_count : s.entry_count }}）
-            </option>
-          </select>
-          <select v-model="filters.speaker" class="filter-select narrow" @change="loadEntries">
-            <option value="">全部发言人</option>
-            <option v-for="sp in meta.speakers" :key="sp.name" :value="sp.name">
-              {{ sp.name }}（{{ sp.count }}）
-            </option>
-          </select>
+          <button
+            type="button"
+            :class="['btn ghost sm mobile-filter-toggle', { active: mobileFiltersExpanded || secondaryFilterCount > 0 }]"
+            @click="mobileFiltersExpanded = !mobileFiltersExpanded"
+          >
+            筛选<span v-if="secondaryFilterCount > 0" class="filter-badge">{{ secondaryFilterCount }}</span>
+          </button>
           <button
             v-if="hasActiveFilters"
             type="button"
-            class="btn ghost sm clear-btn"
+            class="btn ghost sm clear-btn desktop-only-clear"
             @click="resetFilters"
           >
             清空筛选
           </button>
         </div>
 
-        <div class="tag-filter-row">
-          <span class="tag-label">主题</span>
-          <div class="tag-pills">
+        <div :class="['filter-collapsible', { 'is-open': mobileFiltersExpanded }]">
+          <div class="filter-row secondary-filter-row">
+            <!-- 多选会议下拉面板 -->
+            <div ref="sessionPickerRef" class="session-multi-picker">
+              <button
+                type="button"
+                :class="['multi-trigger', { active: filters.sessionIds.length > 0 }]"
+                @click.stop="sessionPickerOpen = !sessionPickerOpen"
+              >
+                <span class="multi-trigger-text">{{ selectedSessionsLabel }}</span>
+                <span class="multi-caret">{{ sessionPickerOpen ? '▲' : '▼' }}</span>
+              </button>
+              <div v-if="sessionPickerOpen" class="multi-panel" @click.stop>
+                <div class="multi-panel-head">
+                  <span>选择会议（可多选）</span>
+                  <div class="multi-panel-actions">
+                    <button type="button" class="mini-link" @click="selectAllSessions">全选</button>
+                    <button type="button" class="mini-link" @click="clearSessionSelection">全部</button>
+                  </div>
+                </div>
+                <div class="multi-panel-list">
+                  <label
+                    v-for="s in meta.sessions"
+                    :key="s.id"
+                    :class="['multi-option', { checked: filters.sessionIds.includes(s.id) }]"
+                  >
+                    <input
+                      type="checkbox"
+                      :checked="filters.sessionIds.includes(s.id)"
+                      @change="toggleSessionFilter(s.id)"
+                    />
+                    <span class="multi-option-main">
+                      <span class="multi-option-date">{{ s.meeting_date }}</span>
+                      <span class="multi-option-title">{{ s.meeting_title }}</span>
+                    </span>
+                    <span class="multi-option-count">{{ viewMode === 'golden' ? s.golden_count : s.entry_count }}</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <select v-model="filters.speaker" class="filter-select narrow" @change="onDiscreteFilterChange">
+              <option value="">全部发言人</option>
+              <option v-for="sp in meta.speakers" :key="sp.name" :value="sp.name">
+                {{ sp.name }}（{{ sp.count }}）
+              </option>
+            </select>
+
             <button
+              v-if="hasActiveFilters"
               type="button"
-              :class="['tag-pill', { active: !filters.topic }]"
-              @click="selectTopic('')"
+              class="btn ghost sm clear-btn mobile-only-clear"
+              @click="resetFilters"
             >
-              全部
-            </button>
-            <button
-              v-for="t in meta.topics"
-              :key="t.name"
-              type="button"
-              :class="['tag-pill', { active: filters.topic === t.name }]"
-              @click="selectTopic(t.name)"
-            >
-              {{ t.name }}
-              <span class="pill-count">{{ t.count }}</span>
+              清空筛选
             </button>
           </div>
-        </div>
 
-        <div v-if="meta.units.length" class="tag-filter-row">
-          <span class="tag-label">单位</span>
-          <div class="tag-pills">
-            <button
-              type="button"
-              :class="['tag-pill unit-pill', { active: !filters.unit }]"
-              @click="selectUnit('')"
-            >
-              全部
-            </button>
-            <button
-              v-for="u in meta.units"
-              :key="u.name"
-              type="button"
-              :class="['tag-pill unit-pill', { active: filters.unit === u.name }]"
-              @click="selectUnit(u.name)"
-            >
-              {{ u.name }}
-              <span class="pill-count">{{ u.count }}</span>
-            </button>
+          <div class="tag-filter-row">
+            <span class="tag-label">主题</span>
+            <div class="tag-pills">
+              <button
+                type="button"
+                :class="['tag-pill', { active: !filters.topic }]"
+                @click="selectTopic('')"
+              >
+                全部
+              </button>
+              <button
+                v-for="t in meta.topics"
+                :key="t.name"
+                type="button"
+                :class="['tag-pill', { active: filters.topic === t.name }]"
+                @click="selectTopic(t.name)"
+              >
+                {{ t.name }}
+                <span class="pill-count">{{ t.count }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="meta.units.length" class="tag-filter-row">
+            <span class="tag-label">单位</span>
+            <div class="tag-pills">
+              <button
+                type="button"
+                :class="['tag-pill unit-pill', { active: !filters.unit }]"
+                @click="selectUnit('')"
+              >
+                全部
+              </button>
+              <button
+                v-for="u in meta.units"
+                :key="u.name"
+                type="button"
+                :class="['tag-pill unit-pill', { active: filters.unit === u.name }]"
+                @click="selectUnit(u.name)"
+              >
+                {{ u.name }}
+                <span class="pill-count">{{ u.count }}</span>
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -185,10 +239,22 @@
         </article>
       </section>
 
-      <!-- 模式 B：全部语录（按会议分组时间线） -->
+      <!-- 模式 B：全部语录（按会议分组时间线；点击标题行展开/折叠，默认仅展开最上方一场） -->
       <section v-else class="session-groups">
-        <div v-for="group in groupedSessions" :key="group.session_id" class="session-group">
-          <div class="session-header">
+        <div
+          v-for="group in groupedSessions"
+          :key="group.session_id"
+          :class="['session-group', { 'is-collapsed': isSessionCollapsed(group.session_id) }]"
+        >
+          <div
+            class="session-header is-clickable"
+            role="button"
+            tabindex="0"
+            :aria-expanded="!isSessionCollapsed(group.session_id)"
+            @click="toggleSessionCollapse(group.session_id)"
+            @keydown.enter.prevent="toggleSessionCollapse(group.session_id)"
+            @keydown.space.prevent="toggleSessionCollapse(group.session_id)"
+          >
             <div class="session-title-line">
               <span class="session-date-badge">{{ group.meeting_date }}</span>
               <h3 class="session-title">{{ group.meeting_title }}</h3>
@@ -198,7 +264,7 @@
               <button
                 type="button"
                 :class="['doc-btn', { 'has-doc': sessionMetaMap.get(group.session_id)?.has_doc }]"
-                @click="openDocModal(group.session_id)"
+                @click.stop="openDocModal(group.session_id)"
               >
                 📄 {{ sessionMetaMap.get(group.session_id)?.has_doc ? `会议纪要（${formatDocLen(sessionMetaMap.get(group.session_id)?.doc_length)}）` : '补充纪要' }}
               </button>
@@ -206,7 +272,7 @@
             </div>
           </div>
 
-          <div class="entries-list">
+          <div v-show="!isSessionCollapsed(group.session_id)" class="entries-list">
             <article
               v-for="item in group.items"
               :key="item.id"
@@ -567,7 +633,11 @@ const meta = ref({
 const entries = ref([])
 const total = ref(0)
 const expandedIds = ref(new Set())
+const collapsedSessionIds = ref(new Set())
 const scrollAreaRef = ref(null)
+const sessionPickerRef = ref(null)
+const sessionPickerOpen = ref(false)
+const mobileFiltersExpanded = ref(false)
 
 function scrollResultsToTop() {
   if (scrollAreaRef.value) {
@@ -577,21 +647,94 @@ function scrollResultsToTop() {
 
 const filters = ref({
   keyword: '',
-  sessionId: '',
+  sessionIds: [],
   speaker: '',
   topic: '',
   unit: '',
 })
 
+const secondaryFilterCount = computed(() => {
+  let count = 0
+  if (filters.value.sessionIds.length) count += 1
+  if (filters.value.speaker) count += 1
+  if (filters.value.topic) count += 1
+  if (filters.value.unit) count += 1
+  return count
+})
+
 const hasActiveFilters = computed(() =>
-  Boolean(
-    filters.value.keyword.trim() ||
-    filters.value.sessionId ||
-    filters.value.speaker ||
-    filters.value.topic ||
-    filters.value.unit,
-  ),
+  Boolean(filters.value.keyword.trim() || secondaryFilterCount.value > 0),
 )
+
+const selectedSessionsLabel = computed(() => {
+  const ids = filters.value.sessionIds
+  if (!ids.length) return '全部会议'
+  if (ids.length === 1) {
+    const target = sessionMetaMap.value.get(ids[0])
+    return target ? `${target.meeting_date.slice(5)} ${target.meeting_title}` : '已选 1 场会议'
+  }
+  return `已选 ${ids.length} 场会议`
+})
+
+function isSessionCollapsed(sessionId) {
+  return collapsedSessionIds.value.has(sessionId)
+}
+
+function toggleSessionCollapse(sessionId) {
+  const next = new Set(collapsedSessionIds.value)
+  if (next.has(sessionId)) next.delete(sessionId)
+  else next.add(sessionId)
+  collapsedSessionIds.value = next
+}
+
+function syncDefaultCollapsedSessions() {
+  if (viewMode.value !== 'all') {
+    collapsedSessionIds.value = new Set()
+    return
+  }
+  const groups = groupedSessions.value
+  // 有任意筛选条件（包括多选会议）时全部展开，避免命中结果被折叠隐藏
+  if (hasActiveFilters.value || groups.length <= 1) {
+    collapsedSessionIds.value = new Set()
+    return
+  }
+  // 默认「全部会议」状态下仅展开最上方最新一场，其余折叠
+  collapsedSessionIds.value = new Set(groups.slice(1).map((g) => g.session_id))
+}
+
+function toggleSessionFilter(sessionId) {
+  const id = Number(sessionId)
+  const list = [...filters.value.sessionIds]
+  const idx = list.indexOf(id)
+  if (idx >= 0) list.splice(idx, 1)
+  else list.push(id)
+  filters.value.sessionIds = list
+  scrollResultsToTop()
+  loadEntries()
+}
+
+function selectAllSessions() {
+  filters.value.sessionIds = (meta.value.sessions || []).map((s) => Number(s.id))
+  scrollResultsToTop()
+  loadEntries()
+}
+
+function clearSessionSelection() {
+  filters.value.sessionIds = []
+  scrollResultsToTop()
+  loadEntries()
+}
+
+function onDiscreteFilterChange() {
+  scrollResultsToTop()
+  loadEntries()
+}
+
+function handleDocumentClick(e) {
+  if (sessionPickerOpen.value && sessionPickerRef.value && !sessionPickerRef.value.contains(e.target)) {
+    sessionPickerOpen.value = false
+  }
+}
 
 const groupedSessions = computed(() => {
   const map = new Map()
@@ -642,9 +785,11 @@ function showToast(msg, type = 'success') {
 onBeforeUnmount(() => {
   if (toastTimer) clearTimeout(toastTimer)
   if (keywordTimer) clearTimeout(keywordTimer)
+  document.removeEventListener('click', handleDocumentClick)
 })
 
 onMounted(async () => {
+  document.addEventListener('click', handleDocumentClick)
   await Promise.all([loadMeta(), loadEntries()])
 })
 
@@ -672,7 +817,7 @@ async function loadEntries() {
   try {
     const res = await fetchSpeechEntries({
       only_golden: viewMode.value === 'golden',
-      session_id: filters.value.sessionId ? Number(filters.value.sessionId) : undefined,
+      session_ids: filters.value.sessionIds.length ? filters.value.sessionIds : undefined,
       speaker: filters.value.speaker || undefined,
       topic: filters.value.topic || undefined,
       unit: filters.value.unit || undefined,
@@ -681,6 +826,7 @@ async function loadEntries() {
     })
     entries.value = Array.isArray(res.items) ? res.items : []
     total.value = Number(res.total || 0)
+    syncDefaultCollapsedSessions()
   } catch (err) {
     errorMessage.value = err?.message || '读取讲话记录失败'
     entries.value = []
@@ -718,7 +864,8 @@ function selectUnit(name) {
 }
 
 function resetFilters() {
-  filters.value = { keyword: '', sessionId: '', speaker: '', topic: '', unit: '' }
+  filters.value = { keyword: '', sessionIds: [], speaker: '', topic: '', unit: '' }
+  sessionPickerOpen.value = false
   scrollResultsToTop()
   loadEntries()
 }
@@ -1271,6 +1418,146 @@ async function saveDocEdit() {
   gap: 8px;
   padding: 10px 14px;
 }
+.filter-collapsible {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mobile-filter-toggle,
+.mobile-only-clear {
+  display: none;
+}
+.filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 1;
+}
+.session-multi-picker {
+  position: relative;
+  min-width: 210px;
+  max-width: 300px;
+}
+.multi-trigger {
+  width: 100%;
+  height: 36px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 0 10px;
+  font-size: 13px;
+  background: #ffffff;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.multi-trigger.active {
+  border-color: #60a5fa;
+  background: #eff6ff;
+  color: #1e40af;
+}
+.multi-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.multi-caret {
+  font-size: 10px;
+  color: #64748b;
+  flex-shrink: 0;
+}
+.multi-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  width: min(360px, calc(100vw - 36px));
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  overflow: hidden;
+}
+.multi-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 12px;
+  color: #475569;
+  font-weight: 600;
+}
+.multi-panel-actions {
+  display: flex;
+  gap: 10px;
+}
+.mini-link {
+  border: none;
+  background: transparent;
+  color: #2563eb;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+.multi-panel-list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.multi-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  color: #0f172a;
+}
+.multi-option:hover {
+  background: #f1f5f9;
+}
+.multi-option.checked {
+  background: #eff6ff;
+}
+.multi-option-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.multi-option-date {
+  font-size: 12px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.multi-option-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.multi-option-count {
+  font-size: 11px;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
 .filter-row {
   display: flex;
   gap: 8px;
@@ -1507,8 +1794,26 @@ async function saveDocEdit() {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  padding: 6px 2px 6px;
+  padding: 7px 6px;
   border-bottom: 1px solid #e2e8f0;
+  border-radius: 8px;
+  transition: background-color 0.14s ease;
+}
+.session-header.is-clickable {
+  cursor: pointer;
+  user-select: none;
+}
+.session-header.is-clickable:hover {
+  background: #e9eff8;
+}
+.session-group.is-collapsed .session-header {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  padding: 10px 12px;
+}
+.session-group.is-collapsed .session-header:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
 }
 .session-title-line {
   display: flex;
@@ -2016,8 +2321,95 @@ async function saveDocEdit() {
     overflow: visible;
   }
   .speeches-main {
-    padding: 12px 10px 32px;
-    gap: 10px;
+    padding: 10px 10px calc(24px + env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+  .hero-card {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .hero-top {
+    align-items: center;
+  }
+  .hero-subtitle {
+    display: none;
+  }
+  .hero-stats {
+    gap: 6px;
+  }
+  .stat-pill {
+    font-size: 11px;
+    padding: 2px 8px;
+  }
+  .filter-card {
+    padding: 10px 12px;
+  }
+  .search-primary-row {
+    flex-wrap: nowrap;
+  }
+  .mobile-filter-toggle {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    height: 36px;
+    white-space: nowrap;
+  }
+  .mobile-filter-toggle.active {
+    border-color: #60a5fa;
+    background: #eff6ff;
+    color: #1e40af;
+  }
+  .desktop-only-clear {
+    display: none;
+  }
+  .mobile-only-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .filter-collapsible {
+    display: none;
+    padding-top: 8px;
+    border-top: 1px dashed #e2e8f0;
+  }
+  .filter-collapsible.is-open {
+    display: flex;
+  }
+  .session-multi-picker {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+  }
+  .multi-panel {
+    width: 100%;
+  }
+  .multi-option {
+    min-height: 40px;
+    padding: 8px 12px;
+  }
+  .tag-filter-row {
+    align-items: center;
+  }
+  .tag-label {
+    padding-top: 0;
+  }
+  .tag-pills {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .tag-pills::-webkit-scrollbar {
+    display: none;
+  }
+  .tag-pill {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 5px 12px;
+    font-size: 12.5px;
   }
   .results-scroll-area {
     overflow: visible;
@@ -2025,6 +2417,36 @@ async function saveDocEdit() {
   }
   .session-header {
     position: static;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 10px 10px;
+  }
+  .session-header-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .doc-btn {
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+  .entry-card {
+    padding: 11px 12px;
+  }
+  .entry-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 2px;
+  }
+  .icon-btn {
+    width: 34px;
+    height: 30px;
+    font-size: 15px;
+  }
+  .act-btn {
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 12.5px;
   }
   .hero-title {
     font-size: 18px;
@@ -2036,6 +2458,7 @@ async function saveDocEdit() {
   .mode-tab {
     flex: 1;
     justify-content: center;
+    padding: 8px 10px;
   }
   .filter-input,
   .filter-select,
@@ -2044,11 +2467,42 @@ async function saveDocEdit() {
     max-width: none;
     min-width: 0;
   }
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal-card,
+  .modal-card.wide,
+  .modal-card.doc-modal {
+    max-width: none;
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: 16px 16px 0 0;
+  }
+  .modal-card.doc-modal {
+    height: 92dvh;
+  }
+  .doc-toolbar {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .doc-search-input {
+    min-width: 140px;
+  }
+  .doc-body {
+    padding: 12px 14px calc(24px + env(safe-area-inset-bottom));
+  }
+  .modal-footer {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
   .form-grid-2 {
     grid-template-columns: 1fr;
   }
+  .golden-main {
+    padding: 12px 12px;
+  }
   .golden-expanded {
-    padding-left: 16px;
+    padding: 10px 12px 12px;
   }
   .golden-text {
     font-size: 15px;

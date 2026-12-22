@@ -770,12 +770,47 @@ def evaluate_dashboard(
             _tick("正在计算：标煤耗量...")
         coal_section = get_section_by_index("5", "5.标煤耗量")
         if _should_run("5") and isinstance(coal_section, dict):
-            _fill_simple_metric(session, coal_section, "本期", company_cn_to_code, company_code_to_cn, item_cn_to_item, "value_biz_date", push_date, _get_metrics)
-            _fill_simple_metric(session, coal_section, "同期", company_cn_to_code, company_code_to_cn, item_cn_to_item, "value_peer_date", push_date, _get_metrics)
-            _fill_simple_metric(session, coal_section, "本月累计", company_cn_to_code, company_code_to_cn, item_cn_to_item, "sum_month_biz", push_date, _get_metrics)
-            _fill_simple_metric(session, coal_section, "同期月累计", company_cn_to_code, company_code_to_cn, item_cn_to_item, "sum_month_peer", push_date, _get_metrics)
-            _fill_simple_metric(session, coal_section, "本供暖期累计", company_cn_to_code, company_code_to_cn, item_cn_to_item, "sum_ytd_biz", push_date, _get_metrics)
-            _fill_simple_metric(session, coal_section, "同供暖期累计", company_cn_to_code, company_code_to_cn, item_cn_to_item, "sum_ytd_peer", push_date, _get_metrics)
+            coal_phase_frames = (
+                ("本期", "value_biz_date"),
+                ("同期", "value_peer_date"),
+                ("本月累计", "sum_month_biz"),
+                ("同期月累计", "sum_month_peer"),
+                ("本供暖期累计", "sum_ytd_biz"),
+                ("同供暖期累计", "sum_ytd_peer"),
+            )
+            for phase_name, frame_key in coal_phase_frames:
+                _fill_simple_metric(
+                    session,
+                    coal_section,
+                    phase_name,
+                    company_cn_to_code,
+                    company_code_to_cn,
+                    item_cn_to_item,
+                    frame_key,
+                    push_date,
+                    _get_metrics,
+                )
+
+            # 不含北部三家单位模式下：集团汇总与主城区重合且庄河环海不烧煤，
+            # 改展示「集团汇总 / 北海热电厂 / 香海热电厂」三个口径，与顶部计划完成率卡片严格对齐。
+            try:
+                coal_push_dt = date.fromisoformat(push_date)
+            except ValueError:
+                coal_push_dt = None
+            if policy.should_hide_north_three(coal_push_dt):
+                coal_item_code = item_cn_to_item.get(coal_section.get("根指标") or "标煤耗量", "consumption_std_coal")
+                beihai_metrics = _get_metrics(session, "sum_basic_data", "BeiHai", push_date)
+                xianghai_metrics = _get_metrics(session, "sum_basic_data", "XiangHai", push_date)
+                beihai_bucket = beihai_metrics.get(coal_item_code, {}) if isinstance(beihai_metrics, dict) else {}
+                xianghai_bucket = xianghai_metrics.get(coal_item_code, {}) if isinstance(xianghai_metrics, dict) else {}
+                for phase_name, frame_key in coal_phase_frames:
+                    orig_bucket = coal_section.get(phase_name)
+                    group_val = orig_bucket.get("集团汇总") if isinstance(orig_bucket, dict) else None
+                    coal_section[phase_name] = {
+                        "集团汇总": group_val,
+                        "北海热电厂": _decimal_to_float(beihai_bucket.get(frame_key)),
+                        "香海热电厂": _decimal_to_float(xianghai_bucket.get(frame_key)),
+                    }
 
         if _should_run("6"):
             _tick("正在获取：投诉量数据...")

@@ -1,5 +1,22 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-22 看板「标煤消耗量对比」在不含北部三家单位模式下改为展示集团汇总 / 北海热电厂 / 香海热电厂 (`dashboard_expression.py`, `DashBoard.vue`)
+- **缘由**：不含北部三家单位模式下，集团汇总与主城区数值重合且庄河环海不烧煤；需让柱形图、明细表及计划进度卡片统一展示「集团汇总 / 北海热电厂 / 香海热电厂」三个口径。
+- **改动点**：
+  - `backend/services/dashboard_expression.py`：在 `5.标煤耗量` 计算完成后，若 `policy.should_hide_north_three(coal_push_dt)` 为真，从 `sum_basic_data` 读取 `BeiHai` / `XiangHai` 的 `consumption_std_coal` 六个时间桶，将 `coal_section` 各桶重构为有序 `{"集团汇总", "北海热电厂", "香海热电厂"}`（不影响「含北部三家单位」模式）。
+  - `frontend/src/projects/daily_report_25_26/pages/DashBoard.vue`：`coalStdSeries` 在 `isExcludeScope` 且存在北海/香海时严格锁定顺序为 `['集团汇总', '北海热电厂', '香海热电厂']`；顶部 `MonthlyCoalProgressCard.vue` 复用既有 `comparisonRows` 与别名映射自动同步显示对应 3 张完成率卡片。
+- **验证**：`pytest backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py -q` **9 passed**；`evaluate_dashboard('2026-12-20')` 实测 `exclude` 输出 `['集团汇总', '北海热电厂', '香海热电厂']`、`include` 保持原 6 项；`npm --prefix frontend run build` → **1124 modules transformed，built in 19.94s**（0 错误）。
+
+## 2026-12-22 优化「讲话记录」会议多选、默认折叠及手机窄屏体验 (`speech_service.py`, `router.py`, `api.js`, `LeaderSpeechesView.vue`)
+- **缘由**：提升多场会议对比检索与手机外出调研速查体验。
+- **改动点**：
+  - 后端 `speech_service.py` / `router.py` 与前端 `api.js`：新增 `session_ids`（逗号分隔多选会议 ID，`ANY(%s)` 查询，保留 `session_id` 向后兼容）。
+  - `LeaderSpeechesView.vue`：
+    - 将会议单选下拉升级为支持「全选 / 全部」的复选下拉面板；
+    - 默认「全部会议」无筛选浏览态仅展开最上方最新一场会议、其余折叠；点击会议标题行直接展开/折叠（不单独设按钮；`📄 会议纪要` 加 `@click.stop`），有任意筛选条件时自动全部展开；
+    - 手机窄屏（`<= 640px`）默认折叠次要筛选（常驻搜索框与带角标的「筛选」按钮）、主题/单位标签改为横向单行滑动、放大卡片操作按钮触控热区、纪要/编辑弹窗改为底部抽屉风格并适配安全区 `env(safe-area-inset-bottom)`。
+- **验证**：`phoenix_db` 实测 `session_ids=[1,3]` → 36 条、`[2]` → 20 条、`all` → 56 条；单测 **6 passed**；ESLint **0 错误 0 警告**；`npm --prefix frontend run build` 通过。
+
 ## 2026-12-22 排座助手增加「默认实景回字布局」公共模板保护与私有布局按账号隔离 (`profile_store.py`, `router.py`, `MeetingSeatingEntryView.vue`)
 - **缘由**：公共模板「默认实景回字布局」需供所有授权账号使用并允许 `Global_admin` 直接修改保存，但不可重名/重命名/删除；其他布局仅限原保存账号（`saved_by`）可见与管理。
 - **改动点**：

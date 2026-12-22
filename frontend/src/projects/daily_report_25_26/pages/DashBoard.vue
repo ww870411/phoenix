@@ -3516,9 +3516,13 @@ const coalStdSeries = computed(() => {
       peer: coalStdFallbackPeer,
     }
   }
-  const current = categories.map((org) => roundOrNull(currentEntries?.[org], 2) ?? 0)
-  const peer = categories.map((org) => roundOrNull(peerEntries?.[org], 2) ?? 0)
-  return { categories, current, peer }
+  const orderedCategories =
+    isExcludeScope.value && (seen.has('北海热电厂') || seen.has('香海热电厂'))
+      ? ['集团汇总', '北海热电厂', '香海热电厂'].filter((org) => seen.has(org))
+      : categories
+  const current = orderedCategories.map((org) => roundOrNull(currentEntries?.[org], 2) ?? 0)
+  const peer = orderedCategories.map((org) => roundOrNull(peerEntries?.[org], 2) ?? 0)
+  return { categories: orderedCategories, current, peer }
 })
 const coalStdColumns = computed(() => {
   const phase = selectedCoalStdPhase.value

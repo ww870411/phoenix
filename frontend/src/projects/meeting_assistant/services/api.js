@@ -44,7 +44,11 @@ export function fetchSpeechMeta() {
 export function fetchSpeechEntries(params = {}) {
   const qs = new URLSearchParams()
   if (params.only_golden) qs.set('only_golden', 'true')
-  if (params.session_id) qs.set('session_id', String(params.session_id))
+  if (Array.isArray(params.session_ids) && params.session_ids.length) {
+    qs.set('session_ids', params.session_ids.join(','))
+  } else if (params.session_id) {
+    qs.set('session_id', String(params.session_id))
+  }
   if (params.speaker) qs.set('speaker', params.speaker)
   if (params.topic) qs.set('topic', params.topic)
   if (params.unit) qs.set('unit', params.unit)
