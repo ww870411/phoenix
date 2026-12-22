@@ -172,6 +172,23 @@ class DispatchOperationTests(unittest.TestCase):
         self.assertNotIn('event_date', invalid[0])
         self.assertTrue(invalid[0]['parse_warnings'])
 
+    def test_routine_normal_summary_does_not_default_to_beihai(self):
+        # 无显式单位抬头且无时刻的全网“运行正常”汇总句，不应归入默认“北海电厂”
+        items = self.imported(['', '热源厂、高温水网及蒸汽管网运行正常。'], day='2026-03-17')
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]['responsible_org'], '')
+        self.assertTrue(items[0]['source_group'].startswith('routine:'))
+
+        # 显式出现单位抬头时，保留原单位归属
+        explicit_items = self.imported(['', '北海电厂：'], ['', '热源厂、高温水网及蒸汽管网运行正常。'], day='2026-03-17')
+        self.assertEqual(len(explicit_items), 1)
+        self.assertEqual(explicit_items[0]['responsible_org'], '北海电厂')
+
+        # 历史无抬头的实际设备操作仍保留默认“北海电厂”兼容行为
+        op_items = self.imported(['08:30', '#1汽炉点火。'], day='2026-03-17')
+        self.assertEqual(len(op_items), 1)
+        self.assertEqual(op_items[0]['responsible_org'], '北海电厂')
+
 
 if __name__ == '__main__':
     unittest.main()

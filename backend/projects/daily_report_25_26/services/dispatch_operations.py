@@ -18,6 +18,16 @@ TICKET_RANGE = re.compile(
     rf'工期\s*[:：]?\s*(?P<period>(?P<day>{TICKET_DATE})[.\s]*(?P<start>\d{{1,2}}:\d{{2}})'
     rf'\s*(?:[~～至到]|--?)\s*(?:{TICKET_DATE}[.\s]*)?\d{{1,2}}:\d{{2}})'
 )
+ROUTINE_NORMAL_SUMMARY = re.compile(
+    r'^(?:(?:各)?(?:热源厂|高温水网|低温水网|蒸汽管网|蒸汽网|管网|系统|设备)'
+    r'(?:[、，,及和与\s]*(?:热源厂|高温水网|低温水网|蒸汽管网|蒸汽网|管网|系统|设备))*)'
+    r'\s*(?:运行正常|正常运行|无异常)[。.]?$'
+)
+
+
+def is_routine_normal_summary(text):
+    """判定是否为不归属具体单位的全网例行运行正常汇总描述。"""
+    return bool(ROUTINE_NORMAL_SUMMARY.fullmatch(str(text or '').strip()))
 
 
 def ticket_continuation(previous, clock, body):

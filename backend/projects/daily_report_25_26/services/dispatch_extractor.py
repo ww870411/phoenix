@@ -14,7 +14,12 @@ import re
 import json
 import logging
 from .dispatch_reconciliation import reconcile_report
-from .dispatch_operations import split_timed_clauses, ticket_continuation, ticket_events
+from .dispatch_operations import (
+    is_routine_normal_summary,
+    split_timed_clauses,
+    ticket_continuation,
+    ticket_events,
+)
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime
 
@@ -1152,6 +1157,8 @@ class UnifiedDispatchExtractor:
         table = self.table_event_logs
         events = []
         current_org = "北海电厂"
+        # 区分显式组织抬头与默认初始主体，避免全网例行“运行正常”误归入北海电厂
+        has_explicit_org = False
 
         # 1. 表格行智能预处理与跨行碎片向上缝合
         normalized_rows = []
@@ -1187,11 +1194,13 @@ class UnifiedDispatchExtractor:
         for source_index, (time_str, desc, org) in enumerate(normalized_rows):
             if org:
                 current_org = org
+                has_explicit_org = True
                 continue
 
             for std_name, aliases in self.KNOWN_ORGS:
                 if any(desc.startswith(a + ":") or desc.startswith(a + "：") for a in aliases):
                     current_org = std_name
+                    has_explicit_org = True
                     desc = re.sub(r"^[^:：]+[:：]\s*", "", desc)
                     break
 
@@ -1287,12 +1296,22 @@ class UnifiedDispatchExtractor:
                 elif "启动" in sub_d or "投运" in sub_d:
                     action = "启动投运"
 
+                # 无显式单位抬头、无时刻且属于全网运行正常汇总描述时，不沿用默认“北海电厂”主体
+                is_routine_normal = (
+                    not has_explicit_org
+                    and not sub_t
+                    and not is_ticket
+                    and is_routine_normal_summary(sub_d)
+                )
+                event_org = "" if is_routine_normal else current_org
+                source_group = f"routine:{source_index}" if is_routine_normal else f"{current_org}:{source_index}"
+
                 event = {
                     "source_description": desc,
                     "source_time": time_str,
-                    "source_group": f"{current_org}:{source_index}",
+                    "source_group": source_group,
                     "time": sub_t,
-                    "responsible_org": current_org,
+                    "responsible_org": event_org,
                     "is_ticket": is_ticket,
                     "action": action,
                     "pipe_size": pipe_size,

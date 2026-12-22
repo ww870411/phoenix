@@ -780,26 +780,34 @@
                 <div
                   v-for="(ev, eIdx) in filteredEvents"
                   :key="eIdx"
-                  :class="['event-card', { 'is-ticket': ev.is_ticket }]"
+                  :class="['event-card', { 'is-ticket': ev.is_ticket, 'is-normal-summary': isRoutineNormalEvent(ev) }]"
                 >
-                  <div class="event-header">
-                    <div class="event-meta-left">
-                      <span v-if="ev.time" class="event-time">⏰ {{ ev.time_basis ? ev.time_basis + ' ' : '' }}{{ ev.event_date || currentReport.biz_date }} {{ ev.event_clock || ev.time }}</span>
-                      <span class="event-org">{{ ev.responsible_org }}</span>
-                      <span v-if="ev.is_ticket" class="badge-ticket">🔧 抢修类</span>
-                      <span v-else class="badge-op">🔧 运行操作</span>
-                      <span v-if="ev.pipe_size" class="badge-pipe">
-                        管径: {{ ev.pipe_size }}
+                  <template v-if="isRoutineNormalEvent(ev)">
+                    <div class="event-normal-summary">
+                      <span class="normal-summary-icon">✅</span>
+                      <span class="normal-summary-text">{{ ev.raw_description }}</span>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <div class="event-header">
+                      <div class="event-meta-left">
+                        <span v-if="ev.time" class="event-time">⏰ {{ ev.time_basis ? ev.time_basis + ' ' : '' }}{{ ev.event_date || currentReport.biz_date }} {{ ev.event_clock || ev.time }}</span>
+                        <span v-if="ev.responsible_org" class="event-org">{{ ev.responsible_org }}</span>
+                        <span v-if="ev.is_ticket" class="badge-ticket">🔧 抢修类</span>
+                        <span v-else class="badge-op">🔧 运行操作</span>
+                        <span v-if="ev.pipe_size" class="badge-pipe">
+                          管径: {{ ev.pipe_size }}
+                        </span>
+                      </div>
+                      <span v-if="ev.time_range" class="event-duration">
+                        工期：{{ ev.time_range }}
                       </span>
                     </div>
-                    <span v-if="ev.time_range" class="event-duration">
-                      工期：{{ ev.time_range }}
-                    </span>
-                  </div>
-                  <div class="event-content">
-                    <span :title="ev.source_description || ev.raw_description">{{ ev.raw_description }}</span>
-                    <small v-if="ev.subject_inferred" :title="ev.subject_inference_basis">（承接前文主体；原句：{{ ev.operation_fragment }}）</small>
-                  </div>
+                    <div class="event-content">
+                      <span :title="ev.source_description || ev.raw_description">{{ ev.raw_description }}</span>
+                      <small v-if="ev.subject_inferred" :title="ev.subject_inference_basis">（承接前文主体；原句：{{ ev.operation_fragment }}）</small>
+                    </div>
+                  </template>
                 </div>
               </div>
             </section>
@@ -1108,6 +1116,18 @@ const groupedFacilities = computed(() => {
     }
   })
 })
+
+const ROUTINE_NORMAL_SUMMARY_RE = /^(?:(?:各)?(?:热源厂|高温水网|低温水网|蒸汽管网|蒸汽网|管网|系统|设备)(?:[、，,及和与\s]*(?:热源厂|高温水网|低温水网|蒸汽管网|蒸汽网|管网|系统|设备))*)\s*(?:运行正常|正常运行|无异常)[。.]?$/
+
+/**
+ * 判断事件是否为无主体、无时刻的全网“运行正常”汇总描述，避免显示误导性的主体或操作标签。
+ */
+function isRoutineNormalEvent(ev) {
+  if (!ev || ev.is_ticket || ev.responsible_org || String(ev.time || '').trim()) {
+    return false
+  }
+  return ROUTINE_NORMAL_SUMMARY_RE.test(String(ev.raw_description || '').trim())
+}
 
 const availableEventOrgs = computed(() => {
   if (!currentReport.value || !Array.isArray(currentReport.value.operations_and_tickets)) return []
@@ -2410,6 +2430,23 @@ function formatTemp(minT, maxT) {
 .event-card.is-ticket {
   border-left-color: #ea580c;
   background: #fff7ed;
+}
+.event-card.is-normal-summary {
+  border-left-color: #16a34a;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+.event-normal-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+  color: #166534;
+  font-weight: 500;
+}
+.normal-summary-icon {
+  font-size: 1rem;
+  line-height: 1;
 }
 .event-header {
   display: flex;

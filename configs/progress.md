@@ -1,5 +1,18 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-22 修复全网“运行正常”调度汇总记录误归入“北海电厂”问题 (`dispatch_operations.py`, `dispatch_extractor.py`, `DispatchInfoView.vue`, `dispatch_normal_summary_org_fix.sql`)
+- **缘由**：调度日报中无具体事件、无组织抬头的全网例行汇总句（如“热源厂、高温水网及蒸汽网运行正常”）在提取时因 `current_org` 默认初始化为 `"北海电厂"` 而被错误写入 `responsible_org = "北海电厂"`；调度信息页直接渲染该标签，导致用户误以为全网正常属于“北海电厂”。
+- **改动点**：
+  - `backend/projects/daily_report_25_26/services/dispatch_operations.py`：新增 `ROUTINE_NORMAL_SUMMARY` 正则与 `is_routine_normal_summary()` 判定函数。
+  - `backend/projects/daily_report_25_26/services/dispatch_extractor.py`：在 `extract_operations_and_tickets()` 中增加 `has_explicit_org` 追踪；仅当无显式单位抬头、无时刻、非工作票且匹配 `is_routine_normal_summary()` 时将 `responsible_org` 置空 `""`、`source_group` 标记为 `routine:<index>`；显式单位抬头与历史无抬头实际操作保持兼容。
+  - `backend/projects/daily_report_25_26/tests/test_dispatch_operations.py`：新增 `test_routine_normal_summary_does_not_default_to_beihai` 回归用例。
+  - `backend/sql/dispatch_normal_summary_org_fix.sql` & `dispatch_normal_summary_org_fix_rollback.sql`：新增幂等存量清理与精确回滚 SQL（兼容部分历史行 `log_items_json` 为 JSON 对象），已对库内 32 条存量记录（`2025-11-12` 至 `2026-03-30`）完成修正。
+  - `frontend/src/projects/daily_report_25_26/pages/DispatchInfoView.vue`：为 `.event-org` 增加 `v-if="ev.responsible_org"` 防空白胶囊；新增 `isRoutineNormalEvent()` 与 `.event-card.is-normal-summary` 样式，将无主体无时刻的“运行正常”汇总句渲染为绿色简洁提示条（保留原文、隐藏误导性的主体与“运行操作”徽章）。
+- **验证**：
+  - `python -m unittest backend.projects.daily_report_25_26.tests.test_dispatch_operations backend.projects.daily_report_25_26.tests.test_dispatch_reconciliation`：**42 passed**。
+  - 数据库：预检命中 32 条 → 幂等复跑 0 条 → 事务内回滚演练恢复 32 条 → 正式提交后 `operations_and_tickets` 与 `log_items_json` 均确认 32 条为空主体 `""`。
+  - 前端：`eslint` 新增代码 0 错误（仅既有未改动的 `getDispatchDownloadJsonUrl` 未使用告警）；`npm --prefix frontend run build` 通过。
+
 ## 2026-12-21 R2 数据库备份拉取升级为 12 路并发 HTTP Range 分片下载 (`r2_backup.py`, `admin_console.py`, `test_r2_backup.py`)
 - **缘由**：原 `R2S3Client.download_file()` 采用单连接、单线程顺序 `GET` 拉取（块大小 `256 KB` 且高频锁回调），跨网/跨境连接 Cloudflare R2 时易受单条 TCP 拥塞窗口限制；且当前环境未安装 `h2` 无法走 HTTP/2 多路复用。
 - **改动点**：
