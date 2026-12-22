@@ -55,10 +55,16 @@ const auth = useAuthStore()
 
 const projectList = computed(() => {
   const list = Array.isArray(projects.value) ? projects.value : []
-  const filtered = list.filter((p) => p?.project_id !== 'meeting_seating' || auth.isGlobalAdmin)
-  const seatingCard = filtered.find((p) => p?.project_id === 'meeting_seating')
-  if (!seatingCard) return filtered
-  return [...filtered.filter((p) => p?.project_id !== 'meeting_seating'), seatingCard]
+  // 会议排座助手已迁入“会议助手”项目下，顶层列表仅对 Global_admin 展示“会议助手”
+  const filtered = list.filter((p) => {
+    const id = p?.project_id
+    if (id === 'meeting_seating') return false
+    if (id === 'meeting_assistant') return auth.isGlobalAdmin
+    return true
+  })
+  const assistantCard = filtered.find((p) => p?.project_id === 'meeting_assistant')
+  if (!assistantCard) return filtered
+  return [...filtered.filter((p) => p?.project_id !== 'meeting_assistant'), assistantCard]
 })
 const loading = computed(() => projectsLoading.value)
 const error = computed(() => (projectsError.value ? '无法加载项目列表，请稍后重试。' : ''))

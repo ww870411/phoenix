@@ -36,6 +36,10 @@ from backend.projects.meeting_seating.api.router import (
     public_router as meeting_seating_public_router,
     router as meeting_seating_router,
 )
+from backend.projects.meeting_assistant.api.router import (
+    public_router as meeting_assistant_public_router,
+    router as meeting_assistant_router,
+)
 
 
 PROJECT_ROUTER_REGISTRY: Dict[str, Dict[str, Optional[object]]] = {
@@ -70,5 +74,9 @@ PROJECT_ROUTER_REGISTRY: Dict[str, Dict[str, Optional[object]]] = {
     "meeting_seating": {
         "router": meeting_seating_router,
         "public_router": meeting_seating_public_router,
+    },
+    "meeting_assistant": {
+        "router": meeting_assistant_router,
+        "public_router": meeting_assistant_public_router,
     },
 }

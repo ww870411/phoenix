@@ -188,6 +188,8 @@ function getCurrentPageName() {
       history_query: '综合数据查询中心',
       analysis: '数据分析看板',
       approval: '数据审核',
+      leader_speeches: '讲话记录',
+      meeting_seating: '会议排座助手',
     }
     if (pageMap[pageKey]) return pageMap[pageKey]
     return pageKey
@@ -203,6 +205,7 @@ function getCurrentPageName() {
       monthly_data_show: '月度数据展示',
       insulation_pipe_supply_2026: '2026保温管供给大盘',
       page_showcase: '页面展示中心',
+      meeting_assistant: '会议助手',
       meeting_seating: '会议排座助手'
     }
     const name = projectMap[route.params.projectKey]

@@ -1,5 +1,66 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-22 排座助手增加「默认实景回字布局」公共模板保护与私有布局按账号隔离 (`profile_store.py`, `router.py`, `MeetingSeatingEntryView.vue`)
+- **缘由**：公共模板「默认实景回字布局」需供所有授权账号使用并允许 `Global_admin` 直接修改保存，但不可重名/重命名/删除；其他布局仅限原保存账号（`saved_by`）可见与管理。
+- **改动点**：
+  - `backend/projects/meeting_seating/services/profile_store.py`：定义 `PUBLIC_PROFILE_ID = "default_square_3x4"`、`PUBLIC_PROFILE_NAME = "默认实景回字布局"`、`PUBLIC_PROFILE_OWNER = "common"`；按 `viewer_username` 过滤可见列表并挑选默认激活项（杜绝跨账号泄露）；公共模板对所有可见账号开放、`Global_admin` 可直接修改保存且 `saved_by` 始终固定为 `"common"`；禁止新建/重命名为公共模板名、禁止重命名或删除公共模板、禁止读写删他人私有布局；输出 `is_public` 与 `can_edit`。
+  - `backend/projects/meeting_seating/api/router.py`：全部读写删切接口透传 `session.username`，将 `PermissionError` 映射为 HTTP `403`。
+  - `frontend/src/projects/meeting_seating/pages/MeetingSeatingEntryView.vue`：下拉项标注 `[公共]`；对公共模板禁用重命名/删除；前端新建/重命名拦截保留名。
+  - `backend/projects/meeting_seating/tests/test_meeting_seating_api.py`：新增 `test_public_template_and_per_user_isolation` 覆盖 `Global_admin` 修改公共模板与跨账号私有隔离。
+- **验证**：`pytest backend/projects/meeting_seating/tests/test_meeting_seating_api.py -v` **3 passed**；`phoenix_db` 实测 `ww870411` 可见 6 条、其他 `Global_admin` 账号仅见公共模板 `default_square_3x4`（`can_edit=True`）；ESLint **0 错误 0 警告**；`npm --prefix frontend run build` 通过。
+
+## 2026-12-22 「会议排座助手」布局存档迁入 `meeting.seating_profiles` 并记录保存账号名 `saved_by` (`meeting_schema.sql`, `profile_store.py`, `router.py`, `MeetingSeatingEntryView.vue`)
+- **缘由**：将会议助手旗下两个子模块数据统一归口到 PostgreSQL `meeting` schema，消除 JSON 绑定挂载的属主/权限痛点，并记录最后保存座位布局的账号名。
+- **改动点**：
+  - `backend/sql/meeting_schema.sql` & `meeting_schema_rollback.sql`：新增 `meeting.seating_profiles`（`id`, `name`, `layout JSONB`, `is_active` 部分唯一索引, `saved_by`, `created_at`, `updated_at`）。
+  - `backend/projects/meeting_seating/services/profile_store.py`：切换为 PostgreSQL 持久化（优先 `DATABASE_URL`、回退 `5432`）；空表首次访问时自动按「新路径 → 旧路径」顺序无损迁入历史 `seating_profiles.json`；新增 `saved_by` 参数并仅在新建/更新/重命名时写入（切换激活不覆盖）。
+  - `backend/projects/meeting_seating/api/router.py`：将 `session.username` 传入 `create_profile` / `update_profile` / `rename_profile`。
+  - `frontend/src/projects/meeting_seating/pages/MeetingSeatingEntryView.vue`：状态提示文案更新为数据库，并在已保存时展示最后保存账号名 `saved_by`。
+  - `backend_data/shared/项目列表.json`：两处排座助手 `数据源` 更新为 `meeting.seating_profiles`。
+  - `backend/projects/meeting_seating/tests/test_meeting_seating_api.py`：改用内存 Fake DB 覆盖 CRUD、`saved_by` 写入与保留、以及 `Global_admin` 鉴权。
+- **验证**：`phoenix_db` 已成功建表并自动无损迁入 **6 个历史排座存档**（含激活方案「第七次周生产调度会」61 席 / 已排 24）；`pytest` **2 passed**；`eslint` **0 错误 0 警告**；`npm --prefix frontend run build` 通过。
+
+## 2026-12-22 归口 `backend_data/projects/meeting/` 数据目录结构 (`profile_store.py`, `项目列表.json`, `AGENTS.md`)
+- **缘由**：让数据目录与顶级项目「会议助手」层级保持一致。
+- **改动点**：
+  - 将 `backend_data/projects/meeting_seating/` 迁入 `backend_data/projects/meeting/meeting_seating/`（保留 `config/seating_profiles.json` 原存档）。
+  - 新建子目录 `backend_data/projects/meeting/leader_speeches/` 并移入规范文档 `meeting_assistant_spec.md`。
+  - 同步更新 `backend/projects/meeting_seating/services/profile_store.py`（`DATA_SUBPATH = "meeting/meeting_seating"`）、`backend_data/shared/项目列表.json` 两处 `数据源` 及 `backend/projects/meeting_assistant/AGENTS.md` 链接。
+- **验证**：`phoenix_backend` 容器实测 `resolve_profiles_config_path()` 指向 `/app/data/projects/meeting/meeting_seating/config/seating_profiles.json` 且存档读取正常；`pytest backend/projects/meeting_seating/tests/test_meeting_seating_api.py` 通过。
+
+## 2026-12-22 「讲话记录」挂载三份会议纪要全文（方案二）并上线阅读器弹窗 (`speech_service.py`, `router.py`, `api.js`, `LeaderSpeechesView.vue`)
+- **缘由**：用户希望将三份 `.docx` 会议纪要/调研整理稿以纯文本形式挂在对应会议下，并对格式不同的 `12.22` 调研稿做规整排版。
+- **改动点**：
+  - 将 `12.14 第六次周生产调度会会议记录.docx`（16,738 字）、`12.21 第七次周生产调度会会议记录.docx`（16,909 字）与规整后的 `12.22 能源工程公司调研录音整理稿_20261222.docx`（5,248 字，按 `## 一、…` + `王总（带队领导）〔MM:SS〕：…` / `现场人员〔MM:SS〕：…` / 纯说明行 `〔MM:SS〕［…］` 统一格式）写入 `phoenix_db` 的 `meeting.speech_sessions.raw_markdown`。
+  - `backend/projects/meeting_assistant/services/speech_service.py`：修复 `ensure_meeting_schema()` 并发竞态（加 `threading.Lock()` 与 `to_regclass` 预检）；`get_meta()` 返回 `has_doc` / `doc_length`；新增 `get_session_doc()`。
+  - `backend/projects/meeting_assistant/api/router.py`：新增 `GET /speeches/sessions/{session_id}/doc`（严格校验 `Global_admin`）。
+  - `frontend/src/projects/meeting_assistant/services/api.js` & `pages/LeaderSpeechesView.vue`：增加桌面端固定头部 + 独立滚动条（会议标题吸顶）以及「📄 会议纪要」弹窗阅读器（安全纯模板渲染标题/引用/发言人、纪要内关键词搜索高亮与上下跳转、复制全文、在线编辑保存）。
+- **验证**：`phoenix_db` 3 场会议 `has_doc=True`、OpenAPI `/doc` 路由就位；单测 **6 passed**；ESLint **0 错误 0 警告**；`npm --prefix frontend run build` 验证通过。
+
+## 2026-12-22 新增「会议助手 (`meeting_assistant`)」模块、「讲话记录」语录库及独立 `meeting` Schema，并迁入「会议排座助手」
+- **缘由**：用户需要一个仅限 `Global_admin` 的私有会议助手空间，用于调研前速查领导讲话原话、金句及标签；并将现有「会议排座助手」归并到「会议助手」下统一管理。
+- **改动点**：
+  - **数据库（独立 schema `meeting`）**：
+    - `backend/sql/meeting_schema.sql`：新建 `meeting.speech_sessions`（会议主表）与 `meeting.speech_entries`（语录条目表，含 `is_golden`/`golden_line`、`topics`/`units` 数组 GIN 索引及金句部分索引）。
+    - `backend/sql/meeting_schema_rollback.sql`：配套回滚脚本。
+    - `backend/sql/meeting_seed_20261222.sql`：将 `configs/语录文件.md` 全部 3 场会议、56 条原话与 16 条精选金句幂等入库（7 类精炼主题短标签：`供热运行`、`作风管理`、`考核制度`、`稽查廉洁`、`降本算账`、`战略市场`、`企业文化`；动态单位简称标签）。
+  - **后端（`backend/projects/meeting_assistant/`）**：
+    - 新增 `services/speech_service.py`（连接自适应、幂等建表、组合查询含 `only_golden`、会议与条目 CRUD、JSON 批量导入防重/覆盖）与 `api/router.py`（全部接口严格校验 `Global_admin`）。
+    - `backend/api/v1/project_router_registry.py`：注册 `meeting_assistant`（保留 `meeting_seating` 接口与存档文件零破坏）。
+    - `backend/projects/meeting_assistant/tests/test_meeting_assistant_api.py`：新增权限与规范化单测。
+  - **前端与入口迁移**：
+    - `backend_data/shared/项目列表.json`：新增 `meeting_assistant`（`availability: ["Global_admin"]`），下挂 `leader_speeches`（「讲话记录」）与 `meeting_seating`（「会议排座助手」）。
+    - `backend_data/shared/auth/permissions/meeting_assistant.json`：补齐 `Global_admin` 专属项目权限矩阵（`page_access: ["leader_speeches", "meeting_seating"]`），并重启 `phoenix_backend` 容器使新路由与权限生效。
+    - `frontend/src/pages/ProjectSelectView.vue`：顶层仅对 `Global_admin` 展示 `meeting_assistant` 并隐藏独立的 `meeting_seating` 顶层卡片。
+    - `frontend/src/router/index.js`：新增 `/projects/meeting_assistant/pages/leader_speeches` 与 `/projects/meeting_assistant/pages/meeting_seating` 并加强 `Global_admin` 路由守卫（保留 `/projects/meeting_seating` 兼容访问）。
+    - `frontend/src/projects/daily_report_25_26/pages/PageSelectView.vue`：支持 `meeting_assistant` 子页跳转并豁免日报审批进度卡。
+    - `frontend/src/projects/daily_report_25_26/composables/useProjects.js`、`components/AppHeader.vue`、`meeting_seating/pages/MeetingSeatingEntryView.vue`：同步项目名与面包屑。
+    - 新增 `frontend/src/projects/meeting_assistant/services/api.js` 与 `pages/LeaderSpeechesView.vue`（桌面/手机自适应；「全部语录」与「★ 金句速览」双 Tab；主题/单位/发言人/会议/全文搜索；一键切金句、增删改、复制、JSON 批量导入及 AI 提取提示词）。
+- **验证**：
+  - 后端单测：`python -m unittest backend.projects.meeting_assistant.tests.test_meeting_assistant_api backend.projects.meeting_seating.tests.test_meeting_seating_api -v` → **6 passed**。
+  - 数据库与路由：已建 `meeting` schema 并幂等导入 **3 场会议、56 条语录、16 条金句**；实测 `only_golden`、标签组合与关键词（`125万`/`9月20日`/`破窗`）检索准确。
+  - 前端：`npx eslint` 新建与修改 4 个核心文件 0 错误 0 警告；`npm --prefix frontend run build` → **1124 modules transformed，built in 34.18s**（0 错误）。
+
 ## 2026-12-22 修复全网“运行正常”调度汇总记录误归入“北海电厂”问题 (`dispatch_operations.py`, `dispatch_extractor.py`, `DispatchInfoView.vue`, `dispatch_normal_summary_org_fix.sql`)
 - **缘由**：调度日报中无具体事件、无组织抬头的全网例行汇总句（如“热源厂、高温水网及蒸汽网运行正常”）在提取时因 `current_org` 默认初始化为 `"北海电厂"` 而被错误写入 `responsible_org = "北海电厂"`；调度信息页直接渲染该标签，导致用户误以为全网正常属于“北海电厂”。
 - **改动点**：

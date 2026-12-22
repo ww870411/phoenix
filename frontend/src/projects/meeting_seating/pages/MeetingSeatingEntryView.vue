@@ -51,7 +51,7 @@
               @change="onSwitchProfile($event.target.value, $event.target)"
             >
               <option v-for="p in profiles" :key="p.id" :value="p.id">
-                {{ p.name }}（{{ p.summary?.assigned_seats ?? 0 }}/{{ p.summary?.total_seats ?? 0 }}席）
+                {{ p.name }}{{ p.is_public ? ' [公共]' : '' }}（{{ p.summary?.assigned_seats ?? 0 }}/{{ p.summary?.total_seats ?? 0 }}席）
               </option>
             </select>
           </div>
@@ -66,18 +66,25 @@
               <span>自动保存</span>
             </label>
             <button type="button" class="btn sm primary" :disabled="profileBusy || !activeProfileId" @click="saveCurrentProfile(true)">
-              {{ saveState === 'dirty' ? '保存存档 *' : '保存存档' }}
+              {{ !canEditActiveProfile ? '另存为新存档' : saveState === 'dirty' ? '保存存档 *' : '保存存档' }}
             </button>
             <button type="button" class="btn sm" :disabled="profileBusy" @click="openProfileModal('create')">
               ＋新建存档
             </button>
-            <button type="button" class="btn sm" :disabled="profileBusy || !activeProfileId" @click="openProfileModal('rename')">
+            <button
+              type="button"
+              class="btn sm"
+              :disabled="profileBusy || !activeProfileId || isActivePublic || !canEditActiveProfile"
+              :title="isActivePublic ? '公共模板不可重命名' : ''"
+              @click="openProfileModal('rename')"
+            >
               重命名
             </button>
             <button
               type="button"
               class="btn sm danger-outline"
-              :disabled="profileBusy || profiles.length <= 1"
+              :disabled="profileBusy || profiles.length <= 1 || isActivePublic || !canEditActiveProfile"
+              :title="isActivePublic ? '公共模板不可删除' : ''"
               @click="handleDeleteProfile"
             >
               删除存档
@@ -672,6 +679,7 @@ const router = useRouter()
 
 const breadcrumbItems = [
   { label: '项目选择', to: '/projects' },
+  { label: '会议助手', to: '/projects/meeting_assistant/pages' },
   { label: '会议排座助手', to: null },
 ]
 
@@ -803,14 +811,26 @@ watch(
   { immediate: true },
 )
 
+const activeProfileMeta = computed(
+  () => profiles.value.find((p) => p.id === activeProfileId.value) || null,
+)
+const isActivePublic = computed(() => Boolean(activeProfileMeta.value?.is_public))
+const canEditActiveProfile = computed(() => activeProfileMeta.value?.can_edit !== false)
 const saveStateClass = computed(() => `state-${saveState.value}`)
 const saveStateText = computed(() => {
-  if (saveState.value === 'saving') return '正在写入配置文件…'
+  if (saveState.value === 'saving') return '正在保存到数据库…'
   if (saveState.value === 'dirty') {
+    if (isActivePublic.value && !canEditActiveProfile.value) {
+      return '基于公共模板编辑中（请另存为新存档）'
+    }
     return autoSaveEnabled.value ? '有未保存更改（即将自动保存…）' : '有未保存更改（未开启自动保存）'
   }
   if (saveState.value === 'error') return `保存失败：${saveError.value || '请重试'}`
-  return '已同步至配置文件'
+  if (isActivePublic.value) {
+    return canEditActiveProfile.value ? '公共模板（已同步至数据库）' : '公共模板（可另存为新存档）'
+  }
+  const saver = activeProfileMeta.value?.saved_by
+  return saver ? `已同步至数据库（${saver}）` : '已同步至数据库'
 })
 
 const sheetStyle = computed(() => {
@@ -901,7 +921,7 @@ function scheduleAutoSave() {
     clearTimeout(autoSaveTimer)
     autoSaveTimer = null
   }
-  if (!autoSaveEnabled.value) return
+  if (!autoSaveEnabled.value || !canEditActiveProfile.value) return
   autoSaveTimer = setTimeout(() => {
     saveCurrentProfile(false)
   }, 900)
@@ -909,10 +929,10 @@ function scheduleAutoSave() {
 
 function onToggleAutoSave() {
   if (autoSaveEnabled.value) {
-    if (saveState.value === 'dirty') {
+    if (saveState.value === 'dirty' && canEditActiveProfile.value) {
       saveCurrentProfile(false)
     }
-    noticeText.value = '已开启自动保存（停止操作约 0.9 秒将自动同步至配置文件）'
+    noticeText.value = '已开启自动保存（停止操作约 0.9 秒将自动同步至数据库）'
   } else {
     if (autoSaveTimer) {
       clearTimeout(autoSaveTimer)
@@ -974,6 +994,13 @@ async function loadProfiles() {
 
 async function saveCurrentProfile(showTip = false) {
   if (!activeProfileId.value) return
+  if (!canEditActiveProfile.value) {
+    if (showTip) {
+      noticeText.value = '公共模板不可直接覆盖，请另存为您的私有存档'
+      openProfileModal('create')
+    }
+    return
+  }
   if (autoSaveTimer) {
     clearTimeout(autoSaveTimer)
     autoSaveTimer = null
@@ -989,7 +1016,8 @@ async function saveCurrentProfile(showTip = false) {
     }
     saveState.value = 'saved'
     if (showTip) {
-      noticeText.value = '已保存当前布局至配置文件'
+      const saver = res?.profile?.saved_by
+      noticeText.value = saver ? `已保存当前布局至数据库（保存人：${saver}）` : '已保存当前布局至数据库'
     }
   } catch (err) {
     saveState.value = 'error'
@@ -1042,6 +1070,10 @@ async function submitProfileModal() {
   const name = profileModal.value.name.trim()
   if (!name) {
     noticeText.value = '请输入存档名称'
+    return
+  }
+  if (name === '默认实景回字布局') {
+    noticeText.value = '「默认实景回字布局」为公共模板名称，不可重复使用'
     return
   }
   profileBusy.value = true

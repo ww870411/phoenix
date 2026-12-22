@@ -1,21 +1,35 @@
 # -*- coding: utf-8 -*-
-"""会议排座助手配置文件存储服务（按边/排管理座位数量，支持多存档、隐藏桌椅与花盆位置调整）。"""
+"""会议排座助手数据库存储服务（表：meeting.seating_profiles）。
+
+按边/排管理座位数量，支持多存档、隐藏桌椅与花盆位置调整，并记录最后保存账号名 saved_by。
+首次访问时若数据库表为空且本地旧版 seating_profiles.json 存在，会自动幂等迁移历史存档。
+"""
 
 from __future__ import annotations
 
 import copy
 import json
+import os
 import threading
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import psycopg2
+from psycopg2.extras import Json, RealDictCursor
 
 from backend.services.project_data_paths import get_project_config_dir
 
 PROJECT_KEY = "meeting_seating"
+DATA_SUBPATH = "meeting/meeting_seating"
 CONFIG_FILENAME = "seating_profiles.json"
+PUBLIC_PROFILE_ID = "default_square_3x4"
+PUBLIC_PROFILE_NAME = "默认实景回字布局"
+PUBLIC_PROFILE_OWNER = "common"
 _STORE_LOCK = threading.RLock()
+_SCHEMA_SQL_PATH = Path(__file__).resolve().parents[3] / "sql" / "meeting_schema.sql"
+_SCHEMA_READY = False
 
 VALID_ZONES = ("front", "innerLeft", "innerRight", "innerRear", "left", "right", "rear")
 FIXED_ZONES = ("front", "innerLeft", "innerRight", "innerRear")
@@ -27,8 +41,8 @@ def _now_iso() -> str:
 
 
 def resolve_profiles_config_path() -> Path:
-    """返回会议排座配置文件绝对路径。"""
-    config_dir = get_project_config_dir(PROJECT_KEY)
+    """返回会议排座配置文件绝对路径（统一归口至 backend_data/projects/meeting/meeting_seating/config/）。"""
+    config_dir = get_project_config_dir(DATA_SUBPATH)
     config_dir.mkdir(parents=True, exist_ok=True)
     return (config_dir / CONFIG_FILENAME).resolve()
 
@@ -274,117 +288,285 @@ def _summarize_layout(layout: Dict[str, Any]) -> Dict[str, int]:
     }
 
 
-def _profile_meta(profile: Dict[str, Any]) -> Dict[str, Any]:
+def _is_public_profile(profile: Dict[str, Any]) -> bool:
+    """判定是否为全员共用的公共模板。"""
+    return str(profile.get("id") or "") == PUBLIC_PROFILE_ID
+
+
+def _is_visible_to(profile: Dict[str, Any], viewer: str) -> bool:
+    """公共模板对所有授权账号可见；其他布局仅对保存该布局的账号可见。"""
+    if _is_public_profile(profile):
+        return True
+    clean_viewer = str(viewer or "").strip()
+    if not clean_viewer:
+        return False
+    return str(profile.get("saved_by") or "").strip() == clean_viewer
+
+
+def _can_edit_profile(profile: Dict[str, Any], viewer: str, viewer_is_global_admin: bool = False) -> bool:
+    """公共模板允许 Global_admin 直接修改保存；私有布局仅原保存账号可修改。"""
+    if _is_public_profile(profile):
+        return bool(viewer_is_global_admin)
+    clean_viewer = str(viewer or "").strip()
+    owner = str(profile.get("saved_by") or "").strip()
+    if not clean_viewer:
+        return False
+    return bool(owner) and owner == clean_viewer
+
+
+def _profile_meta(profile: Dict[str, Any], viewer: str = "", viewer_is_global_admin: bool = False) -> Dict[str, Any]:
     layout = profile.get("layout") or {}
+    is_public = _is_public_profile(profile)
     return {
         "id": profile["id"],
         "name": profile["name"],
+        "saved_by": str(profile.get("saved_by") or ""),
+        "is_public": is_public,
+        "can_edit": _can_edit_profile(profile, viewer, viewer_is_global_admin) if viewer else True,
         "created_at": profile.get("created_at") or "",
         "updated_at": profile.get("updated_at") or "",
         "summary": _summarize_layout(layout),
     }
 
 
-def _default_store() -> Dict[str, Any]:
-    now = _now_iso()
-    default_id = "default_square_3x4"
+def _get_db_connection():
+    """获取 PostgreSQL 连接（优先 DATABASE_URL，回退 5432 业务库）。"""
+    urls: List[str] = []
+    env_url = os.getenv("DATABASE_URL")
+    if env_url:
+        urls.append(env_url)
+    urls.extend(
+        [
+            "postgresql://postgres:postgres@localhost:5432/phoenix",
+            "postgresql://postgres:postgres@127.0.0.1:5432/phoenix",
+        ]
+    )
+    last_err: Optional[Exception] = None
+    for url in urls:
+        try:
+            return psycopg2.connect(url, connect_timeout=3)
+        except Exception as exc:
+            last_err = exc
+    raise RuntimeError(f"无法连接 PostgreSQL 数据库，最后错误: {last_err}")
+
+
+def _serialize_timestamp(val: Any) -> str:
+    if isinstance(val, datetime):
+        return val.isoformat(timespec="seconds")
+    if isinstance(val, date):
+        return val.isoformat()
+    return str(val or "")
+
+
+def _parse_timestamp_or_now(val: Any) -> str:
+    raw = str(val or "").strip()
+    if raw:
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00")).isoformat()
+        except ValueError:
+            pass
+    return _now_iso()
+
+
+def _load_legacy_json_seed() -> Optional[Dict[str, Any]]:
+    """按新路径 -> 旧路径顺序读取历史 seating_profiles.json，用于首次空表自动迁移。"""
+    candidates = [
+        (get_project_config_dir(DATA_SUBPATH) / CONFIG_FILENAME).resolve(),
+        (get_project_config_dir(PROJECT_KEY) / CONFIG_FILENAME).resolve(),
+    ]
+    for path in candidates:
+        if not path.exists():
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        profiles = raw.get("profiles") if isinstance(raw, dict) else None
+        if not isinstance(profiles, list) or not profiles:
+            continue
+        normalized_profiles: List[Dict[str, Any]] = []
+        seen_ids = set()
+        for item in profiles:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("id") or uuid.uuid4().hex[:10]).strip()
+            if not pid or pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            normalized_profiles.append(
+                {
+                    "id": pid,
+                    "name": str(item.get("name") or "未命名方案").strip()[:60] or "未命名方案",
+                    "saved_by": str(item.get("saved_by") or "").strip(),
+                    "created_at": _parse_timestamp_or_now(item.get("created_at")),
+                    "updated_at": _parse_timestamp_or_now(item.get("updated_at")),
+                    "layout": _sanitize_layout(item.get("layout")),
+                }
+            )
+        if not normalized_profiles:
+            continue
+        active_id = str(raw.get("active_id") or "")
+        if active_id not in {p["id"] for p in normalized_profiles}:
+            active_id = normalized_profiles[0]["id"]
+        return {"active_id": active_id, "profiles": normalized_profiles}
+    return None
+
+
+def _row_to_profile(row: Dict[str, Any]) -> Dict[str, Any]:
     return {
-        "version": 1,
-        "active_id": default_id,
-        "profiles": [
-            {
-                "id": default_id,
-                "name": "默认排座存档",
-                "created_at": now,
-                "updated_at": now,
-                "layout": build_default_layout(),
-            }
-        ],
+        "id": str(row["id"]),
+        "name": str(row["name"]),
+        "saved_by": str(row.get("saved_by") or ""),
+        "created_at": _serialize_timestamp(row.get("created_at")),
+        "updated_at": _serialize_timestamp(row.get("updated_at")),
+        "layout": _sanitize_layout(row.get("layout")),
+        "is_active": bool(row.get("is_active", False)),
     }
 
 
-def _write_store(path: Path, store: Dict[str, Any]) -> None:
-    serialized = json.dumps(store, ensure_ascii=False, indent=2) + "\n"
-    temp_path = path.with_name(path.name + ".tmp")
-    temp_path.write_text(serialized, encoding="utf-8")
-    temp_path.replace(path)
+def _ensure_schema_and_seed(conn) -> None:
+    """线程安全地确保 meeting.seating_profiles 表存在；空表时优先从历史 JSON 迁移。"""
+    global _SCHEMA_READY
+    with conn.cursor() as cur:
+        if not _SCHEMA_READY:
+            cur.execute("SELECT to_regclass('meeting.seating_profiles');")
+            if cur.fetchone()[0] is None:
+                ddl = _SCHEMA_SQL_PATH.read_text(encoding="utf-8")
+                cur.execute(ddl)
+                conn.commit()
+            _SCHEMA_READY = True
 
+        cur.execute("SELECT COUNT(*) FROM meeting.seating_profiles;")
+        count = int(cur.fetchone()[0] or 0)
+        if count > 0:
+            return
 
-def _read_or_init_store() -> Dict[str, Any]:
-    path = resolve_profiles_config_path()
-    if not path.exists():
-        store = _default_store()
-        _write_store(path, store)
-        return store
-
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        store = _default_store()
-        _write_store(path, store)
-        return store
-
-    profiles = raw.get("profiles") if isinstance(raw, dict) else None
-    if not isinstance(profiles, list) or not profiles:
-        store = _default_store()
-        _write_store(path, store)
-        return store
-
-    normalized_profiles: List[Dict[str, Any]] = []
-    seen_ids = set()
-    for item in profiles:
-        if not isinstance(item, dict):
-            continue
-        pid = str(item.get("id") or uuid.uuid4().hex[:10]).strip()
-        if not pid or pid in seen_ids:
-            continue
-        seen_ids.add(pid)
-        normalized_profiles.append(
-            {
-                "id": pid,
-                "name": str(item.get("name") or "未命名方案").strip()[:60] or "未命名方案",
-                "created_at": str(item.get("created_at") or _now_iso()),
-                "updated_at": str(item.get("updated_at") or _now_iso()),
-                "layout": _sanitize_layout(item.get("layout")),
+        seed = _load_legacy_json_seed()
+        if seed is None:
+            now = _now_iso()
+            seed = {
+                "active_id": PUBLIC_PROFILE_ID,
+                "profiles": [
+                    {
+                        "id": PUBLIC_PROFILE_ID,
+                        "name": PUBLIC_PROFILE_NAME,
+                        "saved_by": PUBLIC_PROFILE_OWNER,
+                        "created_at": now,
+                        "updated_at": now,
+                        "layout": build_default_layout(),
+                    }
+                ],
             }
-        )
 
-    if not normalized_profiles:
-        store = _default_store()
-        _write_store(path, store)
-        return store
+        active_id = seed["active_id"]
+        for p in seed["profiles"]:
+            owner_val = PUBLIC_PROFILE_OWNER if _is_public_profile(p) else p.get("saved_by", "")
+            cur.execute(
+                """
+                INSERT INTO meeting.seating_profiles (id, name, layout, is_active, saved_by, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s::timestamptz, %s::timestamptz)
+                ON CONFLICT (id) DO NOTHING;
+                """,
+                (
+                    p["id"],
+                    p["name"],
+                    Json(p["layout"]),
+                    p["id"] == active_id,
+                    owner_val,
+                    p["created_at"],
+                    p["updated_at"],
+                ),
+            )
+    conn.commit()
 
-    active_id = str(raw.get("active_id") or "")
-    if active_id not in {p["id"] for p in normalized_profiles}:
-        active_id = normalized_profiles[0]["id"]
 
+def _fetch_all_profiles(cur) -> tuple[str, List[Dict[str, Any]]]:
+    cur.execute(
+        """
+        SELECT id, name, layout, is_active, saved_by, created_at, updated_at
+        FROM meeting.seating_profiles
+        ORDER BY created_at ASC, id ASC;
+        """
+    )
+    rows = [_row_to_profile(dict(r)) for r in cur.fetchall()]
+    active = next((p for p in rows if p.get("is_active")), rows[0] if rows else None)
+    active_id = active["id"] if active else ""
+    return active_id, rows
+
+
+def _public_profile(profile: Dict[str, Any], viewer: str = "", viewer_is_global_admin: bool = False) -> Dict[str, Any]:
     return {
-        "version": 1,
-        "active_id": active_id,
-        "profiles": normalized_profiles,
+        "id": profile["id"],
+        "name": profile["name"],
+        "saved_by": profile.get("saved_by", ""),
+        "is_public": _is_public_profile(profile),
+        "can_edit": _can_edit_profile(profile, viewer, viewer_is_global_admin) if viewer else True,
+        "created_at": profile.get("created_at", ""),
+        "updated_at": profile.get("updated_at", ""),
+        "layout": copy.deepcopy(profile["layout"]),
     }
 
 
-def list_profiles() -> Dict[str, Any]:
-    with _STORE_LOCK:
-        store = _read_or_init_store()
-        active_id = store["active_id"]
-        active_profile = next((p for p in store["profiles"] if p["id"] == active_id), store["profiles"][0])
-        return {
-            "config_path": str(resolve_profiles_config_path()),
-            "active_id": active_profile["id"],
-            "profiles": [_profile_meta(p) for p in store["profiles"]],
-            "active_profile": active_profile,
-        }
-
-
-def get_profile(profile_id: str) -> Optional[Dict[str, Any]]:
-    with _STORE_LOCK:
-        store = _read_or_init_store()
-        for profile in store["profiles"]:
-            if profile["id"] == profile_id:
-                return copy.deepcopy(profile)
+def _pick_visible_active(visible: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """严格从当前账号可见的布局中挑选默认激活存档，避免跨账号泄露。"""
+    if not visible:
         return None
+    flagged = next((p for p in visible if p.get("is_active")), None)
+    if flagged:
+        return flagged
+    private_rows = [p for p in visible if not _is_public_profile(p)]
+    if private_rows:
+        return max(private_rows, key=lambda p: (p.get("updated_at") or "", p.get("id") or ""))
+    return visible[0]
+
+
+def list_profiles(viewer_username: str = "", viewer_is_global_admin: bool = True) -> Dict[str, Any]:
+    clean_viewer = str(viewer_username or "").strip()
+    with _STORE_LOCK:
+        conn = _get_db_connection()
+        try:
+            _ensure_schema_and_seed(conn)
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                _, all_profiles = _fetch_all_profiles(cur)
+                visible = [p for p in all_profiles if _is_visible_to(p, clean_viewer)] if clean_viewer else all_profiles
+                if not visible:
+                    raise KeyError("暂无可用布局存档，请先确认公共模板「默认实景回字布局」存在")
+                active_profile = _pick_visible_active(visible)
+                assert active_profile is not None
+                return {
+                    "config_path": "meeting.seating_profiles",
+                    "active_id": active_profile["id"],
+                    "profiles": [_profile_meta(p, clean_viewer, viewer_is_global_admin) for p in visible],
+                    "active_profile": _public_profile(active_profile, clean_viewer, viewer_is_global_admin),
+                }
+        finally:
+            conn.close()
+
+
+def get_profile(profile_id: str, viewer_username: str = "", viewer_is_global_admin: bool = True) -> Optional[Dict[str, Any]]:
+    clean_viewer = str(viewer_username or "").strip()
+    with _STORE_LOCK:
+        conn = _get_db_connection()
+        try:
+            _ensure_schema_and_seed(conn)
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(
+                    """
+                    SELECT id, name, layout, is_active, saved_by, created_at, updated_at
+                    FROM meeting.seating_profiles
+                    WHERE id = %s;
+                    """,
+                    (profile_id,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                profile = _row_to_profile(dict(row))
+                if clean_viewer and not _is_visible_to(profile, clean_viewer):
+                    raise PermissionError("无权查看其他账号的布局存档")
+                return _public_profile(profile, clean_viewer, viewer_is_global_admin)
+        finally:
+            conn.close()
 
 
 def create_profile(
@@ -392,110 +574,244 @@ def create_profile(
     layout: Optional[Dict[str, Any]] = None,
     source_profile_id: Optional[str] = None,
     activate: bool = True,
+    saved_by: str = "",
 ) -> Dict[str, Any]:
     clean_name = str(name or "").strip()[:60]
     if not clean_name:
         raise ValueError("存档名称不能为空")
+    if clean_name == PUBLIC_PROFILE_NAME:
+        raise ValueError(f"「{PUBLIC_PROFILE_NAME}」为公共模板名称，不可重复使用")
+    clean_saved_by = str(saved_by or "").strip()[:80]
 
     with _STORE_LOCK:
-        store = _read_or_init_store()
-        base_layout: Optional[Dict[str, Any]] = None
-        if layout is not None:
-            base_layout = _sanitize_layout(layout)
-        elif source_profile_id:
-            source = next((p for p in store["profiles"] if p["id"] == source_profile_id), None)
-            if source is None:
-                raise KeyError("源存档不存在")
-            base_layout = copy.deepcopy(source["layout"])
-        else:
-            base_layout = build_default_layout()
+        conn = _get_db_connection()
+        try:
+            _ensure_schema_and_seed(conn)
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                if layout is not None:
+                    base_layout = _sanitize_layout(layout)
+                elif source_profile_id:
+                    cur.execute(
+                        "SELECT id, name, layout, is_active, saved_by, created_at, updated_at FROM meeting.seating_profiles WHERE id = %s;",
+                        (source_profile_id,),
+                    )
+                    src = cur.fetchone()
+                    if src is None:
+                        raise KeyError("源存档不存在")
+                    src_profile = _row_to_profile(dict(src))
+                    if clean_saved_by and not _is_visible_to(src_profile, clean_saved_by):
+                        raise PermissionError("无权复制其他账号的布局存档")
+                    base_layout = _sanitize_layout(src_profile["layout"])
+                else:
+                    base_layout = build_default_layout()
 
-        now = _now_iso()
-        new_id = f"p_{uuid.uuid4().hex[:10]}"
-        profile = {
-            "id": new_id,
-            "name": clean_name,
-            "created_at": now,
-            "updated_at": now,
-            "layout": base_layout,
-        }
-        store["profiles"].append(profile)
-        if activate:
-            store["active_id"] = new_id
-        _write_store(resolve_profiles_config_path(), store)
-        return {
-            "active_id": store["active_id"],
-            "profile": profile,
-            "profiles": [_profile_meta(p) for p in store["profiles"]],
-        }
+                if activate:
+                    cur.execute("UPDATE meeting.seating_profiles SET is_active = FALSE WHERE is_active = TRUE;")
+
+                new_id = f"p_{uuid.uuid4().hex[:10]}"
+                cur.execute(
+                    """
+                    INSERT INTO meeting.seating_profiles (id, name, layout, is_active, saved_by, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s, %s, NOW(), NOW())
+                    RETURNING id, name, layout, is_active, saved_by, created_at, updated_at;
+                    """,
+                    (new_id, clean_name, Json(base_layout), bool(activate), clean_saved_by),
+                )
+                created = _public_profile(_row_to_profile(dict(cur.fetchone())), clean_saved_by)
+                _, all_profiles = _fetch_all_profiles(cur)
+                visible = [p for p in all_profiles if _is_visible_to(p, clean_saved_by)] if clean_saved_by else all_profiles
+                active_profile = _pick_visible_active(visible)
+                active_id = created["id"] if activate else (active_profile["id"] if active_profile else created["id"])
+            conn.commit()
+            return {
+                "active_id": active_id,
+                "profile": created,
+                "profiles": [_profile_meta(p, clean_saved_by) for p in visible],
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
 
 def update_profile(
     profile_id: str,
     layout: Optional[Dict[str, Any]] = None,
     name: Optional[str] = None,
+    saved_by: str = "",
+    viewer_is_global_admin: bool = True,
 ) -> Dict[str, Any]:
+    clean_saved_by = str(saved_by or "").strip()[:80]
     with _STORE_LOCK:
-        store = _read_or_init_store()
-        target = next((p for p in store["profiles"] if p["id"] == profile_id), None)
-        if target is None:
-            raise KeyError("目标存档不存在")
+        conn = _get_db_connection()
+        try:
+            _ensure_schema_and_seed(conn)
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(
+                    """
+                    SELECT id, name, layout, is_active, saved_by, created_at, updated_at
+                    FROM meeting.seating_profiles
+                    WHERE id = %s;
+                    """,
+                    (profile_id,),
+                )
+                existing_row = cur.fetchone()
+                if existing_row is None:
+                    raise KeyError("目标存档不存在")
+                existing = _row_to_profile(dict(existing_row))
+                is_public = _is_public_profile(existing)
 
-        if name is not None:
-            clean_name = str(name).strip()[:60]
-            if not clean_name:
-                raise ValueError("存档名称不能为空")
-            target["name"] = clean_name
+                if clean_saved_by and not _is_visible_to(existing, clean_saved_by):
+                    raise PermissionError("无权修改其他账号的布局存档")
+                if is_public:
+                    if name is not None and str(name).strip()[:60] != PUBLIC_PROFILE_NAME:
+                        raise ValueError(f"公共模板「{PUBLIC_PROFILE_NAME}」不可重命名")
+                    if clean_saved_by and not _can_edit_profile(existing, clean_saved_by, viewer_is_global_admin):
+                        raise PermissionError(
+                            f"「{PUBLIC_PROFILE_NAME}」为公共模板，仅限 Global_admin 直接修改保存"
+                        )
+                elif name is not None:
+                    clean_name_check = str(name).strip()[:60]
+                    if not clean_name_check:
+                        raise ValueError("存档名称不能为空")
+                    if clean_name_check == PUBLIC_PROFILE_NAME:
+                        raise ValueError(f"「{PUBLIC_PROFILE_NAME}」为公共模板名称，不可重复使用")
 
-        if layout is not None:
-            target["layout"] = _sanitize_layout(layout)
+                sets = ["updated_at = NOW()"]
+                params: List[Any] = []
+                if name is not None:
+                    sets.append("name = %s")
+                    params.append(str(name).strip()[:60])
+                if layout is not None:
+                    sets.append("layout = %s")
+                    params.append(Json(_sanitize_layout(layout)))
+                if is_public:
+                    sets.append("saved_by = %s")
+                    params.append(PUBLIC_PROFILE_OWNER)
+                elif clean_saved_by:
+                    sets.append("saved_by = %s")
+                    params.append(clean_saved_by)
+                params.append(profile_id)
 
-        target["updated_at"] = _now_iso()
-        _write_store(resolve_profiles_config_path(), store)
-        return {
-            "active_id": store["active_id"],
-            "profile": target,
-            "profiles": [_profile_meta(p) for p in store["profiles"]],
-        }
+                cur.execute(
+                    f"""
+                    UPDATE meeting.seating_profiles
+                    SET {", ".join(sets)}
+                    WHERE id = %s
+                    RETURNING id, name, layout, is_active, saved_by, created_at, updated_at;
+                    """,
+                    params,
+                )
+                updated = _public_profile(_row_to_profile(dict(cur.fetchone())), clean_saved_by)
+                _, all_profiles = _fetch_all_profiles(cur)
+                visible = [p for p in all_profiles if _is_visible_to(p, clean_saved_by)] if clean_saved_by else all_profiles
+                active_profile = _pick_visible_active(visible)
+                active_id = active_profile["id"] if active_profile else updated["id"]
+            conn.commit()
+            return {
+                "active_id": active_id,
+                "profile": updated,
+                "profiles": [_profile_meta(p, clean_saved_by) for p in visible],
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
 
-def rename_profile(profile_id: str, name: str) -> Dict[str, Any]:
-    return update_profile(profile_id=profile_id, name=name)
+def rename_profile(profile_id: str, name: str, saved_by: str = "") -> Dict[str, Any]:
+    return update_profile(profile_id=profile_id, name=name, saved_by=saved_by)
 
 
-def activate_profile(profile_id: str) -> Dict[str, Any]:
+def activate_profile(profile_id: str, viewer_username: str = "") -> Dict[str, Any]:
+    clean_viewer = str(viewer_username or "").strip()
     with _STORE_LOCK:
-        store = _read_or_init_store()
-        target = next((p for p in store["profiles"] if p["id"] == profile_id), None)
-        if target is None:
-            raise KeyError("目标存档不存在")
-        store["active_id"] = profile_id
-        _write_store(resolve_profiles_config_path(), store)
-        return {
-            "active_id": store["active_id"],
-            "profile": target,
-            "profiles": [_profile_meta(p) for p in store["profiles"]],
-        }
+        conn = _get_db_connection()
+        try:
+            _ensure_schema_and_seed(conn)
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(
+                    """
+                    SELECT id, name, layout, is_active, saved_by, created_at, updated_at
+                    FROM meeting.seating_profiles
+                    WHERE id = %s;
+                    """,
+                    (profile_id,),
+                )
+                existing_row = cur.fetchone()
+                if existing_row is None:
+                    raise KeyError("目标存档不存在")
+                existing = _row_to_profile(dict(existing_row))
+                if clean_viewer and not _is_visible_to(existing, clean_viewer):
+                    raise PermissionError("无权切换到其他账号的布局存档")
+
+                cur.execute("UPDATE meeting.seating_profiles SET is_active = FALSE WHERE is_active = TRUE;")
+                cur.execute(
+                    """
+                    UPDATE meeting.seating_profiles
+                    SET is_active = TRUE
+                    WHERE id = %s
+                    RETURNING id, name, layout, is_active, saved_by, created_at, updated_at;
+                    """,
+                    (profile_id,),
+                )
+                target = _public_profile(_row_to_profile(dict(cur.fetchone())), clean_viewer)
+                _, all_profiles = _fetch_all_profiles(cur)
+                visible = [p for p in all_profiles if _is_visible_to(p, clean_viewer)] if clean_viewer else all_profiles
+            conn.commit()
+            return {
+                "active_id": target["id"],
+                "profile": target,
+                "profiles": [_profile_meta(p, clean_viewer) for p in visible],
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
 
-def delete_profile(profile_id: str) -> Dict[str, Any]:
+def delete_profile(profile_id: str, viewer_username: str = "") -> Dict[str, Any]:
+    clean_viewer = str(viewer_username or "").strip()
     with _STORE_LOCK:
-        store = _read_or_init_store()
-        if len(store["profiles"]) <= 1:
-            raise ValueError("至少保留一个布局存档")
-        next_profiles = [p for p in store["profiles"] if p["id"] != profile_id]
-        if len(next_profiles) == len(store["profiles"]):
-            raise KeyError("目标存档不存在")
-        store["profiles"] = next_profiles
-        if store["active_id"] == profile_id:
-            store["active_id"] = next_profiles[0]["id"]
-        _write_store(resolve_profiles_config_path(), store)
-        active_profile = next(
-            (p for p in store["profiles"] if p["id"] == store["active_id"]),
-            store["profiles"][0],
-        )
-        return {
-            "active_id": store["active_id"],
-            "active_profile": active_profile,
-            "profiles": [_profile_meta(p) for p in store["profiles"]],
-        }
+        conn = _get_db_connection()
+        try:
+            _ensure_schema_and_seed(conn)
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(
+                    "SELECT id, name, is_active, saved_by, created_at, updated_at FROM meeting.seating_profiles ORDER BY created_at ASC, id ASC;"
+                )
+                all_rows = cur.fetchall()
+                if len(all_rows) <= 1:
+                    raise ValueError("至少保留一个布局存档")
+                target = next((r for r in all_rows if r["id"] == profile_id), None)
+                if target is None:
+                    raise KeyError("目标存档不存在")
+                if _is_public_profile(target):
+                    raise ValueError(f"公共模板「{PUBLIC_PROFILE_NAME}」不可删除")
+                if clean_viewer and not _is_visible_to(target, clean_viewer):
+                    raise PermissionError("无权删除其他账号的布局存档")
+
+                cur.execute("DELETE FROM meeting.seating_profiles WHERE id = %s;", (profile_id,))
+                if target["is_active"]:
+                    fallback_id = next(
+                        (r["id"] for r in all_rows if r["id"] != profile_id and _is_visible_to(r, clean_viewer)),
+                        next(r["id"] for r in all_rows if r["id"] != profile_id),
+                    )
+                    cur.execute("UPDATE meeting.seating_profiles SET is_active = TRUE WHERE id = %s;", (fallback_id,))
+                _, all_profiles = _fetch_all_profiles(cur)
+                visible = [p for p in all_profiles if _is_visible_to(p, clean_viewer)] if clean_viewer else all_profiles
+                active_profile = _pick_visible_active(visible) or all_profiles[0]
+            conn.commit()
+            return {
+                "active_id": active_profile["id"],
+                "active_profile": _public_profile(active_profile, clean_viewer),
+                "profiles": [_profile_meta(p, clean_viewer) for p in visible],
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()

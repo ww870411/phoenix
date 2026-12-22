@@ -153,6 +153,16 @@ const routes = [
     meta: { title: '全局管理中心' },
   },
   {
+    path: '/projects/meeting_assistant/pages/leader_speeches',
+    component: () => import('../projects/meeting_assistant/pages/LeaderSpeechesView.vue'),
+    meta: { title: '讲话记录' },
+  },
+  {
+    path: '/projects/meeting_assistant/pages/meeting_seating',
+    component: () => import('../projects/meeting_seating/pages/MeetingSeatingEntryView.vue'),
+    meta: { title: '会议排座助手' },
+  },
+  {
     path: '/projects/:projectKey/pages/dispatch_info',
     component: () => import('../projects/daily_report_25_26/pages/DispatchInfoView.vue'),
     meta: { title: '调度信息' },
@@ -350,10 +360,19 @@ router.beforeEach(async (to) => {
     return true
   }
 
-  // 5.4 会议排座助手：严格仅限 Global_admin 访问
-  if (to.path === '/projects/meeting_seating' || to.path.startsWith('/projects/meeting_seating/')) {
+  // 5.4 会议助手与会议排座助手：严格仅限 Global_admin 访问
+  if (
+    to.path === '/projects/meeting_assistant' ||
+    to.path.startsWith('/projects/meeting_assistant/') ||
+    to.path === '/projects/meeting_seating' ||
+    to.path.startsWith('/projects/meeting_seating/')
+  ) {
     if (!auth.isGlobalAdmin) {
-      return makeForbiddenRedirect(to, 'meeting_seating', 'workspace')
+      const targetProject = to.path.startsWith('/projects/meeting_assistant')
+        ? 'meeting_assistant'
+        : 'meeting_seating'
+      const targetPage = to.path.split('/').pop() || 'workspace'
+      return makeForbiddenRedirect(to, targetProject, targetPage)
     }
     return true
   }

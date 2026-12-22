@@ -254,6 +254,24 @@
       }
     }
   },
+  "meeting_assistant": {
+    "availability": [
+      "Global_admin"
+    ],
+    "project_name": "会议助手",
+    "pages": {
+      "leader_speeches": {
+        "页面名称": "讲话记录",
+        "数据源": "meeting.speech_entries",
+        "页面描述": "领导讲话原话、金句速览、短标签检索与 JSON 批量导入"
+      },
+      "meeting_seating": {
+        "页面名称": "会议排座助手",
+        "数据源": "meeting.seating_profiles",
+        "页面描述": "交互式会场平面排座、桌椅自由编排、多方案存档与 A4 打印工作台"
+      }
+    }
+  },
   "meeting_seating": {
     "availability": [
       "Global_admin"
@@ -262,7 +280,7 @@
     "pages": {
       "workspace": {
         "页面名称": "会议排座工作台",
-        "数据源": "backend_data/projects/meeting_seating/config/seating_profiles.json",
+        "数据源": "meeting.seating_profiles",
         "页面描述": "交互式会场平面排座、桌椅自由编排、多方案存档与 A4 打印工作台"
       }
     }

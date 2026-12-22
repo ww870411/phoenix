@@ -55,13 +55,16 @@ class RenameProfileRequest(BaseModel):
 @router.get("/profiles", summary="获取所有会议排座布局存档及当前激活方案")
 def api_list_profiles(session: AuthSession = Depends(get_current_session)):
     _require_global_admin(session)
-    return {"ok": True, **list_profiles()}
+    return {"ok": True, **list_profiles(viewer_username=session.username)}
 
 
 @router.get("/profiles/{profile_id}", summary="读取指定会议排座布局存档")
 def api_get_profile(profile_id: str, session: AuthSession = Depends(get_current_session)):
     _require_global_admin(session)
-    profile = get_profile(profile_id)
+    try:
+        profile = get_profile(profile_id, viewer_username=session.username)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     if profile is None:
         raise HTTPException(status_code=404, detail="目标存档不存在")
     return {"ok": True, "profile": profile}
@@ -79,7 +82,10 @@ def api_create_profile(
             layout=payload.layout,
             source_profile_id=payload.source_profile_id,
             activate=payload.activate,
+            saved_by=session.username,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError as exc:
@@ -95,7 +101,14 @@ def api_update_profile(
 ):
     _require_global_admin(session)
     try:
-        result = update_profile(profile_id=profile_id, layout=payload.layout, name=payload.name)
+        result = update_profile(
+            profile_id=profile_id,
+            layout=payload.layout,
+            name=payload.name,
+            saved_by=session.username,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError as exc:
@@ -111,7 +124,9 @@ def api_rename_profile(
 ):
     _require_global_admin(session)
     try:
-        result = rename_profile(profile_id=profile_id, name=payload.name)
+        result = rename_profile(profile_id=profile_id, name=payload.name, saved_by=session.username)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError as exc:
@@ -123,7 +138,9 @@ def api_rename_profile(
 def api_activate_profile(profile_id: str, session: AuthSession = Depends(get_current_session)):
     _require_global_admin(session)
     try:
-        result = activate_profile(profile_id)
+        result = activate_profile(profile_id, viewer_username=session.username)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"ok": True, **result}
@@ -133,7 +150,9 @@ def api_activate_profile(profile_id: str, session: AuthSession = Depends(get_cur
 def api_delete_profile(profile_id: str, session: AuthSession = Depends(get_current_session)):
     _require_global_admin(session)
     try:
-        result = delete_profile(profile_id)
+        result = delete_profile(profile_id, viewer_username=session.username)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError as exc:
