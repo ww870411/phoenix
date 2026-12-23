@@ -1,5 +1,14 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-23 看板「煤炭库存」在不含北部三家单位模式下增加北海、香海预计可烧天数 (`dashboard_expression.py`, `DashBoard.vue`, `test_unit_scope_modes.py`)
+- **缘由**：仅在「不含」北部三家单位模式下，需在煤炭库存表尾部以纯文字展示北海热电厂、香海热电厂基于前 5 日（含业务 T 日）平均实际原煤耗量的预计可烧天数，区分厂内与厂内+港口两个口径，排除在途煤炭。
+- **改动点**：
+  - `backend/services/dashboard_expression.py`：在 `_fill_coal_inventory` 中新增 `COAL_BURN_DAYS_META_KEY = "预计可烧天数"` 及 `_compute_coal_burn_days` / `_round_half_up_int`；仅当 `policy.is_comparable` 时查询 `daily_basic_data` 中 `company IN ('BeiHai', 'XiangHai')`、`item = 'consumption_amount_raw_coal'` 在 `[T-4, T]` 内的日汇总（自动合并北海热电联产表与水炉表），按有效正消耗日（`> 0`）求均值；库存按 `厂内存煤` 与 `厂内存煤+港口存煤`（忽略 `在途煤炭`）计算，使用 `Decimal(..., ROUND_HALF_UP)` 四舍五入到整天，同时保留 1 位小数与口径明细供悬停提示。
+  - `frontend/src/projects/daily_report_25_26/pages/DashBoard.vue`：`coalStockSeries.metaKeys` 加入 `'预计可烧天数'` 防止误绘为堆叠柱；`Table` 组件支持 `text-hint` 纯文字悬停提示单元格；`coalStockColumns` / `coalStockTableData` 仅在 `isExcludeScope` 时尾部追加 `'预计可烧天数'` 列，北海/香海显示 `厂内x天/含港口x天`（若两者整天数相同则精简为 `厂内x天`；悬停展示窗口起止、有效天数、日均原煤耗量与精确小数），集团汇总与庄河环海显示 `-`；样式限定单行展示并允许窄屏横向滚动。
+  - `backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py`：新增 `test_coal_burn_days_in_exclude_mode_only`，覆盖北海双表合并、窗口边界、排除在途、`.5` 标准四舍五入、缺失/零值日过滤、仅 `comparable` 模式输出、无库存日返回 `None`。
+- **验证**：`python -m pytest backend/projects/daily_report_25_26/tests/test_unit_scope_modes.py -q` → **10 passed**；`npm --prefix frontend run build` → **1124 modules transformed，built in 30.67s**（0 错误）。
+- **风险与提示**：`7.煤炭库存明细` 参与按日缓存；已存在旧缓存的「不含」模式日期需在看板手动刷新/重算缓存后才能显示新字段（未刷新时前端优雅降级显示 `-`）。
+
 ## 2026-12-22 看板「标煤消耗量对比」在不含北部三家单位模式下改为展示集团汇总 / 北海热电厂 / 香海热电厂 (`dashboard_expression.py`, `DashBoard.vue`)
 - **缘由**：不含北部三家单位模式下，集团汇总与主城区数值重合且庄河环海不烧煤；需让柱形图、明细表及计划进度卡片统一展示「集团汇总 / 北海热电厂 / 香海热电厂」三个口径。
 - **改动点**：

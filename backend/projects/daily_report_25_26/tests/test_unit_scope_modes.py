@@ -638,3 +638,116 @@ def test_dashboard_sub_endpoints_forward_north_three_scope():
         resp_c = client.get('/dynamic_plan/coal_plan_comparison?biz_date=2026-12-17&company=Group&north_three_scope=comparable')
         assert resp_c.status_code == 200
         assert mock_comp.call_args.kwargs['north_three_scope'] == 'comparable'
+
+
+def test_coal_burn_days_in_exclude_mode_only():
+    """验证煤炭库存“预计可烧天数”仅在不含（comparable）模式下计算，并符合全部口径边界。"""
+    from datetime import datetime, timedelta
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from backend.db.database_daily_report_25_26 import Base, CoalInventoryData, DailyBasicData
+    from backend.services.dashboard_expression import _fill_coal_inventory
+
+    eng = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(eng, tables=[CoalInventoryData.__table__, DailyBasicData.__table__])
+    Session = sessionmaker(bind=eng)
+    target = date(2026, 12, 23)
+    now_dt = datetime(2026, 12, 23, 12, 0, 0)
+
+    def _new_section():
+        return {
+            "根指标": "煤炭库存明细",
+            "数据来源": "coal_inventory_data",
+            "查询结构": ["company_cn", "storage_type_cn"],
+            "集团汇总": {
+                "厂内存煤": "北海热电厂+香海热电厂+庄河环海",
+                "港口存煤": "北海热电厂+香海热电厂+庄河环海",
+                "在途煤炭": "北海热电厂+香海热电厂+庄河环海",
+            },
+            "北海热电厂": {"厂内存煤": "", "港口存煤": "", "在途煤炭": ""},
+            "香海热电厂": {"厂内存煤": "", "港口存煤": "", "在途煤炭": ""},
+            "庄河环海": {"厂内存煤": "", "港口存煤": "", "在途煤炭": ""},
+            "计量单位": "吨",
+        }
+
+    with Session() as sess:
+        # 北海库存：厂内 6500（烟煤4000+褐煤2500），港口 3000，在途 99999（必须排除）
+        # 香海库存：厂内 1000，港口 2000，在途 50000（必须排除）
+        sess.add_all([
+            CoalInventoryData(company="BeiHai", company_cn="北海热电厂", coal_type="bituminous", coal_type_cn="烟煤",
+                              storage_type="coal_at_plant", storage_type_cn="厂内存煤", value=4000, date=target, operation_time=now_dt),
+            CoalInventoryData(company="BeiHai", company_cn="北海热电厂", coal_type="lignite", coal_type_cn="褐煤",
+                              storage_type="coal_at_plant", storage_type_cn="厂内存煤", value=2500, date=target, operation_time=now_dt),
+            CoalInventoryData(company="BeiHai", company_cn="北海热电厂", coal_type="bituminous", coal_type_cn="烟煤",
+                              storage_type="coal_at_port", storage_type_cn="港口存煤", value=3000, date=target, operation_time=now_dt),
+            CoalInventoryData(company="BeiHai", company_cn="北海热电厂", coal_type="bituminous", coal_type_cn="烟煤",
+                              storage_type="coal_in_transit", storage_type_cn="在途煤炭", value=99999, date=target, operation_time=now_dt),
+            CoalInventoryData(company="XiangHai", company_cn="香海热电厂", coal_type="bituminous", coal_type_cn="烟煤",
+                              storage_type="coal_at_plant", storage_type_cn="厂内存煤", value=1000, date=target, operation_time=now_dt),
+            CoalInventoryData(company="XiangHai", company_cn="香海热电厂", coal_type="bituminous", coal_type_cn="烟煤",
+                              storage_type="coal_at_port", storage_type_cn="港口存煤", value=2000, date=target, operation_time=now_dt),
+            CoalInventoryData(company="XiangHai", company_cn="香海热电厂", coal_type="bituminous", coal_type_cn="烟煤",
+                              storage_type="coal_in_transit", storage_type_cn="在途煤炭", value=50000, date=target, operation_time=now_dt),
+        ])
+
+        # 北海原煤耗量：窗口 [12-19, 12-23] 内每天 热电联产表(800) + 水炉表(200) = 1000 吨/天
+        # 故意放入窗口外 12-18(5000) 和未来日 12-24(9000)，验证均不被纳入
+        for offset, co_gen, water in [(-5, 5000, 0), (-4, 800, 200), (-3, 800, 200), (-2, 800, 200), (-1, 800, 200), (0, 800, 200), (1, 9000, 0)]:
+            d = target + timedelta(days=offset)
+            sess.add(DailyBasicData(company="BeiHai", company_cn="北海热电厂", sheet_name="1.北海热电厂（热电联产）表",
+                                    item="consumption_amount_raw_coal", item_cn="原煤耗量", value=co_gen, date=d, operation_time=now_dt))
+            if water:
+                sess.add(DailyBasicData(company="BeiHai", company_cn="北海热电厂", sheet_name="2.北海热电厂（水炉）表",
+                                        item="consumption_amount_raw_coal", item_cn="原煤耗量", value=water, date=d, operation_time=now_dt))
+
+        # 香海原煤耗量：5 天内仅有 2 天 >0（400 和 600），1 天为 0，2 天缺报 -> 有效天数 2，日均 500
+        sess.add_all([
+            DailyBasicData(company="XiangHai", company_cn="香海热电厂", sheet_name="4.香海热电厂表",
+                           item="consumption_amount_raw_coal", item_cn="原煤耗量", value=400, date=date(2026, 12, 19), operation_time=now_dt),
+            DailyBasicData(company="XiangHai", company_cn="香海热电厂", sheet_name="4.香海热电厂表",
+                           item="consumption_amount_raw_coal", item_cn="原煤耗量", value=0, date=date(2026, 12, 21), operation_time=now_dt),
+            DailyBasicData(company="XiangHai", company_cn="香海热电厂", sheet_name="4.香海热电厂表",
+                           item="consumption_amount_raw_coal", item_cn="原煤耗量", value=600, date=date(2026, 12, 23), operation_time=now_dt),
+        ])
+        sess.commit()
+
+        # 1. 不含（comparable）模式：正常计算
+        sec_comp = _new_section()
+        _fill_coal_inventory(sess, sec_comp, target, scope_policy=_policy("comparable", "2026-12-16", "end_period"))
+        burn = sec_comp["预计可烧天数"]
+        assert burn["测算窗口天数"] == 5
+        assert burn["窗口起止"] == ["2026-12-19", "2026-12-23"]
+        assert burn["完整库存口径"] == "厂内+港口"
+        assert set(burn["单位明细"].keys()) == {"北海热电厂", "香海热电厂"}
+
+        bh = burn["单位明细"]["北海热电厂"]
+        assert bh["avg_daily_raw_coal"] == 1000.0
+        assert bh["valid_days"] == 5
+        # 6500/1000 = 6.5 -> ROUND_HALF_UP 为 7（验证非银行家舍入）
+        assert bh["plant_days"] == 7
+        assert bh["plant_days_exact"] == 6.5
+        # (6500+3000)/1000 = 9.5 -> ROUND_HALF_UP 为 10（不含在途 99999）
+        assert bh["with_port_days"] == 10
+        assert bh["with_port_days_exact"] == 9.5
+
+        xh = burn["单位明细"]["香海热电厂"]
+        assert xh["avg_daily_raw_coal"] == 500.0
+        assert xh["valid_days"] == 2
+        assert xh["plant_days"] == 2
+        assert xh["with_port_days"] == 6
+
+        # 2. 含（normal）模式与停报（stop_report）模式：不生成预计可烧天数
+        sec_norm = _new_section()
+        _fill_coal_inventory(sess, sec_norm, target, scope_policy=_policy("normal", None, "end_period"))
+        assert "预计可烧天数" not in sec_norm
+
+        sec_stop = _new_section()
+        _fill_coal_inventory(sess, sec_stop, target, scope_policy=_policy("stop_report", "2026-12-16", "end_period"))
+        assert "预计可烧天数" not in sec_stop
+
+        # 3. 无库存记录日：返回 None，不误算为 0 天
+        sec_empty = _new_section()
+        _fill_coal_inventory(sess, sec_empty, date(2026, 12, 22), scope_policy=_policy("comparable", "2026-12-16", "end_period"))
+        bh_empty = sec_empty["预计可烧天数"]["单位明细"]["北海热电厂"]
+        assert bh_empty["plant_days"] is None
+        assert bh_empty["with_port_days"] is None

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 import re
@@ -43,6 +44,12 @@ from backend.services.heating_metrics.unit_scope import (
 
 
 NORTH_THREE_DISPLAY_NAMES = {"金州热电", "北方热电", "金普热电", "金州", "北方", "金普", "金州热电厂", "北方热电厂", "金普热电厂"}
+COAL_BURN_DAYS_META_KEY = "预计可烧天数"
+COAL_BURN_DAYS_WINDOW = 5
+COAL_BURN_DAYS_TARGETS: Tuple[Tuple[str, str], ...] = (
+    ("北海热电厂", "BeiHai"),
+    ("香海热电厂", "XiangHai"),
+)
 
 
 def _strip_north_three_keys(mapping: Any) -> None:
@@ -933,18 +940,24 @@ def _fill_coal_inventory(
     rows = session.execute(stmt).all()
 
     inventory: Dict[str, Dict[str, float]] = {}
+    inventory_by_code: Dict[str, Dict[str, float]] = {}
     for company_code, company_cn, storage_type_cn, value in rows:
         company_key = str(company_cn or "").strip()
+        company_code_key = str(company_code or "").strip()
         storage_key = str(storage_type_cn or "").strip()
-        if not company_key or not storage_key or value is None:
+        if not storage_key or value is None:
             continue
         if mask_north_three and (
-            policy.is_north_three(company_code) or company_key in NORTH_THREE_DISPLAY_NAMES
+            policy.is_north_three(company_code_key) or company_key in NORTH_THREE_DISPLAY_NAMES
         ):
             continue
         value_float = _decimal_to_float(value)
-        storage_map = inventory.setdefault(company_key, {})
-        storage_map[storage_key] = storage_map.get(storage_key, 0.0) + value_float
+        if company_key:
+            storage_map = inventory.setdefault(company_key, {})
+            storage_map[storage_key] = storage_map.get(storage_key, 0.0) + value_float
+        if company_code_key:
+            code_storage_map = inventory_by_code.setdefault(company_code_key, {})
+            code_storage_map[storage_key] = code_storage_map.get(storage_key, 0.0) + value_float
 
     def resolve_value(company_cn: str, storage_type: str) -> float:
         return inventory.get(company_cn, {}).get(storage_type, 0.0)
@@ -952,7 +965,7 @@ def _fill_coal_inventory(
     for company_cn, storage_map in section.items():
         if not isinstance(storage_map, dict):
             continue
-        if company_cn in {"数据来源", "查询结构", "根指标", "计量单位"}:
+        if company_cn in {"数据来源", "查询结构", "根指标", "计量单位", COAL_BURN_DAYS_META_KEY}:
             continue
 
         for storage_type, expr in list(storage_map.items()):
@@ -968,6 +981,121 @@ def _fill_coal_inventory(
                     continue
                 total += resolve_value(company_name, storage_type)
             storage_map[storage_type] = total
+
+    # 仅在“不含”北部三家单位模式（comparable）下测算北海、香海两电厂预计可烧天数。
+    if policy.is_comparable:
+        section[COAL_BURN_DAYS_META_KEY] = _compute_coal_burn_days(
+            session,
+            target_date,
+            inventory_by_code,
+        )
+    else:
+        section.pop(COAL_BURN_DAYS_META_KEY, None)
+
+
+def _round_half_up_int(value: Decimal) -> int:
+    """按标准四舍五入（ROUND_HALF_UP）取整，避免银行家舍入导致的 .5 偏差。"""
+    return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _compute_coal_burn_days(
+    session,
+    target_date: date,
+    inventory_by_code: Dict[str, Dict[str, float]],
+) -> Dict[str, Any]:
+    """测算北海、香海两个电厂基于前 5 日（含业务 T 日）平均实际原煤耗量的预计可烧天数。
+
+    口径说明：
+    1. 原煤耗量按 company + item='consumption_amount_raw_coal' 按日 SUM，
+       自动合并北海热电厂热电联产表与水炉表的原煤耗量；
+    2. 窗口严格为 [target_date - 4 天, target_date]，不读取未来日期；
+    3. 仅统计有效正消耗日（daily_total > 0）求平均，避免漏报/停炉导致均值被稀释；
+    4. 库存不考虑“在途煤炭”，分别计算厂内存煤与厂内+港口存煤两个口径，四舍五入到整天。
+    """
+    window_start = target_date - timedelta(days=COAL_BURN_DAYS_WINDOW - 1)
+    target_codes = tuple(code for _, code in COAL_BURN_DAYS_TARGETS)
+
+    stmt = (
+        select(
+            DailyBasicData.company,
+            DailyBasicData.date,
+            func.sum(DailyBasicData.value).label("daily_raw_coal"),
+        )
+        .where(
+            DailyBasicData.company.in_(target_codes),
+            DailyBasicData.item == "consumption_amount_raw_coal",
+            DailyBasicData.date >= window_start,
+            DailyBasicData.date <= target_date,
+        )
+        .group_by(DailyBasicData.company, DailyBasicData.date)
+    )
+    rows = session.execute(stmt).all()
+
+    daily_consumption: Dict[str, List[Decimal]] = {code: [] for code in target_codes}
+    for company_code, _biz_date, daily_raw_coal in rows:
+        if company_code not in daily_consumption or daily_raw_coal is None:
+            continue
+        amount = Decimal(str(daily_raw_coal))
+        if amount > 0:
+            daily_consumption[company_code].append(amount)
+
+    details: Dict[str, Dict[str, Any]] = {}
+    for company_cn, company_code in COAL_BURN_DAYS_TARGETS:
+        valid_values = daily_consumption.get(company_code, [])
+        valid_days = len(valid_values)
+        avg_dec: Optional[Decimal] = (
+            sum(valid_values, Decimal("0")) / Decimal(valid_days) if valid_days > 0 else None
+        )
+
+        storage_map = inventory_by_code.get(company_code, {})
+        has_plant = "厂内存煤" in storage_map
+        has_port = "港口存煤" in storage_map
+        plant_stock_val = float(storage_map["厂内存煤"]) if has_plant else None
+        port_stock_val = float(storage_map["港口存煤"]) if has_port else None
+        with_port_stock_val: Optional[float] = (
+            (plant_stock_val or 0.0) + (port_stock_val or 0.0)
+            if (has_plant or has_port)
+            else None
+        )
+
+        plant_days: Optional[int] = None
+        with_port_days: Optional[int] = None
+        plant_days_exact: Optional[float] = None
+        with_port_days_exact: Optional[float] = None
+
+        if avg_dec is not None and avg_dec > 0:
+            if plant_stock_val is not None:
+                ratio_plant = Decimal(str(plant_stock_val)) / avg_dec
+                plant_days = _round_half_up_int(ratio_plant)
+                plant_days_exact = float(ratio_plant.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+            if with_port_stock_val is not None:
+                ratio_full = Decimal(str(with_port_stock_val)) / avg_dec
+                with_port_days = _round_half_up_int(ratio_full)
+                with_port_days_exact = float(ratio_full.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+        details[company_cn] = {
+            "company": company_code,
+            "plant_stock": round(plant_stock_val, 2) if plant_stock_val is not None else None,
+            "port_stock": round(port_stock_val, 2) if port_stock_val is not None else None,
+            "with_port_stock": round(with_port_stock_val, 2) if with_port_stock_val is not None else None,
+            "avg_daily_raw_coal": (
+                float(avg_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+                if avg_dec is not None
+                else None
+            ),
+            "valid_days": valid_days,
+            "plant_days": plant_days,
+            "with_port_days": with_port_days,
+            "plant_days_exact": plant_days_exact,
+            "with_port_days_exact": with_port_days_exact,
+        }
+
+    return {
+        "测算窗口天数": COAL_BURN_DAYS_WINDOW,
+        "窗口起止": [window_start.isoformat(), target_date.isoformat()],
+        "完整库存口径": "厂内+港口",
+        "单位明细": details,
+    }
 
 
 def _fill_heating_branch_consumption(

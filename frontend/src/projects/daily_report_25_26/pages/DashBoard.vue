@@ -1305,6 +1305,28 @@ const Table = defineComponent({
                           renderDeviceBar(cell)
                         )
                       }
+
+                      // 渲染带悬浮提示的纯文本单元格
+                      if (cell && typeof cell === 'object' && cell.type === 'text-hint') {
+                        return h(
+                          'td',
+                          {
+                            key: `${rowIndex}-${cellIndex}`,
+                            class: cell.className || undefined,
+                            title: cell.title || undefined,
+                            style: {
+                              borderWidth: '1px',
+                              borderStyle: 'solid',
+                              borderColor: 'rgba(226, 232, 240, 0.9)',
+                              textAlign: 'center',
+                              verticalAlign: 'middle',
+                              height: props.rowHeight || undefined,
+                              ...(cell.style && typeof cell.style === 'object' ? cell.style : {}),
+                            },
+                          },
+                          cell.text ?? '-',
+                        )
+                      }
                       
                       const numeric = isNumericValue(cell) && cell !== ''
                       const display =
@@ -2953,7 +2975,7 @@ const coalStockSection = computed(() => {
 
 const coalStockSeries = computed(() => {
   const section = coalStockSection.value
-  const metaKeys = new Set(['数据来源', '查询结构', '根指标', '计量单位'])
+  const metaKeys = new Set(['数据来源', '查询结构', '根指标', '计量单位', '预计可烧天数'])
   const companies = []
   const stacks = []
   const seenStacks = new Set()
@@ -3001,7 +3023,8 @@ const coalStockSeries = computed(() => {
 
 const coalStockColumns = computed(() => {
   const stacks = coalStockSeries.value.stacks || coalStockFallbackStacks
-  return ['单位', ...stacks, '合计']
+  const baseColumns = ['单位', ...stacks, '合计']
+  return isExcludeScope.value ? [...baseColumns, '预计可烧天数'] : baseColumns
 })
 
 const formatWithThousands = (value, fractionDigits = 0) => {
@@ -3010,6 +3033,80 @@ const formatWithThousands = (value, fractionDigits = 0) => {
     minimumFractionDigits: fractionDigits,
     maximumFractionDigits: fractionDigits,
   })
+}
+
+const coalBurnDaysMeta = computed(() => {
+  const meta = coalStockSection.value?.['预计可烧天数']
+  return meta && typeof meta === 'object' ? meta : null
+})
+
+const COAL_BURN_DAYS_PLANTS = new Set(['北海热电厂', '香海热电厂'])
+
+const buildCoalBurnDaysCell = (company) => {
+  const companyName = String(company || '').trim()
+  if (!COAL_BURN_DAYS_PLANTS.has(companyName)) {
+    return '-'
+  }
+  const meta = coalBurnDaysMeta.value
+  const detail = meta?.['单位明细']?.[companyName]
+  if (!detail || typeof detail !== 'object') {
+    return '-'
+  }
+  const plantDays = normalizeMetricValue(detail.plant_days)
+  const withPortDays = normalizeMetricValue(detail.with_port_days)
+  if (!Number.isFinite(plantDays) && !Number.isFinite(withPortDays)) {
+    return '-'
+  }
+  const plantText = Number.isFinite(plantDays) ? String(Math.round(plantDays)) : '-'
+  const withPortText = Number.isFinite(withPortDays) ? String(Math.round(withPortDays)) : '-'
+  const sameDays =
+    Number.isFinite(plantDays) &&
+    Number.isFinite(withPortDays) &&
+    Math.round(plantDays) === Math.round(withPortDays)
+  const text = sameDays ? `厂内${plantText}天` : `厂内${plantText}天/含港口${withPortText}天`
+
+  const rangeArr = Array.isArray(meta?.['窗口起止']) ? meta['窗口起止'] : []
+  const rangeText =
+    rangeArr.length === 2
+      ? `${String(rangeArr[0]).slice(5)}~${String(rangeArr[1]).slice(5)}`
+      : ''
+  const windowDays = Number.isFinite(Number(meta?.['测算窗口天数']))
+    ? Number(meta['测算窗口天数'])
+    : 5
+  const validDays = normalizeMetricValue(detail.valid_days)
+  const avgCoal = normalizeMetricValue(detail.avg_daily_raw_coal)
+  const plantStock = normalizeMetricValue(detail.plant_stock)
+  const withPortStock = normalizeMetricValue(detail.with_port_stock)
+  const plantExact = normalizeMetricValue(detail.plant_days_exact)
+  const withPortExact = normalizeMetricValue(detail.with_port_days_exact)
+
+  const parts = []
+  if (rangeText) {
+    const validText = Number.isFinite(validDays) ? `，有效${validDays}/${windowDays}天` : ''
+    parts.push(`前${windowDays}日(${rangeText}${validText})`)
+  }
+  if (Number.isFinite(avgCoal)) {
+    parts.push(`日均原煤耗量 ${formatWithThousands(avgCoal, 0)} 吨`)
+  }
+  const stockParts = []
+  if (Number.isFinite(plantStock)) {
+    const exactSuffix = Number.isFinite(plantExact) ? `（约${plantExact.toFixed(1)}天）` : ''
+    stockParts.push(`厂内存煤 ${formatWithThousands(plantStock, 0)} 吨${exactSuffix}`)
+  }
+  if (Number.isFinite(withPortStock)) {
+    const exactSuffix = Number.isFinite(withPortExact) ? `（约${withPortExact.toFixed(1)}天）` : ''
+    stockParts.push(`厂内+港口 ${formatWithThousands(withPortStock, 0)} 吨${exactSuffix}`)
+  }
+  if (stockParts.length) {
+    parts.push(`${stockParts.join('，')}（不含在途）`)
+  }
+
+  return {
+    type: 'text-hint',
+    text,
+    title: parts.join('；'),
+    className: 'coal-burn-days-cell',
+  }
 }
 
 const coalStockTableData = computed(() => {
@@ -3035,7 +3132,8 @@ const coalStockTableData = computed(() => {
       : Number.isFinite(total)
         ? formatWithThousands(total, 0)
         : ''
-    return [company, ...formattedStacks, totalFormatted]
+    const baseRow = [company, ...formattedStacks, totalFormatted]
+    return isExcludeScope.value ? [...baseRow, buildCoalBurnDaysCell(company)] : baseRow
   })
 })
 
@@ -7845,6 +7943,22 @@ watch(
   .dashboard-page.is-scope-exclude .dashboard-grid__item--device .dashboard-table td {
     padding: 5px 10px !important;
   }
+}
+
+/* 煤炭库存“预计可烧天数”尾列（仅不含模式显示）保持单行并允许小屏横向滚动 */
+.dashboard-page.is-scope-exclude .dashboard-grid__item--stock .dashboard-table-wrapper {
+  overflow-x: auto;
+}
+
+.dashboard-page.is-scope-exclude .dashboard-grid__item--stock .dashboard-table th:last-child,
+.dashboard-page.is-scope-exclude .dashboard-grid__item--stock .dashboard-table td.coal-burn-days-cell {
+  white-space: nowrap;
+}
+
+.dashboard-page.is-scope-exclude .dashboard-grid__item--stock .dashboard-table td.coal-burn-days-cell {
+  cursor: help;
+  font-size: 12px;
+  color: #334155;
 }
 
 .dashboard-card {
