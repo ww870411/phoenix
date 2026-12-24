@@ -1,3 +1,12 @@
+## 2026-12-24 日报数据分析只读读取接口 (`data_reader.py`)
+
+- 新增 `/api/v1/projects/daily_report_25_26/data-reader` 三个只读端点（复用 `数据结构_数据分析表.json` 与 `legacy_full` 查询口径，强制 `request_ai_report=False`）：
+  - `GET /schema`：返回单位字典选项、默认显示单位、指标分组、小数位、分析模式、`unit_scope` 与库内可用日期范围（`min_date` / `max_date` / `latest_published_date`）。
+  - `POST /query`：单单位组合查询（支持 `daily` / `range`、`north_three_scope`、`include_timeline`）。
+  - `POST /query-batch`：多单位批量查询（`include_timeline` 默认 `false`）。
+- 鉴权：支持环境变量 `PHOENIX_DATA_READER_API_KEY`（请求头 `X-API-Key` 或 `Authorization: Bearer <key>`）或平台登录态 `Authorization: Bearer <session_token>`（校验 `daily_report_25_26` 项目权限）。
+- 护栏：单次日期跨度 `<= 180` 天、指标 `<= 50` 个、批量单位 `<= 20` 个；返回体附带 `reader_meta` 标明只读与生效口径。
+
 ## 2026-12-21 R2 云端备份新增数据库拉取校验与恢复接口 (`r2_backup.py`, `admin_console.py`)
 
 - 新增管理后台接口（需 `Global_admin` 权限）：`POST /admin/r2-backup/restore/pull-start`、`GET /admin/r2-backup/restore/pull-job/{job_id}`、`POST /admin/r2-backup/restore/pull-job/{job_id}/cancel`。

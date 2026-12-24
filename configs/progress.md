@@ -1,5 +1,37 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-24 为日报只读 MCP Server 补齐生产 OAuth 2.1 授权与 `lo1_new_server.ps1` / `lo1_new_server.yml` 部署配置
+- **缘由**：ChatGPT 无法连接本地开发环境 MCP；经确认实际生产链路为 `lo1_new_server.ps1` + `lo1_new_server.yml`（HTTP ONLY + 宿主机 NPM 终结 HTTPS），已将此前对旧 `lo1.ps1` / `lo1.yml` / `deploy/nginx.prod.conf` 的改动完整回滚并切换至新服务器部署配置。
+- **改动点**：
+  - 新增 `mcp_server/oauth_provider.py`：实现 `PhoenixOAuthProvider`（支持 DCR、PKCE S256、RFC 9728 Metadata、Token 轮换与撤销、JSON 原子持久化至 `/app/mcp_data/oauth_state.json`）；登录页 `/mcp-oauth/login` 调内网 `POST /api/v1/auth/login` 与 `GET /api/v1/projects/daily_report_25_26/data-reader/schema` 校验密码和项目权限，仅绑定 `phoenix_session_token`（不落盘明文密码），仅授予只读 scope `phoenix:read`；含 CSRF 校验与单次请求最多 5 次重试保护。
+  - 更新 `mcp_server/phoenix_daily_report_mcp.py`：支持 `PHOENIX_MCP_OAUTH_ENABLED` 开关、`stateless_http=True`、`validate_token_resource=True`、`TransportSecuritySettings(allowed_hosts=...)` 及 `/healthz`；工具转发时自动使用当前 OAuth Token 绑定的 Phoenix `session_token`（同时保留本地 `stdio` + `X-API-Key` 兼容）。
+  - 新增 `mcp_server/Dockerfile.prod`（ARM64 构建，沿用 `backend/Dockerfile.prod` 的双源策略）。
+  - 更新 `deploy/nginx.http-only.conf`：新增 `/mcp`（关闭缓冲、长超时、`proxy_http_version 1.1`、`X-Forwarded-Proto $http_x_forwarded_proto`）与 OAuth 发现/授权/换签/注册/撤销/登录路径转发至 `http://mcp:8765`；回滚 `deploy/nginx.prod.conf`。
+  - 更新 `lo1_new_server.ps1` 与 `lo1_new_server.yml`：加入 `phoenix-mcp` ARM64 镜像构建推送（同时打 `:timestamp` 和 `:latest`）及 `mcp` 容器编排（默认 `PHOENIX_MCP_PUBLIC_URL=https://platform2.smartview.top`，持久化卷 `mcp_data`，`web` 依赖 `backend` 与 `mcp`）；回滚 `lo1.ps1` 与 `lo1.yml`。
+  - 扩展 `mcp_server/test_mcp_server.py` 覆盖全链路，并更新 `mcp_server/README.md`。
+- **验证**：`mcp_server\.venv\Scripts\python.exe -m pytest mcp_server\test_mcp_server.py -v` → **4 passed**；`lo1_new_server.ps1` 语法 `0 errors`；`docker compose -f lo1_new_server.yml config -q` 通过；`git diff --name-only lo1.ps1 lo1.yml deploy/nginx.prod.conf` 为空（已完整回滚）。
+- **回滚方式**：从 `deploy/nginx.http-only.conf`、`lo1_new_server.ps1`、`lo1_new_server.yml` 移除 `mcp` 相关段落并重新部署即可，不影响既有前后端服务。
+
+## 2026-12-24 新增独立日报只读 MCP Server 与集团口径 Skill（`mcp_server/`）
+- **缘由**：将已完成的 `daily_report_25_26/data-reader` 只读 HTTP 接口封装为标准 MCP 工具，方便本地 Codex CLI / 桌面端及后续远程 Streamable HTTP 接入进行数据分析。
+- **改动点**：
+  - 新增 `mcp_server/phoenix_daily_report_mcp.py`：基于 `mcp.server.fastmcp.FastMCP`，暴露 `get_daily_report_schema`、`query_daily_report_metrics` 与 `query_daily_report_batch` 三个只读工具；支持 `stdio`（默认）与 `streamable-http` 双传输模式；通过环境变量 `PHOENIX_API_BASE_URL`、`PHOENIX_DATA_READER_API_KEY`（或 `PHOENIX_AUTH_TOKEN`）转发鉴权请求，连接失败/超时/HTTP 错统一返回结构化错误 dict。
+  - 新增 `mcp_server/requirements.txt`（独立依赖 `mcp>=1.9.0,<2.0`、`httpx>=0.27.0`，使用独立 `mcp_server/.venv` 隔离，避免改动主后端 `pydantic`/`starlette`/`uvicorn` 版本）。
+  - 新增 `mcp_server/skills/phoenix-daily-report/SKILL.md`（沉淀全口径、主城区、北海联产+水炉、股权与关联交易、北部三家口径说明与调用顺序）。
+  - 新增 `mcp_server/README.md`（安装、API Key 配置、`codex mcp add` 与 `config.toml` 示例）与 `mcp_server/test_mcp_server.py`。
+- **验证**：`mcp_server\.venv\Scripts\python.exe -m pytest mcp_server\test_mcp_server.py -v` → **3 passed**（独立 venv 已安装 `mcp==1.30.0`、`httpx==0.29.0`）；CLI `--help` 正常。
+- **回滚方式**：直接删除 `mcp_server/` 目录即可，对前后端业务主流程零侵入。
+
+## 2026-12-24 新增日报数据分析只读读取接口（`data_reader.py`, `router.py`, `test_data_reader.py`）
+- **缘由**：为后续通过 MCP / ChatGPT 接入日报数据分析能力提供稳定、严格只读且复用既有业务口径的数据读取接口，仿照 `daily_report_25_26` 的「数据查询与分析」页面（`数据结构_数据分析表.json`）。
+- **改动点**：
+  - 新增 `backend/projects/daily_report_25_26/api/data_reader.py`：提供 `/api/v1/projects/daily_report_25_26/data-reader` 下三个只读接口：`GET /schema`（返回单位、默认显示单位、指标分组、小数位、分析模式、当前 `unit_scope` 与可用日期边界）、`POST /query`（单单位查询）与 `POST /query-batch`（多单位批量查询）。
+  - 双模鉴权：支持独立只读 API Key（环境变量 `PHOENIX_DATA_READER_API_KEY`，经 `X-API-Key` 或 `Authorization: Bearer <key>` 传递，使用 `secrets.compare_digest` 校验），亦支持复用平台登录态 `Authorization: Bearer <session_token>`（需具备 `daily_report_25_26` 项目访问权）；无凭证或无效凭证返回 `401`，无项目权限返回 `403`。
+  - 只读护栏：强制 `request_ai_report=False`、`profile=False`；限制单次查询跨度 `<= 180` 天、单次指标 `<= 50` 个、批量单位 `<= 20` 个；支持 `include_timeline`（批量默认 `false`）按需裁剪逐日数组以节省 Token；透传 `north_three_scope` 口径参数。
+  - 更新 `backend/projects/daily_report_25_26/api/router.py` 挂载 `data_reader.public_router`；新增单元测试 `backend/projects/daily_report_25_26/tests/test_data_reader.py`。
+- **验证**：`python -m pytest backend/projects/daily_report_25_26/tests/test_data_reader.py -v` → **3 passed**。
+- **回滚方式**：从 `router.py` 移除 `data_reader_public_router` 注册并删除 `data_reader.py` 与 `test_data_reader.py`。
+
 ## 2026-12-23 看板「煤炭库存」在不含北部三家单位模式下增加北海、香海预计可烧天数 (`dashboard_expression.py`, `DashBoard.vue`, `test_unit_scope_modes.py`)
 - **缘由**：仅在「不含」北部三家单位模式下，需在煤炭库存表尾部以纯文字展示北海热电厂、香海热电厂基于前 5 日（含业务 T 日）平均实际原煤耗量的预计可烧天数，区分厂内与厂内+港口两个口径，排除在途煤炭。
 - **改动点**：

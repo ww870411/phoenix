@@ -1,0 +1,23 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DEFAULT_TIMEOUT=180 \
+    PIP_RETRIES=10 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+COPY mcp_server/requirements.txt .
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m pip install --index-url https://pypi.org/simple -r requirements.txt \
+    || { echo "官方 PyPI 安装失败，改用阿里云镜像重试" >&2; \
+         python -m pip install --index-url https://mirrors.aliyun.com/pypi/simple -r requirements.txt; }
+
+COPY mcp_server/phoenix_daily_report_mcp.py /app/phoenix_daily_report_mcp.py
+COPY mcp_server/oauth_provider.py /app/oauth_provider.py
+
+EXPOSE 8765
+VOLUME ["/app/mcp_data"]
+
+CMD ["python", "/app/phoenix_daily_report_mcp.py", "--transport", "streamable-http"]

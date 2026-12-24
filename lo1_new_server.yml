@@ -44,6 +44,25 @@ services:
     networks:
       - phoenix_net
 
+  mcp:
+    image: ww870411/phoenix-mcp:latest
+    container_name: phoenix-mcp
+    restart: unless-stopped
+    environment:
+      PHOENIX_API_BASE_URL: http://backend:8000
+      PHOENIX_MCP_HOST: 0.0.0.0
+      PHOENIX_MCP_PORT: "8765"
+      PHOENIX_MCP_OAUTH_ENABLED: "true"
+      # 若实际 NPM 域名不是 platform2.smartview.top，请在服务器 .env 中覆盖 PHOENIX_MCP_PUBLIC_URL
+      PHOENIX_MCP_PUBLIC_URL: ${PHOENIX_MCP_PUBLIC_URL:-https://platform2.smartview.top}
+      PHOENIX_MCP_STATE_FILE: /app/mcp_data/oauth_state.json
+    volumes:
+      - mcp_data:/app/mcp_data
+    depends_on:
+      - backend
+    networks:
+      - phoenix_net
+
   web:
     image: ww870411/phoenix-web:20260308210740
     container_name: phoenix-web
@@ -53,6 +72,7 @@ services:
     # SSL 证书由宿主机的 NPM 统一管理，容器内部使用纯 HTTP 模式
     depends_on:
       - backend
+      - mcp
     networks:
       - phoenix_net
 
@@ -65,3 +85,4 @@ networks:
 
 volumes:
   db_data:
+  mcp_data:

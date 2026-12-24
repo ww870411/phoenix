@@ -5,11 +5,12 @@
 $dockerhub_username = "ww870411"
 
 # 定义服务
-$services = @("backend", "web")
+$services = @("backend", "web", "mcp")
 
 # 定义镜像名称
 $backend_image = "phoenix-backend"
 $web_image = "phoenix-web"
+$mcp_image = "phoenix-mcp"
 
 # 生成时间戳作为标签
 $timestamp = (Get-Date -Format "yyyyMMddHHmmss")
@@ -58,7 +59,7 @@ Write-Output "INFO: Docker Hub 用户名设置为: $dockerhub_username"
 Write-Output "INFO: 根目录 .dockerignore 已排除 db_data，本地数据库挂载目录不会参与镜像打包。"
 Write-Output "INFO: 开始构建生产环境镜像 (HTTP ONLY 模式)..."
 
-Write-Output "INFO: 开始构建生产环境 ARM64 镜像 (backend, web, HTTP ONLY 模式)..."
+Write-Output "INFO: 开始构建生产环境 ARM64 镜像 (backend, web, mcp, HTTP ONLY 模式)..."
 
 # 1. 构建后端服务镜像 (ARM64，同时打时间戳标签与 latest 标签)
 Invoke-TimedPhase -Name "构建后端 ARM64 镜像" -Action {
@@ -79,6 +80,14 @@ Invoke-TimedPhase -Name "构建前端 ARM64 镜像" -Action {
         -f deploy/Dockerfile.web .
 }
 
+# 3. 构建日报只读 MCP 服务镜像 (ARM64，同时打时间戳标签与 latest 标签)
+Invoke-TimedPhase -Name "构建 MCP ARM64 镜像" -Action {
+    docker build --progress=plain --platform linux/arm64 `
+        -t "$dockerhub_username/${mcp_image}:$timestamp" `
+        -t "$dockerhub_username/${mcp_image}:latest" `
+        -f mcp_server/Dockerfile.prod .
+}
+
 Write-Output "SUCCESS: 镜像构建成功。"
 Write-Output "INFO: 开始推送镜像到 Docker Hub..."
 
@@ -94,6 +103,13 @@ Invoke-TimedPhase -Name "推送前端镜像到 Docker Hub" -Action {
     docker push "$dockerhub_username/${web_image}:$timestamp"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     docker push "$dockerhub_username/${web_image}:latest"
+}
+
+# 推送 MCP 镜像（时间戳留档 + 更新 latest）
+Invoke-TimedPhase -Name "推送 MCP 镜像到 Docker Hub" -Action {
+    docker push "$dockerhub_username/${mcp_image}:$timestamp"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    docker push "$dockerhub_username/${mcp_image}:latest"
 }
 
 Write-Output "SUCCESS: 所有镜像（ARM64 / HTTP ONLY）已成功推送到 Docker Hub!"

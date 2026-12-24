@@ -32,6 +32,7 @@ from .global_management import public_router as global_management_public_router
 from .global_management import router as global_management_router
 from .data_correction import router as data_correction_router
 from .joint_evaluation import router as joint_evaluation_router
+from .data_reader import public_router as data_reader_public_router
 
 router = APIRouter()
 router.include_router(legacy_router)
@@ -55,5 +56,6 @@ public_router.include_router(dynamic_plan_public_router)
 public_router.include_router(dispatch_info_public_router)
 public_router.include_router(complaint_optimizer_public_router)
 public_router.include_router(global_management_public_router)
+public_router.include_router(data_reader_public_router)
 
 __all__ = ["router", "public_router"]
