@@ -78,21 +78,21 @@ codex mcp list
    ```
    会一并构建并推送三个 ARM64 镜像（均同时更新 `:timestamp` 和 `:latest`）：`phoenix-backend`、`phoenix-web`（`HTTP_ONLY=true`，含最新 `nginx.http-only.conf` 的 `/mcp` 与 OAuth 路由）、`phoenix-mcp`。
 2. **确认服务器 `lo1_new_server.yml` 并平滑更新**：
-   - 将仓库 `lo1_new_server.yml` 中的 `mcp` 服务段、`web.depends_on` 里的 `mcp` 以及顶部 `volumes.mcp_data` 同步到服务器（`PHOENIX_MCP_PUBLIC_URL` 默认为 `https://platform2.smartview.top`，若实际 NPM 域名不同请在服务器 `.env` 中覆盖）；
+   - 将仓库 `lo1_new_server.yml` 中的 `mcp` 服务段、`web.depends_on` 里的 `mcp` 以及顶部 `volumes.mcp_data` 同步到服务器（`PHOENIX_MCP_PUBLIC_URL` 默认为 `https://platform.smartview.top`，若实际 NPM 域名不同请在服务器 `.env` 中覆盖）；
    - 在服务器执行：
      ```bash
      ./lo1.sh
      ```
 3. **验证服务连通性**（将域名换成你实际的 NPM 对外域名）：
    ```bash
-   curl -I https://platform2.smartview.top/.well-known/oauth-protected-resource/mcp
-   curl -I https://platform2.smartview.top/.well-known/oauth-authorization-server
+   curl -I https://platform.smartview.top/.well-known/oauth-protected-resource/mcp
+   curl -I https://platform.smartview.top/.well-known/oauth-authorization-server
    ```
    两者均返回 `200` 即表示 OAuth 元数据与 MCP 反向代理已就绪。
    > 若通过 **NPM (Nginx Proxy Manager)** 代理流式响应出现卡顿，可在 NPM 对应站点的 Advanced 配置里补加 `proxy_buffering off; proxy_read_timeout 300s;`。
 4. **在 ChatGPT 中连接**：
    - 打开 ChatGPT 设置 → 插件/连接器（Connectors / Developer Mode）→ 添加自定义 MCP 服务器；
-   - 服务器地址填：`https://platform2.smartview.top/mcp`（换成你实际域名）；
+   - 服务器地址填：`https://platform.smartview.top/mcp`（换成你实际域名）；
    - 认证方式选：**OAuth**；
    - 点击连接/认证后，会弹出中文「Phoenix 日报数据只读授权」页面，输入你的 Phoenix 账号和密码即可完成授权（以后改密码或退出登录时授权自动失效）。
 

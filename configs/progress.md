@@ -1,5 +1,18 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-24 修正 `lo1_new_server.yml` 误引用 2026-03-08 旧镜像标签导致登录报“账户信息加载为空”
+- **缘由**：`lo1_new_server.yml` 中 `backend` 与 `web` 仍写死 `20260308210740` 旧镜像，导致服务器执行 `./lo1.sh` 后将线上服务回滚至 2026 年 3 月版本，无法解析 2026-11 升级后的新格式 `账户信息.json`（及缺失后续新增接口导致 404）。
+- **改动点**：`lo1_new_server.yml` 将 `backend` 与 `web` 标签统一改为 `:latest`，与 `lo1_new_server.ps1` 和 `lo1.sh` 保持一致。
+- **回滚方式**：如确需回退至特定历史版本，可指定对应时间戳镜像标签。
+
+## 2026-12-24 修复 `nginx.http-only.conf` 静态解析 `mcp` 导致主站 502（并对齐 `platform.smartview.top`）
+- **缘由**：服务器拉取新版 `phoenix-web` 镜像后，若 `lo1_new_server.yml` 尚未同步 `mcp` 服务或 `mcp` 容器未就绪，静态 `proxy_pass http://mcp:8765;` 会让 Nginx 启动阶段 DNS 解析失败并退出，进而导致 `https://platform.smartview.top/` 报 `502 Bad Gateway`。
+- **改动点**：
+  - `deploy/nginx.http-only.conf`：在 `/mcp` 与 OAuth 正则路由中改用 Docker 内置 DNS 动态解析（`resolver 127.0.0.11 valid=30s ipv6=off;` + `set $mcp_upstream "http://mcp:8765"; proxy_pass $mcp_upstream;`），并将正则加引号，确保即使 `mcp` 未启动也不影响主站 `/` 与 `/api/`。
+  - `lo1_new_server.yml` & `mcp_server/README.md`：`PHOENIX_MCP_PUBLIC_URL` 默认值与线上实际访问域名 `https://platform.smartview.top` 对齐。
+- **验证**：`docker run --rm --add-host backend:127.0.0.1 -v ".../nginx.http-only.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine nginx -t`（刻意不提供 `mcp` 主机名）→ `syntax is ok` / `test is successful`。
+- **回滚方式**：恢复 `deploy/nginx.http-only.conf` 原配置并重建 `phoenix-web` 镜像。
+
 ## 2026-12-24 为日报只读 MCP Server 补齐生产 OAuth 2.1 授权与 `lo1_new_server.ps1` / `lo1_new_server.yml` 部署配置
 - **缘由**：ChatGPT 无法连接本地开发环境 MCP；经确认实际生产链路为 `lo1_new_server.ps1` + `lo1_new_server.yml`（HTTP ONLY + 宿主机 NPM 终结 HTTPS），已将此前对旧 `lo1.ps1` / `lo1.yml` / `deploy/nginx.prod.conf` 的改动完整回滚并切换至新服务器部署配置。
 - **改动点**：
