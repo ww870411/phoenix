@@ -30,6 +30,10 @@ def _build_beihai_workbook_bytes() -> bytes:
     ws.cell(247, 3, 0.8)
     ws.cell(252, 3, 0.3)
     ws.cell(257, 3, 0.4)
+    # 首站供热量（#1首站 + #2首站 + 香水湾）
+    ws.cell(469, 3, 8784.0)
+    ws.cell(485, 3, 5876.0)
+    ws.cell(498, 3, 190.0)
 
     # 水炉部分（刻意在 Row 379 写入数值，验证不映射为外购电量/其中：电厂外购电量）
     ws.cell(343, 3, "#1#2炉")
@@ -82,8 +86,9 @@ def test_water_boiler_skips_purchased_power_fields():
         cell["row_label"]: cell["value"]
         for cell in res["data"]["BeiHai_gas_boiler_Sheet"]["cells"]
     }
+    assert co_gen_map["首站供热量"] == 14850.0
     assert co_gen_map["外购电量"] == 12.34
     assert co_gen_map["其中：电厂外购电量"] == 12.34
     assert gas_map["外购电量"] == 0.75
     assert gas_map["其中：电厂外购电量"] == 0.75
-    assert res["summary"]["total_matched"] == 34
+    assert res["summary"]["total_matched"] == 35

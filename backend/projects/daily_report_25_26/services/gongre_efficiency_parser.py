@@ -42,6 +42,9 @@ def parse_gongre_efficiency_excel(file_bytes: bytes, biz_date_str: str) -> Dict[
         {"row_label": "外购电量", "unit": "万kWh", "value": station_power_wan_kwh},
         {"row_label": "其中：换热站外购电量", "unit": "万kWh", "value": station_power_wan_kwh},
         {"row_label": "站内耗热量", "unit": "GJ", "value": get_num(15)},
+        {"row_label": "汽网网损量", "unit": "吨", "value": get_num(52)},       # Row 52: 2026年 汽网网损量(T)
+        {"row_label": "高温水网网损量", "unit": "GJ", "value": get_num(57)},   # Row 57: 2026年 高温水网网损量(GJ)
+        {"row_label": "低温水网网损量", "unit": "GJ", "value": get_num(62)},   # Row 62: 2026年 低温水网网损量(GJ)
         # 售高温水收入与售汽收入遵循业务要求不做自动识别，留空
         {"row_label": "日最高气温", "unit": "℃", "value": temp_max},
         {"row_label": "日最低气温", "unit": "℃", "value": temp_min},

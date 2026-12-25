@@ -1,5 +1,32 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-25 扩展三家能效分析表解析服务支持新增本期指标自动识别
+- **缘由**：配合当日在北海热电联产表、香海表、供热公司表中新增的基础指标，在「上传能效分析表」功能中自动识别填入这些指标的本期值（不触碰同期、空白/异常不覆盖日报原值）。
+- **改动点**：
+  - `backend/projects/daily_report_25_26/services/efficiency_common.py`：在 `EfficiencyDay` 中新增 `sum_numbers(*rows, divisor=1)`，任一参与行异常则返回 `Skip.INVALID`，全部空白返回 `Skip.BLANK`，部分空白按 0 累加并四舍五入至 4 位小数。
+  - `backend/projects/daily_report_25_26/services/beihai_efficiency_parser.py`：热电联产表新增 `首站供热量`（`GJ`）= `Row 469 (#1首站) + Row 485 (#2首站) + Row 498 (香水湾)`。
+  - `backend/projects/daily_report_25_26/services/xianghai_efficiency_parser.py`：新增 `首站供热量`（`GJ`，`Row 347`）与 `低真空供热量`（`GJ`，`Row 55`）。
+  - `backend/projects/daily_report_25_26/services/gongre_efficiency_parser.py`：新增 `汽网网损量`（`吨`，`Row 52`）、`高温水网网损量`（`GJ`，`Row 57`）、`低温水网网损量`（`GJ`，`Row 62`，原生支持负数）。
+  - `backend/projects/daily_report_25_26/tests/test_beihai_efficiency_parser.py`、`test_efficiency_import.py`：更新既有断言并补充三家新增指标及北海多行求和边界用例（全有/部分空白/全空/含异常）。
+  - **影响**：前端 `DataEntryView.vue` 的 `writeEfficiencyCells` 已按 `row_label` 动态匹配本期列，无需改动前端代码。
+- **验证**：
+  - `$env:PYTHONPATH=".;backend"; python -m pytest backend/projects/daily_report_25_26/tests/test_beihai_efficiency_parser.py backend/projects/daily_report_25_26/tests/test_efficiency_import.py -v` → **17 passed**；
+  - 真实 Excel 工作簿（只读）核验：北海 `2026-12-01`=`14850.0`、`2026-12-02`=`17780.8`（原表 `11030+6559.8+191`）、`2026-12-03`=`26018.0`、`2026-10-01`=`0.0`；香海 `2026-12-01`=`11152.0 / 4344.0`、`2026-12-03`=`7164.0 / 4981.0`；供热 `2026-12-01`=`458.3807 / 2961.324 / 216.0`、`2026-11-02`=`818.1093 / 4736.6122 / -460.0`（均与原表底层存储值保留 4 位小数完全一致）；三家全部返回字段与 `数据结构_基本指标表.json` 精确匹配。
+- **回滚方式**：回退本次修改的 4 个服务文件与 2 个测试文件即可。
+
+## 2026-12-25 为北海热电联产表、香海表、供热公司表新增基础填报指标
+- **缘由**：按业务需求在 `daily_report_25_26` 的三张基础指标填报页中新增指标，本次仅支持填报入库 `daily_basic_data`，暂不接入审批表、全口径展示表、数据分析表、看板及 SQL 汇总视图。
+- **改动点**：
+  - `backend_data/projects/daily_report_25_26/config/数据结构_基本指标表.json`：
+    - `BeiHai_co_generation_Sheet`：在“供汽量”后新增 `["首站供热量", "GJ", "", "", ""]`，`项目字典` 新增 `"amount_first_station_heat_supply": "首站供热量"`；
+    - `XiangHai_Sheet`：在“供汽量”后按顺序新增 `["首站供热量", "GJ", "", "", ""]`、`["低真空供热量", "GJ", "", "", ""]`，`项目字典` 新增 `"amount_first_station_heat_supply": "首站供热量"`、`"amount_low_vacuum_heat_supply": "低真空供热量"`；
+    - `GongRe_Sheet`：在“站内耗热量”后按顺序新增 `["汽网网损量", "吨", "", "", ""]`、`["高温水网网损量", "GJ", "", "", ""]`、`["低温水网网损量", "GJ", "", "", ""]`，`项目字典` 新增 `"amount_steam_network_loss": "汽网网损量"`、`"amount_high_temp_water_network_loss": "高温水网网损量"`、`"amount_low_temp_water_network_loss": "低温水网网损量"`。
+  - **影响**：三张填报页即刻通过 `_read_json_cached` 文件指纹热生效；其他表、数据库结构与下游配置均未修改。
+- **验证**：
+  - Python 只读验证脚本确认 UTF-8 无 BOM、仅目标 3 表新增指定行及 `项目字典` 映射、无重复标签/键值冲突；调用 `legacy_full.get_sheet_template` 返回 200（行数分别 20/21/24）；模拟提交经 `_normalize_submission` + `_flatten_records` 均可解析出正确英文 `item`、中文名与单位（40/42/48 条）；
+  - `$env:PYTHONPATH=".;backend"; python -m pytest backend/projects/daily_report_25_26/tests/test_auth_sheet_rules.py backend/projects/daily_report_25_26/tests/test_data_correction.py backend/projects/daily_report_25_26/tests/test_beihai_efficiency_parser.py backend/projects/daily_report_25_26/tests/test_efficiency_import.py -v` → **37 passed, 1 skipped**。
+- **回滚方式**：回退 `backend_data/projects/daily_report_25_26/config/数据结构_基本指标表.json` 中本次新增的 6 条数据行与 6 条 `项目字典` 映射即可。
+
 ## 2026-12-25 为智慧供热平台停机真空期补采新增手动「🛑 停止补采」与异步启动能力
 - **缘由**：原 `run_gap_recovery()` 一旦启动无法中途优雅中止，且前端“一键补足真空期”走同步长请求易阻塞连接；用户希望支持随时手动停止并保留已落库天数。
 - **改动点**：

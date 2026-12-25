@@ -78,6 +78,16 @@ class EfficiencyDay:
             return Skip.INVALID
         return round(round(number, 4) / divisor, 4)
 
+    def sum_numbers(self, *rows, divisor=1):
+        """对多个物理行求和；任一行异常则跳过，全部空白则跳过，部分空白按 0 累加。"""
+        values = [self.number(row) for row in rows]
+        if Skip.INVALID in values:
+            return Skip.INVALID
+        valid = [value for value in values if value is not Skip.BLANK]
+        if not valid:
+            return Skip.BLANK
+        return round(round(sum(valid), 4) / divisor, 4)
+
     def equipment(self, row, *, steam=False):
         """不根据空白推断停机，也不据此屏蔽同日其他指标。"""
         value = self.ws.cell(row, self.col).value

@@ -58,7 +58,7 @@ def test_beihai_idle_water_boilers_and_auxiliary_column():
     }
     assert values(result, "BeiHai_gas_boiler_Sheet") == {"运行天然气炉数": 0}
     assert result["summary"]["invalid_count"] == 1
-    assert result["summary"]["blank_count"] == 29
+    assert result["summary"]["blank_count"] == 30
     assert not result["summary"]["all_zero_or_empty"]
 
 
@@ -74,7 +74,7 @@ def test_xianghai_serial_date_conversion_and_partial_data():
         "运行汽炉数": 2, "运行汽轮机数": 1,
     }
     assert result["summary"]["invalid_count"] == 4
-    assert result["summary"]["blank_count"] == 8
+    assert result["summary"]["blank_count"] == 10
 
 
 def test_gongre_negative_temperature_and_missing_power():
@@ -91,3 +91,46 @@ def test_empty_and_zero_only_are_not_blocked(status, matched):
     assert result["ok"] and result["summary"]["all_zero_or_empty"]
     assert result["summary"]["total_matched"] == matched
     assert result["summary"]["invalid_count"] == (2 if status and not matched else 0)
+
+
+@pytest.mark.parametrize(
+    "cells,expected_value,expected_reason",
+    [
+        ({"C469": 8784, "C485": 5876, "C498": 190}, 14850.0, None),
+        ({"C469": 8784, "C485": 5876}, 14660.0, None),
+        ({}, None, "blank"),
+        ({"C469": 8784, "C485": "#VALUE!", "C498": 190}, None, "invalid"),
+    ],
+)
+def test_beihai_first_station_heat_sum_boundaries(cells, expected_value, expected_reason):
+    result = beihai(workbook("2026.12", {"C1": date(2026, 12, 1), **cells}), "2026-12-01")
+    co_gen = result["data"]["BeiHai_co_generation_Sheet"]["cells"]
+    matched = [c for c in co_gen if c["row_label"] == "首站供热量"]
+    if expected_reason is None:
+        assert len(matched) == 1
+        assert matched[0]["unit"] == "GJ"
+        assert matched[0]["value"] == expected_value
+    else:
+        assert not matched
+        skipped = [
+            s for s in result["summary"]["skipped"]
+            if s["sheet_key"] == "BeiHai_co_generation_Sheet" and s["row_label"] == "首站供热量"
+        ]
+        assert len(skipped) == 1 and skipped[0]["reason"] == expected_reason
+
+
+def test_xianghai_new_heat_indicators():
+    raw = workbook("香海2026.12", {"C2": date(2026, 12, 1), "C55": 4344, "C347": 11152})
+    result = xianghai(raw, "2026-12-01")
+    by_label = {c["row_label"]: c for c in result["data"]["XiangHai_Sheet"]["cells"]}
+    assert by_label["首站供热量"]["unit"] == "GJ" and by_label["首站供热量"]["value"] == 11152.0
+    assert by_label["低真空供热量"]["unit"] == "GJ" and by_label["低真空供热量"]["value"] == 4344.0
+
+
+def test_gongre_new_network_loss_indicators():
+    raw = workbook("2026.11", {"D2": date(2026, 11, 2), "D52": 818, "D57": 4737, "D62": -460})
+    result = gongre(raw, "2026-11-02")
+    by_label = {c["row_label"]: c for c in result["data"]["GongRe_Sheet"]["cells"]}
+    assert by_label["汽网网损量"]["unit"] == "吨" and by_label["汽网网损量"]["value"] == 818.0
+    assert by_label["高温水网网损量"]["unit"] == "GJ" and by_label["高温水网网损量"]["value"] == 4737.0
+    assert by_label["低温水网网损量"]["unit"] == "GJ" and by_label["低温水网网损量"]["value"] == -460.0

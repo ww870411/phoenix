@@ -27,6 +27,8 @@ def parse_xianghai_efficiency_excel(file_bytes: bytes, biz_date_str: str) -> Dic
         {"row_label": "发电量", "unit": "万kWh", "value": get_num(13)},
         {"row_label": "供热量", "unit": "GJ", "value": get_num(50)},
         {"row_label": "供汽量", "unit": "吨", "value": get_num(43)},
+        {"row_label": "首站供热量", "unit": "GJ", "value": get_num(347)},      # Row 347: 2026 香海高温水首站供热量
+        {"row_label": "低真空供热量", "unit": "GJ", "value": get_num(55)},     # Row 55: 2026 低真空供热总量
         {"row_label": "售电量", "unit": "万kWh", "value": get_num(28)},
         {"row_label": "原煤耗量", "unit": "吨", "value": get_num(58)},
         {"row_label": "标煤耗量", "unit": "吨", "value": get_num(63)},

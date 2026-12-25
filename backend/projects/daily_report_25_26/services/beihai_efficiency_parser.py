@@ -25,6 +25,7 @@ def parse_beihai_efficiency_excel(file_bytes: bytes, biz_date_str: str) -> Dict[
         {"row_label": "发电量", "unit": "万kWh", "value": get_current_num(174)},       # Row 174: 2026本期发电量
         {"row_label": "供热量", "unit": "GJ", "value": get_current_num(199)},         # Row 199: 2026本期供热量
         {"row_label": "供汽量", "unit": "吨", "value": get_current_num(194)},         # Row 194: 2026本期供汽量
+        {"row_label": "首站供热量", "unit": "GJ", "value": day.sum_numbers(469, 485, 498)},  # Row 469(#1首站) + Row 485(#2首站) + Row 498(香水湾)
         {"row_label": "售电量", "unit": "万kWh", "value": get_current_num(179)},       # Row 179: 2026本期上网供电量
         {"row_label": "原煤耗量", "unit": "吨", "value": get_current_num(204)},       # Row 204: 2026本期耗原煤量
         {"row_label": "标煤耗量", "unit": "吨", "value": get_current_num(209)},       # Row 209: 2026本期耗标煤量
