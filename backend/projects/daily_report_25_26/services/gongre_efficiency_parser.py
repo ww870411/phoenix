@@ -1,6 +1,7 @@
 """
 供热公司能效分析表（Excel）解析服务
-严格仅抽取【本期】生产数据，严禁触碰或改变同期值数据。
+原则上仅抽取【本期】生产数据，严禁触碰其他指标同期值。
+唯一例外：新增指标「汽网网损量」「高温水网网损量」「低温水网网损量」同时抽取本期（52/57/62）与同期（51/56/61）。
 对应生产日报子表：
 1. GongRe_Sheet: 5.供热公司表
 2. GongRe_branches_detail_Sheet: 6.供热公司分中心明细表（10个分中心换热站补水量）
@@ -43,8 +44,11 @@ def parse_gongre_efficiency_excel(file_bytes: bytes, biz_date_str: str) -> Dict[
         {"row_label": "其中：换热站外购电量", "unit": "万kWh", "value": station_power_wan_kwh},
         {"row_label": "站内耗热量", "unit": "GJ", "value": get_num(15)},
         {"row_label": "汽网网损量", "unit": "吨", "value": get_num(52)},       # Row 52: 2026年 汽网网损量(T)
+        {"row_label": "汽网网损量", "unit": "吨", "period": "peer", "value": get_num(51)},  # Row 51: 2025年 同期汽网网损量(T)
         {"row_label": "高温水网网损量", "unit": "GJ", "value": get_num(57)},   # Row 57: 2026年 高温水网网损量(GJ)
+        {"row_label": "高温水网网损量", "unit": "GJ", "period": "peer", "value": get_num(56)},  # Row 56: 2025年 同期高温水网网损量(GJ)
         {"row_label": "低温水网网损量", "unit": "GJ", "value": get_num(62)},   # Row 62: 2026年 低温水网网损量(GJ)
+        {"row_label": "低温水网网损量", "unit": "GJ", "period": "peer", "value": get_num(61)},  # Row 61: 2025年 同期低温水网网损量(GJ)
         # 售高温水收入与售汽收入遵循业务要求不做自动识别，留空
         {"row_label": "日最高气温", "unit": "℃", "value": temp_max},
         {"row_label": "日最低气温", "unit": "℃", "value": temp_min},

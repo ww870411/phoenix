@@ -30,13 +30,17 @@ def _build_beihai_workbook_bytes() -> bytes:
     ws.cell(247, 3, 0.8)
     ws.cell(252, 3, 0.3)
     ws.cell(257, 3, 0.4)
-    # 首站供热量（#1首站 + #2首站 + 香水湾）
+    # 首站供热量（本期：#1首站 + #2首站 + 香水湾；同期：Row 468 + Row 484 + Row 497）
     ws.cell(469, 3, 8784.0)
     ws.cell(485, 3, 5876.0)
     ws.cell(498, 3, 190.0)
+    ws.cell(468, 3, 9694.0)
+    ws.cell(484, 3, 13247.0)
+    ws.cell(497, 3, 232.0)
 
     # 水炉部分（刻意在 Row 379 写入数值，验证不映射为外购电量/其中：电厂外购电量）
     ws.cell(343, 3, "#1#2炉")
+    ws.cell(345, 3, 11068.0)
     ws.cell(346, 3, 980.0)
     ws.cell(351, 3, 120.0)
     ws.cell(356, 3, 85.0)
@@ -65,30 +69,40 @@ def test_water_boiler_skips_purchased_power_fields():
     assert res["ok"] is True
 
     wb_sheet = res["data"]["BeiHai_water_boiler_Sheet"]
-    wb_map = {cell["row_label"]: cell["value"] for cell in wb_sheet["cells"]}
+    wb_cur_cells = [cell for cell in wb_sheet["cells"] if cell.get("period") != "peer"]
+    wb_peer_cells = [cell for cell in wb_sheet["cells"] if cell.get("period") == "peer"]
+    wb_map = {cell["row_label"]: cell["value"] for cell in wb_cur_cells}
 
     assert "外购电量" not in wb_map
     assert "其中：电厂外购电量" not in wb_map
     # 水炉耗酸、耗碱没有 Excel 来源，不能用固定零覆盖手填值。
     assert "耗酸量" not in wb_map and "耗碱量" not in wb_map
-    assert wb_sheet["matched_count"] == 9
+    assert wb_sheet["matched_count"] == 11
     assert wb_map["供热量"] == 980.0
+    assert wb_map["首站供热量"] == 980.0
+    assert [(c["row_label"], c["value"]) for c in wb_peer_cells] == [("首站供热量", 11068.0)]
     assert wb_map["耗水量"] == 18.5
     assert wb_map["其中：电厂耗水量"] == 18.5
     assert wb_map["运行水炉数"] == 2
 
     # 联产表与燃气炉表外购电量逻辑保持不变
+    co_gen_cells = res["data"]["BeiHai_co_generation_Sheet"]["cells"]
     co_gen_map = {
         cell["row_label"]: cell["value"]
-        for cell in res["data"]["BeiHai_co_generation_Sheet"]["cells"]
+        for cell in co_gen_cells
+        if cell.get("period") != "peer"
     }
+    co_gen_peer_cells = [cell for cell in co_gen_cells if cell.get("period") == "peer"]
+    gas_cells = res["data"]["BeiHai_gas_boiler_Sheet"]["cells"]
     gas_map = {
         cell["row_label"]: cell["value"]
-        for cell in res["data"]["BeiHai_gas_boiler_Sheet"]["cells"]
+        for cell in gas_cells
     }
     assert co_gen_map["首站供热量"] == 14850.0
+    assert [(c["row_label"], c["value"]) for c in co_gen_peer_cells] == [("首站供热量", 23173.0)]
+    assert all(c.get("period") != "peer" for c in gas_cells)
     assert co_gen_map["外购电量"] == 12.34
     assert co_gen_map["其中：电厂外购电量"] == 12.34
     assert gas_map["外购电量"] == 0.75
     assert gas_map["其中：电厂外购电量"] == 0.75
-    assert res["summary"]["total_matched"] == 35
+    assert res["summary"]["total_matched"] == 38

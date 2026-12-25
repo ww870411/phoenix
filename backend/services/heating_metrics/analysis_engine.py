@@ -47,6 +47,13 @@ from .unit_scope import (
 )
 
 
+NETWORK_LOSS_RATE_ITEMS = (
+    "rate_steam_network_loss",
+    "rate_high_temp_water_network_loss",
+    "rate_low_temp_water_network_loss",
+)
+
+
 def _to_float(val: Any) -> Optional[float]:
     if val is None:
         return None
@@ -69,6 +76,7 @@ class HeatingAnalysisEngine:
         self._daily_engine = DailyDashboardEngine(session, north_three_scope=north_three_scope)
         self._const_period_cache: Dict[str, Dict[Tuple[str, str], float]] = {}
         self._company_all_cache: Dict[Tuple[Any, ...], List[Dict[str, Any]]] = {}
+        self._network_loss_denom_cache: Dict[Tuple[date, date, date, date], Dict[str, Tuple[float, float]]] = {}
         self._preloaded_daily: Dict[Tuple[date, str, str], float] = {}
         self._preloaded_meta: Dict[Tuple[str, str], Tuple[str, str, str]] = {}
         self._preloaded_ranges: List[Tuple[date, date]] = []
@@ -153,6 +161,91 @@ class HeatingAnalysisEngine:
                 self._const_period_cache.setdefault(period, {})[(comp, item)] = val
 
         return dict(self._const_period_cache.get(biz_period, {})), dict(self._const_period_cache.get(peer_period, {}))
+
+    def fetch_network_loss_denominators(
+        self,
+        biz_start: date,
+        biz_end: date,
+        peer_start: date,
+        peer_end: date,
+    ) -> Dict[str, Tuple[float, float]]:
+        """
+        汇总三项网损率的分母（分别按本期区间与同期区间求和）：
+        - 汽网网损率：北海热电联产表供汽量 + 香海热电厂供汽量（排除天然气炉表）；
+        - 高温水网网损率：北海全厂（热电联产+水炉）首站供热量 + 香海热电厂首站供热量；
+        - 低温水网网损率：香海热电厂低真空供热量。
+        """
+        cache_key = (biz_start, biz_end, peer_start, peer_end)
+        if cache_key in self._network_loss_denom_cache:
+            return dict(self._network_loss_denom_cache[cache_key])
+
+        sql = text("""
+            SELECT
+                COALESCE(SUM(CASE
+                    WHEN d.date BETWEEN :biz_start AND :biz_end
+                     AND (
+                         (d.company = 'BeiHai' AND d.sheet_name = 'BeiHai_co_generation_Sheet' AND d.item = 'amount_steam_supply')
+                         OR (d.company = 'XiangHai' AND d.item = 'amount_steam_supply')
+                     )
+                    THEN d.value ELSE 0
+                END), 0) AS steam_biz,
+                COALESCE(SUM(CASE
+                    WHEN d.date BETWEEN :peer_start AND :peer_end
+                     AND (
+                         (d.company = 'BeiHai' AND d.sheet_name = 'BeiHai_co_generation_Sheet' AND d.item = 'amount_steam_supply')
+                         OR (d.company = 'XiangHai' AND d.item = 'amount_steam_supply')
+                     )
+                    THEN d.value ELSE 0
+                END), 0) AS steam_peer,
+                COALESCE(SUM(CASE
+                    WHEN d.date BETWEEN :biz_start AND :biz_end
+                     AND d.company IN ('BeiHai', 'XiangHai')
+                     AND d.item = 'amount_first_station_heat_supply'
+                    THEN d.value ELSE 0
+                END), 0) AS high_temp_biz,
+                COALESCE(SUM(CASE
+                    WHEN d.date BETWEEN :peer_start AND :peer_end
+                     AND d.company IN ('BeiHai', 'XiangHai')
+                     AND d.item = 'amount_first_station_heat_supply'
+                    THEN d.value ELSE 0
+                END), 0) AS high_temp_peer,
+                COALESCE(SUM(CASE
+                    WHEN d.date BETWEEN :biz_start AND :biz_end
+                     AND d.company = 'XiangHai'
+                     AND d.item = 'amount_low_vacuum_heat_supply'
+                    THEN d.value ELSE 0
+                END), 0) AS low_temp_biz,
+                COALESCE(SUM(CASE
+                    WHEN d.date BETWEEN :peer_start AND :peer_end
+                     AND d.company = 'XiangHai'
+                     AND d.item = 'amount_low_vacuum_heat_supply'
+                    THEN d.value ELSE 0
+                END), 0) AS low_temp_peer
+            FROM daily_basic_data d
+            WHERE d.date BETWEEN :source_start AND :source_end
+              AND d.company IN ('BeiHai', 'XiangHai')
+              AND d.item IN ('amount_steam_supply', 'amount_first_station_heat_supply', 'amount_low_vacuum_heat_supply')
+        """)
+        row = self.session.execute(sql, {
+            "biz_start": biz_start,
+            "biz_end": biz_end,
+            "peer_start": peer_start,
+            "peer_end": peer_end,
+            "source_start": min(biz_start, biz_end, peer_start, peer_end),
+            "source_end": max(biz_start, biz_end, peer_start, peer_end),
+        }).fetchone()
+
+        result = {
+            "steam": (float(row[0] or 0.0), float(row[1] or 0.0)),
+            "high_temp": (float(row[2] or 0.0), float(row[3] or 0.0)),
+            "low_temp": (float(row[4] or 0.0), float(row[5] or 0.0)),
+        } if row else {
+            "steam": (0.0, 0.0),
+            "high_temp": (0.0, 0.0),
+            "low_temp": (0.0, 0.0),
+        }
+        self._network_loss_denom_cache[cache_key] = result
+        return dict(result)
 
     def fetch_base_aggregated_range(
         self,
@@ -760,6 +853,25 @@ class HeatingAnalysisEngine:
                 "value_biz_date": eff_b, "value_peer_date": eff_p,
             })
 
+            # 三项网损率仅在供热公司（及主城区口径复用）产出；分母为 0 时返回 None。
+            if c == "GongRe":
+                denoms = self.fetch_network_loss_denominators(biz_start, biz_end, peer_start, peer_end)
+                for rate_item, rate_cn, num_item, denom_key in (
+                    ("rate_steam_network_loss", "汽网网损率", "amount_steam_network_loss", "steam"),
+                    ("rate_high_temp_water_network_loss", "高温水网网损率", "amount_high_temp_water_network_loss", "high_temp"),
+                    ("rate_low_temp_water_network_loss", "低温水网网损率", "amount_low_temp_water_network_loss", "low_temp"),
+                ):
+                    num_b, num_p = _get_raw(num_item)
+                    den_b, den_p = denoms[denom_key]
+                    val_b, val_p = _div(num_b, num_p, den_b, den_p)
+                    results.append({
+                        "company": c, "company_cn": c_cn,
+                        "item": rate_item, "item_cn": rate_cn, "unit": "%",
+                        "biz_date": biz_end, "peer_date": peer_end,
+                        "value_biz_date": round(val_b, 6) if val_b is not None else None,
+                        "value_peer_date": round(val_p, 6) if val_p is not None else None,
+                    })
+
         if target_company is None:
             self._company_all_cache[cache_key] = list(results)
         return results
@@ -833,6 +945,9 @@ class HeatingAnalysisEngine:
             "rate_power_per_10k_m2",
             "rate_water_per_10k_m2",
             "rate_overall_efficiency",
+            "rate_steam_network_loss",
+            "rate_high_temp_water_network_loss",
+            "rate_low_temp_water_network_loss",
             "eco_direct_income",
             "eco_marginal_profit",
             "eco_comparable_marginal_profit",
@@ -978,6 +1093,21 @@ class HeatingAnalysisEngine:
                 "value_biz_date": (w_zc_b / zc_area_biz) if zc_area_biz else None,
                 "value_peer_date": (w_zc_p / zc_area_peer) if zc_area_peer else None,
             })
+
+            # 主城区三项网损率与供热公司口径完全相等（原样保留 None，不做 0 值转换）。
+            for r in company_rows:
+                if r.get("company") == "GongRe" and r.get("item") in NETWORK_LOSS_RATE_ITEMS:
+                    results.append({
+                        "company": "ZhuChengQu",
+                        "company_cn": "主城区",
+                        "item": r["item"],
+                        "item_cn": r["item_cn"],
+                        "unit": r["unit"],
+                        "biz_date": r["biz_date"],
+                        "peer_date": r["peer_date"],
+                        "value_biz_date": r["value_biz_date"],
+                        "value_peer_date": r["value_peer_date"],
+                    })
 
         # ==========================================
         # 全集团 (Group)

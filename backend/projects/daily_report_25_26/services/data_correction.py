@@ -11,6 +11,9 @@ from sqlalchemy.exc import IntegrityError
 from backend.db.database_daily_report_25_26 import (
     Base, DailyBasicData, CoalInventoryData, SessionLocal, engine,
 )
+from backend.projects.daily_report_25_26.services.efficiency_common import (
+    PEER_EDITABLE_EFFICIENCY_ITEMS,
+)
 from backend.services.auth_manager import EAST_8
 
 PROJECT = "daily_report_25_26"
@@ -239,6 +242,9 @@ def validate_regular_submission(actor, sheet_key, payload):
         _, cells = build_cells(db, sheet_key, business_date, actor)
         for cell in cells:
             if "同期" in cell["column"] and number(rows[cell["row_index"]][cell["col_index"]]) != cell["old_value"]:
+                # 例外：本次新增的能效指标允许在当前未审批业务日随普通填报一并提交同期值。
+                if (sheet_key, cell["identity"].get("item")) in PEER_EDITABLE_EFFICIENCY_ITEMS:
+                    continue
                 raise HTTPException(403, "同期值只能通过修正申请修改")
     try:
         peer = business_date.replace(year=business_date.year - 1)

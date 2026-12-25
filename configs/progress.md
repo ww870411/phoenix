@@ -1,5 +1,81 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-25 补录北海水炉全历史首站供热量并在数据查询与分析页接入 8 项指标及 3 项网损率
+- **缘由**：为北海水炉历史记录补齐 `首站供热量`（等于当日 `供热量`），并在「数据查询与分析」页接入本次新增的 5 个基础指标及 3 个网损率计算指标（其中高温水网网损率分母纳入北海全厂首站供热量，百分数按 `0.2 → 20%` 缩放展示）。
+- **改动点**：
+  - **本地数据库（`daily_basic_data`）**：幂等补录 `BeiHai_water_boiler_Sheet` 全历史 `amount_first_station_heat_supply`（`2024-11-01 ~ 2026-12-24`，共 `359` 条，合计 `4664644.0000 GJ`，与 `amount_heat_supply` 0 差异）。
+  - [数据结构_数据分析表.json](file:///D:/编程项目/phoenix/backend_data/projects/daily_report_25_26/config/数据结构_数据分析表.json)：`主要指标字典` 新增 5 个基础指标与 3 个网损率（`rate_steam_network_loss`、`rate_high_temp_water_network_loss`、`rate_low_temp_water_network_loss`）。
+  - [analysis_engine.py](file:///D:/编程项目/phoenix/backend/services/heating_metrics/analysis_engine.py)：新增 `fetch_network_loss_denominators()`（汽网分母限定北海热电联产表+香海；高温水网分母取北海全厂+香海；低温水网取香海低真空）；在 `GongRe` 与 `ZhuChengQu` 两个口径产出完全相等的三项网损率（分母为 0 返回 `None`，`Group` 与其他单位不产出）。
+  - [legacy_full.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/api/legacy_full.py) & [data_analysis.py](file:///D:/编程项目/phoenix/backend/services/data_analysis.py)：将 3 个网损率加入 `NON_ACCUMULATION_METRICS` 与 `PERCENTAGE_SCALE_METRICS`（因子 `100.0`）。
+  - [analysisMetricCategories.js](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/constants/analysisMetricCategories.js)：`首站供热量`、`低真空供热量` 归入「主要产销指标」；3 个网损量与 3 个网损率归入「站耗与热网损耗」。
+  - 新建单元测试 [test_network_loss_analysis.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/tests/test_network_loss_analysis.py)。
+- **验证**：
+  - 数据库补录核验：`359` 条，`diff_count = 0`；
+  - `pytest`（`test_network_loss_analysis.py` + `test_unit_scope_modes.py`）→ **11 passed**；
+  - 实库 `/data_analysis/schema` 与 `/data_analysis/query` 核验全部匹配手算 SQL：`2026-12-01` 单日（汽网 `19.10%` / 高温水网 `8.41%` / 低温水网 `4.97%`），`2026-11-01~12-24` 累计（`24.23%` / `12.93%` / `14.92%`），`GongRe == ZhuChengQu`，`Group` 标记 `missing=True`，北海全厂 `首站供热量 = 24056.0 GJ`；
+  - `npm --prefix frontend run build` → 生产构建成功（`29.43s`）。
+- **回滚方式**：回退上述代码/配置改动；数据库补录可使用 `DELETE FROM daily_basic_data WHERE company='BeiHai' AND sheet_name='BeiHai_water_boiler_Sheet' AND item='amount_first_station_heat_supply';` 回滚。
+
+## 2026-12-25 为北海水炉表新增「首站供热量」并与「供热量」建立指标联动
+- **缘由**：北海热电厂水炉供热量同样属于首站供热量口径，需在 `BeiHai_water_boiler_Sheet` 的“供热量”下方新增“首站供热量”（GJ）并与之联动相等，同步接入能效报表解析（本期 + 同期）和同期值例外白名单。
+- **改动点**：
+  - `backend_data/projects/daily_report_25_26/config/数据结构_基本指标表.json`：`BeiHai_water_boiler_Sheet` 在“供热量”后新增 `["首站供热量", "GJ", "", "", ""]`，`项目字典` 新增 `"amount_first_station_heat_supply": "首站供热量"`，`指标联动` 新增 `"供热量": ["首站供热量"]`。
+  - `backend/projects/daily_report_25_26/services/efficiency_common.py`：`PEER_EDITABLE_EFFICIENCY_ITEMS` 增加 `("BeiHai_water_boiler_Sheet", "amount_first_station_heat_supply")`。
+  - `backend/projects/daily_report_25_26/services/beihai_efficiency_parser.py`：水炉表新增 `首站供热量` 本期（与 `供热量` 同取 `Row 346`）与同期（`Row 345`）。
+  - `frontend/src/projects/daily_report_25_26/composables/efficiencyFill.js`：`PEER_EDITABLE_EFFICIENCY_LABELS` 增加 `BeiHai_water_boiler_Sheet: ['首站供热量']`。
+  - `frontend/src/projects/daily_report_25_26/pages/DataEntryView.vue`：`handleAfterEdit()` 联动传播中增加防越权保护，非 `Global_admin` 编辑同期列白名单行时禁止反向联动写入非白名单行（如 `供热量`）。
+  - 测试：更新 `test_beihai_efficiency_parser.py`、`test_efficiency_import.py`、`test_data_correction.py`、`efficiencyFill.test.js`。
+- **验证**：
+  - `pytest`（4 个测试文件）→ **44 passed, 1 skipped**；
+  - `node --test`（2 个测试文件）→ **6 passed**；
+  - 只读脚本验证 JSON UTF-8 无 BOM、`_apply_linkage_constraints` 联动正常，真实北海能效表 `2026-12-01` 水炉 `供热量=9206.0 / 首站供热量=9206.0 / peer=11068.0`；
+  - `npm --prefix frontend run build` → 生产构建成功（`23.50s`）。
+- **回滚方式**：回退本次修改的配置、后端 2 个服务文件、前端 2 个文件及对应测试文件即可。
+
+## 2026-12-25 为三家新增能效指标开放导入与普通填报同期值例外权限
+- **缘由**：后续新产生的业务日数据库中不再预存同期值，需仅针对本次新增的 6 个表指标在「上传能效分析表」时同时回填本期与同期值，并允许各单位普通账号在当前未审批业务日编辑和提交这 6 个指标的同期值；其余所有指标的同期值及历史/已审批日期继续严格只读与 403 拦截。
+- **改动点**：
+  - 后端白名单与解析器：
+    - `backend/projects/daily_report_25_26/services/efficiency_common.py`：新增 `PEER_EDITABLE_EFFICIENCY_ITEMS`（6 组 `(sheet_key, item)` 白名单），在 `skipped` 条目中补充 `period` 字段；
+    - `backend/projects/daily_report_25_26/services/beihai_efficiency_parser.py`：热电联产表 `首站供热量` 追加同期项（`Row 468+484+497`）；
+    - `backend/projects/daily_report_25_26/services/xianghai_efficiency_parser.py`：`首站供热量`、`低真空供热量` 追加同期项（`Row 346`、`Row 54`）；
+    - `backend/projects/daily_report_25_26/services/gongre_efficiency_parser.py`：`汽网网损量`、`高温水网网损量`、`低温水网网损量` 追加同期项（`Row 51`、`Row 56`、`Row 61`）；
+    - `backend/projects/daily_report_25_26/services/data_correction.py`：`validate_regular_submission()` 在日期/审批校验通过后，仅对命中 `PEER_EDITABLE_EFFICIENCY_ITEMS` 的同期单元格放行。
+  - 前端回填与网格权限：
+    - 新建 `frontend/src/projects/daily_report_25_26/composables/efficiencyFill.js`（白名单 `PEER_EDITABLE_EFFICIENCY_LABELS` 与纯函数 `writeEfficiencyCells`）；
+    - `frontend/src/projects/daily_report_25_26/pages/DataEntryView.vue`：接入 `efficiencyFill.js`，在 `applyReadonlyToColumns()` 与 `handleAfterEdit()` 中仅对白名单行在当前未审批业务日开放同期列可写，其余同期单元格维持只读与编辑拦截，并在异常提示中标注`（同期）`。
+  - 测试：更新 `test_beihai_efficiency_parser.py`、`test_efficiency_import.py`、`test_data_correction.py`，新建 `efficiencyFill.test.js`。
+- **验证**：
+  - `$env:PYTHONPATH=".;backend"; python -m pytest backend/projects/daily_report_25_26/tests/test_beihai_efficiency_parser.py backend/projects/daily_report_25_26/tests/test_efficiency_import.py backend/projects/daily_report_25_26/tests/test_data_correction.py backend/projects/daily_report_25_26/tests/test_auth_sheet_rules.py -v` → **44 passed, 1 skipped**；
+  - `node --test frontend/src/projects/daily_report_25_26/composables/efficiencyFill.test.js frontend/src/projects/daily_report_25_26/composables/complaintFill.test.js` → **6 passed**；
+  - 三份真实 Excel（`2026-11-01`、`2026-12-01`）只读校验全部匹配原表且无任何非白名单指标产出 `period == "peer"`；
+  - `npm --prefix frontend run build` → 生产构建成功（`23.72s`）。
+- **回滚方式**：回退本次修改的后端 5 个文件、前端 `DataEntryView.vue` 与新增的 `efficiencyFill.js` 及对应测试文件即可。
+
+## 2026-12-25 批量补录三家能效表 2026-11-01~12-24 及同期新增指标数据入库
+- **缘由**：将三份最新能效分析表中新增的 6 个表指标在 `2026-11-01` 至 `2026-12-24`（本期 54 天）及 `2025-11-01` 至 `2025-12-24`（同期 54 天）的数值补录进 `daily_basic_data`（共 `648` 条）。
+- **改动点（数据写入，无业务代码修改）**：
+  - 使用一次性脚本（scratch 目录 `import_new_efficiency_metrics.py`）先 `--dry-run` 确认待写 `648` 条、库内冲突 `0` 条，再以单事务 `ON CONFLICT (company, sheet_name, item, date) DO UPDATE` 写入 `daily_basic_data`（`status='submit'`、`note=NULL`、`value` 保留 4 位小数）：
+    - `BeiHai_co_generation_Sheet`：`amount_first_station_heat_supply`（首站供热量，GJ）本期 `Row 469+485+498`、同期 `Row 468+484+497`，共 `108` 条（2026/2025 各 54 条）；
+    - `XiangHai_Sheet`：`amount_first_station_heat_supply`（首站供热量，GJ）`Row 347/346`、`amount_low_vacuum_heat_supply`（低真空供热量，GJ）`Row 55/54`，共 `216` 条；
+    - `GongRe_Sheet`：`amount_steam_network_loss`（汽网网损量，吨）`Row 52/51`、`amount_high_temp_water_network_loss`（高温水网网损量，GJ）`Row 57/56`、`amount_low_temp_water_network_loss`（低温水网网损量，GJ）`Row 62/61`，共 `324` 条。
+- **验证（L3）**：
+  - 数据库分组核验：12 组（6 指标 × 2025/2026）各精确 `54` 条，合计 `648` 条，`0` 条 NULL；17 个抽样日期数值精确一致；
+  - 镜像查询接口 `legacy_full.query_sheet` 对三张表 `2026-11-01`、`2026-12-24` 回填验证全部返回 HTTP `200`，本期列与同期列均精确回填。
+- **回滚方式**：
+  ```sql
+  DELETE FROM daily_basic_data
+  WHERE sheet_name IN ('BeiHai_co_generation_Sheet', 'XiangHai_Sheet', 'GongRe_Sheet')
+    AND item IN (
+      'amount_first_station_heat_supply',
+      'amount_low_vacuum_heat_supply',
+      'amount_steam_network_loss',
+      'amount_high_temp_water_network_loss',
+      'amount_low_temp_water_network_loss'
+    )
+    AND ((date BETWEEN '2026-11-01' AND '2026-12-24') OR (date BETWEEN '2025-11-01' AND '2025-12-24'));
+  ```
+
 ## 2026-12-25 扩展三家能效分析表解析服务支持新增本期指标自动识别
 - **缘由**：配合当日在北海热电联产表、香海表、供热公司表中新增的基础指标，在「上传能效分析表」功能中自动识别填入这些指标的本期值（不触碰同期、空白/异常不覆盖日报原值）。
 - **改动点**：

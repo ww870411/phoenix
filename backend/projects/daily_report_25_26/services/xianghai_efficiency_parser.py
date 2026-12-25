@@ -1,6 +1,7 @@
 """
 香海热电厂能效分析表（Excel）解析服务
-严格仅抽取【本期】生产数据，严禁触碰或改变同期值数据。
+原则上仅抽取【本期】生产数据，严禁触碰其他指标同期值。
+唯一例外：新增指标「首站供热量」「低真空供热量」同时抽取本期（347/55）与同期（346/54）。
 对应生产日报子表：
 XiangHai_Sheet: 4.香海热电厂表
 """
@@ -28,7 +29,9 @@ def parse_xianghai_efficiency_excel(file_bytes: bytes, biz_date_str: str) -> Dic
         {"row_label": "供热量", "unit": "GJ", "value": get_num(50)},
         {"row_label": "供汽量", "unit": "吨", "value": get_num(43)},
         {"row_label": "首站供热量", "unit": "GJ", "value": get_num(347)},      # Row 347: 2026 香海高温水首站供热量
+        {"row_label": "首站供热量", "unit": "GJ", "period": "peer", "value": get_num(346)},  # Row 346: 2025 同期首站供热量
         {"row_label": "低真空供热量", "unit": "GJ", "value": get_num(55)},     # Row 55: 2026 低真空供热总量
+        {"row_label": "低真空供热量", "unit": "GJ", "period": "peer", "value": get_num(54)},  # Row 54: 2025 同期低真空供热总量
         {"row_label": "售电量", "unit": "万kWh", "value": get_num(28)},
         {"row_label": "原煤耗量", "unit": "吨", "value": get_num(58)},
         {"row_label": "标煤耗量", "unit": "吨", "value": get_num(63)},

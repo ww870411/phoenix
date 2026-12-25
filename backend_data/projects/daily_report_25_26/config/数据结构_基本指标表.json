@@ -300,6 +300,13 @@
         ""
       ],
       [
+        "首站供热量",
+        "GJ",
+        "",
+        "",
+        ""
+      ],
+      [
         "原煤耗量",
         "吨",
         "",
@@ -402,6 +409,7 @@
       "amount_power_generation": "发电量",
       "amount_heat_supply": "供热量",
       "amount_steam_supply": "供汽量",
+      "amount_first_station_heat_supply": "首站供热量",
       "amount_power_sales": "售电量",
       "consumption_amount_raw_coal": "原煤耗量",
       "consumption_std_coal": "标煤耗量",
@@ -434,6 +442,9 @@
       "additional_information": "突发情况说明"
     },
     "指标联动": {
+      "供热量": [
+        "首站供热量"
+      ],
       "耗水量": [
         "其中：电厂耗水量"
       ],

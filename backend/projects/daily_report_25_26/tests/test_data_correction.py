@@ -309,6 +309,45 @@ class DataCorrectionTests(TestCase):
             self.assertEqual(self.create()["status"], "pending")
         self.assertIs(service.validate_regular_submission(self.admin, SHEET, payload), payload)
 
+    def test_ordinary_submission_allows_peer_only_for_whitelisted_new_metrics(self):
+        from backend.services.auth_manager import auth_manager
+        from backend.services.workflow_status import workflow_status_manager
+        cases = [
+            ("BeiHai_co_generation_Sheet", "BeiHai", {"首站供热量"}),
+            ("BeiHai_water_boiler_Sheet", "BeiHai", {"首站供热量"}),
+            ("XiangHai_Sheet", "XiangHai", {"首站供热量", "低真空供热量"}),
+            ("GongRe_Sheet", "GongRe", {"汽网网损量", "高温水网网损量", "低温水网网损量"}),
+        ]
+        with patch.object(auth_manager, "current_biz_date", return_value=DAY), patch.object(workflow_status_manager, "is_unit_approved", return_value=False) as approved:
+            for sheet_name, unit_id, allowed_labels in cases:
+                user = actor(unit=unit_id)
+                payload = self.regular_payload(sheet=sheet_name)
+                row_idx_by_label = {r[0]: i for i, r in enumerate(payload["rows"])}
+                for label in allowed_labels:
+                    payload["rows"][row_idx_by_label[label]][3] = "123.45"
+                trusted = service.validate_regular_submission(user, sheet_name, payload)
+                self.assertEqual(trusted["unit_id"], unit_id)
+
+                # 非白名单指标的同期值仍被 403 拦截
+                non_allowed_label = next(lbl for lbl in row_idx_by_label if lbl not in allowed_labels and payload["rows"][row_idx_by_label[lbl]][1] != "-")
+                bad = self.regular_payload(sheet=sheet_name)
+                bad["rows"][row_idx_by_label[non_allowed_label]][3] = "999"
+                with self.assertRaises(HTTPException) as err:
+                    service.validate_regular_submission(user, sheet_name, bad)
+                self.assertEqual(err.exception.status_code, 403)
+
+                # 历史日期或已审批状态下，白名单指标同样不可通过普通提交修改同期值
+                past = dict(payload, biz_date="2025-11-09")
+                with self.assertRaises(HTTPException) as err:
+                    service.validate_regular_submission(user, sheet_name, past)
+                self.assertEqual(err.exception.status_code, 403)
+
+                approved.return_value = True
+                with self.assertRaises(HTTPException) as err:
+                    service.validate_regular_submission(user, sheet_name, payload)
+                self.assertEqual(err.exception.status_code, 403)
+                approved.return_value = False
+
     def test_ordinary_submission_rejects_malformed_rows_and_preserves_other_pages(self):
         from backend.services.auth_manager import auth_manager
         from backend.services.workflow_status import workflow_status_manager

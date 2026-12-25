@@ -452,6 +452,11 @@ import { useAuthStore } from '../store/auth'
 import { entryContextKey, requireEntryQuery, requireSubmissionSuccess } from '../composables/entrySubmissionGuard'
 import { prepareComplaintFill } from '../composables/complaintFill'
 import { correctionValue } from '../composables/dataCorrectionPresentation'
+import {
+  hasEfficiencyPeerAllowed,
+  isEfficiencyPeerAllowed,
+  writeEfficiencyCells as applyEfficiencyCellsToGrid,
+} from '../composables/efficiencyFill'
 
 // --- 基本路由和状态 --- 
 const route = useRoute()
@@ -1922,8 +1927,23 @@ function applyReadonlyToColumns() {
   gridColumns.value = gridColumns.value.map((def, index) => {
     const isBaseLocked = index <= readOnlyThreshold.value;
     let locked = isBaseLocked || shouldLockAll;
-    // 同期值字段权限控制：除 Global_admin 之外，全量强制设为只读不可修改
-    if (!correctionMode.value && !isGlobalAdmin.value && isPeerColumnIndex(index, def.name)) {
+    // 同期值字段权限控制：除 Global_admin 外默认锁定；仅白名单新增指标在当前开放业务日可编辑同期值
+    const isPeerCol = !correctionMode.value && !isGlobalAdmin.value && isPeerColumnIndex(index, def.name);
+    if (isPeerCol) {
+      if (!shouldLockAll && hasEfficiencyPeerAllowed(activeSheetKey.value)) {
+        const originalProperties = Object.prototype.hasOwnProperty.call(def, '__correctionProperties') ? def.__correctionProperties : def.cellProperties;
+        const decorated = { ...def, __correctionProperties: originalProperties,
+          cellProperties: props => {
+            const original = originalProperties?.(props) || {};
+            const pending = correctionCellMap.value.get(`${props.rowIndex}:${index}`)?.pending_request_id;
+            return pending ? { ...original, style: { ...(original.style || {}), boxShadow: 'inset 0 0 0 2px #2563eb' }, title: `修正申请 #${pending} 待审批` } : original;
+          } };
+        return {
+          ...decorated,
+          readonly: props => shouldLockAll || !isEfficiencyPeerAllowed(activeSheetKey.value, gridSource.value?.[props.rowIndex]?.c0),
+          __locked: isBaseLocked,
+        };
+      }
       locked = true;
     }
     const originalProperties = Object.prototype.hasOwnProperty.call(def, '__correctionProperties') ? def.__correctionProperties : def.cellProperties;
@@ -3027,7 +3047,10 @@ async function onEfficiencyFileSelected(event) {
       `${bizDate.value} 已回填 ${written} 项，空白跳过 ${summary.blank_count || 0} 项，异常跳过 ${invalid.length} 项。`,
     ]
     if (invalid.length) {
-      messages.push('异常指标：' + invalid.map(item => [item.sheet_name, item.sub_label, item.row_label].filter(Boolean).join(' / ')).join('、') + '。')
+      messages.push('异常指标：' + invalid.map(item => {
+        const label = [item.sheet_name, item.sub_label, item.row_label].filter(Boolean).join(' / ')
+        return item.period === 'peer' ? `${label}（同期）` : label
+      }).join('、') + '。')
     }
     if (missed > 0) messages.push(`另有 ${missed} 项未匹配到可写的本期单元格。`)
     if (summary.all_zero_or_empty) messages.push('本次未识别到非零值，请确认原表当天是否已填写。')
@@ -3043,25 +3066,18 @@ async function onEfficiencyFileSelected(event) {
   }
 }
 
-// 三家能效表只回填明确匹配的本期数值。分中心必须同时匹配指标和中心名。
-function writeEfficiencyCells(cells, source, tableRows, cols, baseCols) {
-  const col = baseCols.findIndex(name => String(name).includes('本期'))
-  const target = col >= 0 ? col : cols.findIndex(name => String(name).includes('本期') || name === bizDate.value)
-  if (target < 0 || target >= cols.length || isPeerColumnForTable(target, cols, baseCols)) return 0
-  let written = 0
-  for (const cell of cells) {
-    if (!Number.isFinite(cell.value) || (cell.col_index != null && cell.col_index !== target)) continue
-    const label = String(cell.row_label || '').trim()
-    const sub = String(cell.sub_label || '').trim()
-    const index = source.findIndex(row => String(row.c0 ?? '').trim() === label &&
-      (!sub || String(row.c1 ?? '').trim() === sub))
-    if (!label || index < 0 || !tableRows[index]) continue
-    const value = String(cell.value)
-    source[index][`c${target}`] = value
-    tableRows[index][target] = value
-    written++
-  }
-  return written
+// 三家能效表默认只回填本期数值；仅白名单新增指标允许同时回填同期数值。
+function writeEfficiencyCells(sheetKey, cells, source, tableRows, cols, baseCols) {
+  return applyEfficiencyCellsToGrid({
+    sheetKey,
+    cells,
+    source,
+    tableRows,
+    cols,
+    baseCols,
+    bizDate: bizDate.value,
+    isPeerColumn: isPeerColumnForTable,
+  })
 }
 
 function isPeerColumnForTable(colIdx, tableCols, baseCols = null) {
@@ -3090,7 +3106,7 @@ async function applyEfficiencyDataToSheets(sheetsData) {
 
     if (sheetKey === activeSheetKey.value) {
       // 解析结果已逐项给出联动指标，不遍历整张表同步，以免覆盖跳过项。
-      const count = writeEfficiencyCells(cells, gridSource.value, rows.value, columns.value, baseColumns.value)
+      const count = writeEfficiencyCells(sheetKey, cells, gridSource.value, rows.value, columns.value, baseColumns.value)
       if (count > 0) {
         written += count
         dirtySheets.add(sheetKey)
@@ -3194,7 +3210,7 @@ async function applyEfficiencyDataToSheets(sheetsData) {
       }
 
       if (cached && Array.isArray(cached.gridSource)) {
-        const count = writeEfficiencyCells(cells, cached.gridSource, cached.rows, cached.columns, cached.baseColumns || [])
+        const count = writeEfficiencyCells(sheetKey, cells, cached.gridSource, cached.rows, cached.columns, cached.baseColumns || [])
         if (count) {
           dirtySheets.add(sheetKey)
           written += count
@@ -3218,10 +3234,12 @@ function handleAfterEdit(evt) {
   for (const change of changes) {
     const { rowIndex, prop, val } = change || {};
     if (rowIndex == null || !prop) continue;
-    // 非 Global_admin 用户严禁修改同期值列
+    // 非 Global_admin 用户默认严禁修改同期值列（白名单新增指标除外）
     const colIdx = parseInt(String(prop).replace('c', ''), 10);
     if (!isNaN(colIdx) && !isGlobalAdmin.value && isPeerColumnIndex(colIdx)) {
-      continue;
+      if (!isEfficiencyPeerAllowed(activeSheetKey.value, gridSource.value?.[rowIndex]?.c0)) {
+        continue;
+      }
     }
     if (!gridSource.value[rowIndex]) continue;
     gridSource.value[rowIndex][prop] = val;
@@ -3247,8 +3265,13 @@ function handleAfterEdit(evt) {
           }
           isApplyingLinkage = true;
           try {
+            const isPeerEdit = !isNaN(colIdx) && !isGlobalAdmin.value && isPeerColumnIndex(colIdx);
             related.forEach((linkedIdx) => {
               if (!gridSource.value[linkedIdx]) return;
+              // 非 Global_admin 编辑同期列白名单行时，禁止反向联动写入非白名单行（如供热量）。
+              if (isPeerEdit && !isEfficiencyPeerAllowed(activeSheetKey.value, gridSource.value[linkedIdx].c0)) {
+                return;
+              }
               gridSource.value[linkedIdx][prop] = val;
               scheduleValidation(linkedIdx);
             });

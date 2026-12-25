@@ -54,11 +54,11 @@ def test_beihai_idle_water_boilers_and_auxiliary_column():
                                "T346": 0, "T366": 154.166, "T351": "#REF!", "T429": "停运"})
     result = beihai(raw, "2026-12-18")
     assert values(result, "BeiHai_water_boiler_Sheet") == {
-        "供热量": 0, "耗水量": 154.166, "其中：电厂耗水量": 154.166,
+        "供热量": 0, "首站供热量": 0, "耗水量": 154.166, "其中：电厂耗水量": 154.166,
     }
     assert values(result, "BeiHai_gas_boiler_Sheet") == {"运行天然气炉数": 0}
     assert result["summary"]["invalid_count"] == 1
-    assert result["summary"]["blank_count"] == 30
+    assert result["summary"]["blank_count"] == 32
     assert not result["summary"]["all_zero_or_empty"]
 
 
@@ -74,7 +74,7 @@ def test_xianghai_serial_date_conversion_and_partial_data():
         "运行汽炉数": 2, "运行汽轮机数": 1,
     }
     assert result["summary"]["invalid_count"] == 4
-    assert result["summary"]["blank_count"] == 10
+    assert result["summary"]["blank_count"] == 12
 
 
 def test_gongre_negative_temperature_and_missing_power():
@@ -94,43 +94,64 @@ def test_empty_and_zero_only_are_not_blocked(status, matched):
 
 
 @pytest.mark.parametrize(
-    "cells,expected_value,expected_reason",
+    "cells,expected_cur,expected_peer,expected_reason",
     [
-        ({"C469": 8784, "C485": 5876, "C498": 190}, 14850.0, None),
-        ({"C469": 8784, "C485": 5876}, 14660.0, None),
-        ({}, None, "blank"),
-        ({"C469": 8784, "C485": "#VALUE!", "C498": 190}, None, "invalid"),
+        ({"C469": 8784, "C485": 5876, "C498": 190, "C468": 9694, "C484": 13247, "C497": 232}, 14850.0, 23173.0, None),
+        ({"C469": 8784, "C485": 5876, "C468": 9694, "C484": 13247}, 14660.0, 22941.0, None),
+        ({}, None, None, "blank"),
+        ({"C469": 8784, "C485": "#VALUE!", "C498": 190, "C468": 9694, "C484": "#REF!", "C497": 232}, None, None, "invalid"),
     ],
 )
-def test_beihai_first_station_heat_sum_boundaries(cells, expected_value, expected_reason):
+def test_beihai_first_station_heat_sum_boundaries(cells, expected_cur, expected_peer, expected_reason):
     result = beihai(workbook("2026.12", {"C1": date(2026, 12, 1), **cells}), "2026-12-01")
     co_gen = result["data"]["BeiHai_co_generation_Sheet"]["cells"]
-    matched = [c for c in co_gen if c["row_label"] == "首站供热量"]
+    cur_matched = [c for c in co_gen if c["row_label"] == "首站供热量" and c.get("period") != "peer"]
+    peer_matched = [c for c in co_gen if c["row_label"] == "首站供热量" and c.get("period") == "peer"]
+    assert all(c["row_label"] == "首站供热量" for c in co_gen if c.get("period") == "peer")
     if expected_reason is None:
-        assert len(matched) == 1
-        assert matched[0]["unit"] == "GJ"
-        assert matched[0]["value"] == expected_value
+        assert len(cur_matched) == 1 and cur_matched[0]["unit"] == "GJ" and cur_matched[0]["value"] == expected_cur
+        assert len(peer_matched) == 1 and peer_matched[0]["unit"] == "GJ" and peer_matched[0]["value"] == expected_peer
     else:
-        assert not matched
-        skipped = [
-            s for s in result["summary"]["skipped"]
-            if s["sheet_key"] == "BeiHai_co_generation_Sheet" and s["row_label"] == "首站供热量"
-        ]
-        assert len(skipped) == 1 and skipped[0]["reason"] == expected_reason
+        assert not cur_matched and not peer_matched
+        for period in ("current", "peer"):
+            skipped = [
+                s for s in result["summary"]["skipped"]
+                if s["sheet_key"] == "BeiHai_co_generation_Sheet"
+                and s["row_label"] == "首站供热量"
+                and s.get("period") == period
+            ]
+            assert len(skipped) == 1 and skipped[0]["reason"] == expected_reason
 
 
 def test_xianghai_new_heat_indicators():
-    raw = workbook("香海2026.12", {"C2": date(2026, 12, 1), "C55": 4344, "C347": 11152})
+    raw = workbook(
+        "香海2026.12",
+        {"C2": date(2026, 12, 1), "C55": 4344, "C54": 7423, "C347": 11152, "C346": 14704},
+    )
     result = xianghai(raw, "2026-12-01")
-    by_label = {c["row_label"]: c for c in result["data"]["XiangHai_Sheet"]["cells"]}
-    assert by_label["首站供热量"]["unit"] == "GJ" and by_label["首站供热量"]["value"] == 11152.0
-    assert by_label["低真空供热量"]["unit"] == "GJ" and by_label["低真空供热量"]["value"] == 4344.0
+    cells = result["data"]["XiangHai_Sheet"]["cells"]
+    cur_by_label = {c["row_label"]: c for c in cells if c.get("period") != "peer"}
+    peer_by_label = {c["row_label"]: c for c in cells if c.get("period") == "peer"}
+    assert set(peer_by_label) == {"首站供热量", "低真空供热量"}
+    assert cur_by_label["首站供热量"]["unit"] == "GJ" and cur_by_label["首站供热量"]["value"] == 11152.0
+    assert peer_by_label["首站供热量"]["unit"] == "GJ" and peer_by_label["首站供热量"]["value"] == 14704.0
+    assert cur_by_label["低真空供热量"]["unit"] == "GJ" and cur_by_label["低真空供热量"]["value"] == 4344.0
+    assert peer_by_label["低真空供热量"]["unit"] == "GJ" and peer_by_label["低真空供热量"]["value"] == 7423.0
 
 
 def test_gongre_new_network_loss_indicators():
-    raw = workbook("2026.11", {"D2": date(2026, 11, 2), "D52": 818, "D57": 4737, "D62": -460})
+    raw = workbook(
+        "2026.11",
+        {"D2": date(2026, 11, 2), "D52": 818, "D51": 244, "D57": 4737, "D56": 5955, "D62": -460, "D61": -1572},
+    )
     result = gongre(raw, "2026-11-02")
-    by_label = {c["row_label"]: c for c in result["data"]["GongRe_Sheet"]["cells"]}
-    assert by_label["汽网网损量"]["unit"] == "吨" and by_label["汽网网损量"]["value"] == 818.0
-    assert by_label["高温水网网损量"]["unit"] == "GJ" and by_label["高温水网网损量"]["value"] == 4737.0
-    assert by_label["低温水网网损量"]["unit"] == "GJ" and by_label["低温水网网损量"]["value"] == -460.0
+    cells = result["data"]["GongRe_Sheet"]["cells"]
+    cur_by_label = {c["row_label"]: c for c in cells if c.get("period") != "peer"}
+    peer_by_label = {c["row_label"]: c for c in cells if c.get("period") == "peer"}
+    assert set(peer_by_label) == {"汽网网损量", "高温水网网损量", "低温水网网损量"}
+    assert cur_by_label["汽网网损量"]["unit"] == "吨" and cur_by_label["汽网网损量"]["value"] == 818.0
+    assert peer_by_label["汽网网损量"]["unit"] == "吨" and peer_by_label["汽网网损量"]["value"] == 244.0
+    assert cur_by_label["高温水网网损量"]["unit"] == "GJ" and cur_by_label["高温水网网损量"]["value"] == 4737.0
+    assert peer_by_label["高温水网网损量"]["unit"] == "GJ" and peer_by_label["高温水网网损量"]["value"] == 5955.0
+    assert cur_by_label["低温水网网损量"]["unit"] == "GJ" and cur_by_label["低温水网网损量"]["value"] == -460.0
+    assert peer_by_label["低温水网网损量"]["unit"] == "GJ" and peer_by_label["低温水网网损量"]["value"] == -1572.0

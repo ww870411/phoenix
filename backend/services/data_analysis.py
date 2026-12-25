@@ -27,7 +27,12 @@ TEMPERATURE_COLUMN_MAP = {
 }
 TEMPERATURE_UNIT = "℃"
 BEIHAI_SUB_SCOPES = {"BeiHai_co_generation_Sheet", "BeiHai_water_boiler_Sheet"}
-PERCENTAGE_SCALE_METRICS = {"rate_overall_efficiency"}
+PERCENTAGE_SCALE_METRICS = {
+    "rate_overall_efficiency",
+    "rate_steam_network_loss",
+    "rate_high_temp_water_network_loss",
+    "rate_low_temp_water_network_loss",
+}
 
 # 映射填报表 Key -> 计划表 Company Key
 # 即使后端已有 fuzzy 匹配逻辑，显式映射能避免潜在的大小写或后缀问题

@@ -3,6 +3,7 @@ const categories = {
   primary: [
     ['production', '主要产销指标', [
       'amount_power_generation', 'amount_power_sales', 'amount_heat_supply', 'amount_steam_supply',
+      'amount_first_station_heat_supply', 'amount_low_vacuum_heat_supply',
       'amount_network_interface_heat_supply', 'amount_hot_water_sales', 'amount_steam_sales',
     ]],
     ['consumption', '主要消耗指标', [
@@ -20,7 +21,11 @@ const categories = {
       'rate_overall_efficiency', 'rate_std_coal_per_heat', 'rate_heat_per_10k_m2',
       'rate_power_per_10k_m2', 'rate_water_per_10k_m2',
     ]],
-    ['loss', '站耗与热网损耗', ['consumption_station_heat', 'amount_heat_lose', 'eco_heat_lose']],
+    ['loss', '站耗与热网损耗', [
+      'consumption_station_heat', 'amount_heat_lose', 'eco_heat_lose',
+      'amount_steam_network_loss', 'amount_high_temp_water_network_loss', 'amount_low_temp_water_network_loss',
+      'rate_steam_network_loss', 'rate_high_temp_water_network_loss', 'rate_low_temp_water_network_loss',
+    ]],
     ['income', '经营收入指标', [
       'eco_direct_income', 'eco_power_supply_income', 'eco_inner_heat_supply_income',
       'eco_heating_supply_income', 'eco_hot_water_supply_income', 'eco_steam_supply_income',

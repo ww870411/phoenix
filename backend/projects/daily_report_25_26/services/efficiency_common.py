@@ -16,6 +16,18 @@ class Skip(Enum):
     INVALID = "invalid"
 
 
+# 仅限以下新增指标允许在导入能效报表与普通日报提交时写入同期值（其余指标同期值仍严格只读）。
+PEER_EDITABLE_EFFICIENCY_ITEMS = frozenset({
+    ("BeiHai_co_generation_Sheet", "amount_first_station_heat_supply"),
+    ("BeiHai_water_boiler_Sheet", "amount_first_station_heat_supply"),
+    ("XiangHai_Sheet", "amount_first_station_heat_supply"),
+    ("XiangHai_Sheet", "amount_low_vacuum_heat_supply"),
+    ("GongRe_Sheet", "amount_steam_network_loss"),
+    ("GongRe_Sheet", "amount_high_temp_water_network_loss"),
+    ("GongRe_Sheet", "amount_low_temp_water_network_loss"),
+})
+
+
 def _header_date(value, target, epoch):
     """完整日期必须年月日一致。旧版纯日号只在已严格匹配的月表中解释。"""
     if isinstance(value, datetime):
@@ -119,7 +131,8 @@ class EfficiencyDay:
                 if isinstance(value, Skip):
                     skipped.append({
                         "sheet_key": key, "sheet_name": name, "row_label": cell["row_label"],
-                        "sub_label": cell.get("sub_label"), "reason": value.value,
+                        "sub_label": cell.get("sub_label"), "period": cell.get("period", "current"),
+                        "reason": value.value,
                     })
                 else:
                     cells.append(cell)

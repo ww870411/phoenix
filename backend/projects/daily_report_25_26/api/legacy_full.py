@@ -94,8 +94,18 @@ COAL_STORAGE_NAME_MAP = {
 TEMPERATURE_COLUMN_MAP = data_analysis_service.TEMPERATURE_COLUMN_MAP
 TEMPERATURE_UNIT = data_analysis_service.TEMPERATURE_UNIT
 BEIHAI_SUB_SCOPES = {"BeiHai_co_generation_Sheet", "BeiHai_water_boiler_Sheet"}
-NON_ACCUMULATION_METRICS = {"rate_overall_efficiency"}
-PERCENTAGE_SCALE_METRICS = {"rate_overall_efficiency": 100.0}
+NON_ACCUMULATION_METRICS = {
+    "rate_overall_efficiency",
+    "rate_steam_network_loss",
+    "rate_high_temp_water_network_loss",
+    "rate_low_temp_water_network_loss",
+}
+PERCENTAGE_SCALE_METRICS = {
+    "rate_overall_efficiency": 100.0,
+    "rate_steam_network_loss": 100.0,
+    "rate_high_temp_water_network_loss": 100.0,
+    "rate_low_temp_water_network_loss": 100.0,
+}
 
 logger = logging.getLogger(__name__)
 def _scale_metric_value(metric_key: str, value: Optional[float]) -> Optional[float]:
