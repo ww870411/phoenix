@@ -932,6 +932,15 @@ def run_snapshot_cycle(
             raise
 
 
+def _extract_history_records(payload: Any) -> Optional[List[Any]]:
+    """统一解包源站历史接口返回的数据数组，兼容旧版顶层 list 与新版 {"data": [...]} 结构。"""
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict) and isinstance(payload.get("data"), list):
+        return payload["data"]
+    return None
+
+
 def _parse_station_history_records(raw_records: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """解析 `/hrz_ls_zb/` 原始数组并按时间戳去重排序。"""
     dedup_map: Dict[datetime, Dict[str, Any]] = {}
@@ -1302,8 +1311,8 @@ def _process_station_calibration(
             )
             if resp.status_code != 200:
                 return st_name, [], [], False
-            raw_records = resp.json()
-            if not isinstance(raw_records, list):
+            raw_records = _extract_history_records(resp.json())
+            if raw_records is None:
                 return st_name, [], [], False
     except Exception:
         return st_name, [], [], False
@@ -1469,6 +1478,7 @@ def run_table_bottom_calibration(
                 "target_date": target_d.isoformat(),
                 "stations_total": 0,
                 "updated_station_hours": 0,
+                "failed_count": 0,
                 "failed_stations": [],
                 "jump_faults": 0,
                 "max_workers": max_workers,
@@ -1531,6 +1541,7 @@ def run_table_bottom_calibration(
                 "target_date": target_d.isoformat(),
                 "stations_total": len(target_stations),
                 "updated_station_hours": len(all_upsert_rows),
+                "failed_count": len(failed_stations),
                 "failed_stations": sorted(failed_stations)[:20],
                 "jump_faults": jump_count,
                 "max_workers": max_workers,
@@ -1717,8 +1728,8 @@ def run_merchant_hourly_backfill(
                     )
                     if resp.status_code != 200:
                         return m_name, [], [], False
-                    raw_records = resp.json()
-                    if not isinstance(raw_records, list):
+                    raw_records = _extract_history_records(resp.json())
+                    if raw_records is None:
                         return m_name, [], [], False
             except Exception:
                 return m_name, [], [], False
@@ -1872,6 +1883,7 @@ def run_merchant_hourly_backfill(
                 "merchants_total": len(target_merchants),
                 "updated_merchant_hours": len(all_real_rows),
                 "empty_merchant_hours": len(all_empty_rows),
+                "failed_count": len(failed_merchants),
                 "failed_merchants": sorted(failed_merchants)[:20],
                 "max_workers": max_workers,
             }
@@ -1945,6 +1957,7 @@ def run_upstream_hourly_backfill(
                 "points_total": 0,
                 "updated_upstream_hours": 0,
                 "empty_upstream_hours": 0,
+                "failed_count": 0,
                 "failed_points": [],
                 "max_workers": max_workers,
             }
@@ -2002,7 +2015,7 @@ def run_upstream_hourly_backfill(
                     ep = "/ry_dcls_xx/get_history" if key[0] == "dc_dict" else "/ry_szls_xx/get_history"
                     tasks.append((key[0], key[1], "1", ep))
 
-            def _fetch_one_upstream(task_item: Tuple[str, str, str, str]) -> Tuple[str, List[Dict[str, Any]], List[Dict[str, Any]], bool]:
+            def _fetch_one_upstream(task_item: Tuple[str, str, str, str]) -> Tuple[str, List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], bool]:
                 dz, sname, grp_id, ep = task_item
                 id_key = "dc_station_id" if dz == "dc_dict" else "sz_station_id"
                 meta = caches["upstream_by_key"].get(
@@ -2031,12 +2044,12 @@ def run_upstream_hourly_backfill(
                             retries=2,
                         )
                         if resp.status_code != 200:
-                            return f"{dz}:{sname}", [], [], False
-                        raw_records = resp.json()
-                        if not isinstance(raw_records, list):
-                            return f"{dz}:{sname}", [], [], False
+                            return f"{dz}:{sname}", [], [], [], False
+                        raw_records = _extract_history_records(resp.json())
+                        if raw_records is None:
+                            return f"{dz}:{sname}", [], [], [], False
                 except Exception:
-                    return f"{dz}:{sname}", [], [], False
+                    return f"{dz}:{sname}", [], [], [], False
 
                 parsed_pts: List[Tuple[datetime, Dict[str, Any]]] = []
                 for rec in raw_records:
@@ -2204,6 +2217,7 @@ def run_upstream_hourly_backfill(
                 "points_total": len(tasks),
                 "updated_upstream_hours": len(all_real_rows),
                 "empty_upstream_hours": len(all_empty_rows),
+                "failed_count": len(failed_points),
                 "failed_points": sorted(failed_points)[:20],
                 "max_workers": max_workers,
             }
@@ -2639,8 +2653,17 @@ def run_gap_recovery(
                         progress_cb=_make_sub_progress_cb(step_label),
                     )
                     delta_cnt = int(res.get("updated_station_hours") or 0)
+                    failed_cnt = int(res.get("failed_count") if res.get("failed_count") is not None else len(res.get("failed_stations") or []))
+                    total_cnt = int(res.get("stations_total") or 0)
                     recovered_st += delta_cnt
-                    _append_gap_log("success", f"[{step_idx}/{len(step_plan)}] 完成：换热站 {d_str} 入库 {delta_cnt} 站·小时")
+                    if failed_cnt > 0 and (delta_cnt == 0 or (total_cnt > 0 and failed_cnt * 5 >= total_cnt)):
+                        err_msg = f"stations@{d_str}: {failed_cnt}/{total_cnt} 座换热站表底校准失败（入库 {delta_cnt} 站·小时）"
+                        track_errors.append(err_msg)
+                        _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 异常：{err_msg}")
+                        _update_gap_progress(errors=list(track_errors[:20]))
+                    else:
+                        extra = f"（另有 {failed_cnt} 站失败）" if failed_cnt > 0 else ""
+                        _append_gap_log("success", f"[{step_idx}/{len(step_plan)}] 完成：换热站 {d_str} 入库 {delta_cnt} 站·小时{extra}")
                 elif track == "upstream":
                     res = run_upstream_hourly_backfill(
                         target_date_str=d_str,
@@ -2649,8 +2672,17 @@ def run_gap_recovery(
                         progress_cb=_make_sub_progress_cb(step_label),
                     )
                     delta_cnt = int(res.get("updated_upstream_hours") or 0)
+                    failed_cnt = int(res.get("failed_count") if res.get("failed_count") is not None else len(res.get("failed_points") or []))
+                    total_cnt = int(res.get("points_total") or 0)
                     recovered_up += delta_cnt
-                    _append_gap_log("success", f"[{step_idx}/{len(step_plan)}] 完成：上游 {d_str} 入库 {delta_cnt} 点·小时")
+                    if failed_cnt > 0 and (delta_cnt == 0 or (total_cnt > 0 and failed_cnt * 5 >= total_cnt)):
+                        err_msg = f"upstream@{d_str}: {failed_cnt}/{total_cnt} 个上游测点补采失败（入库 {delta_cnt} 点·小时）"
+                        track_errors.append(err_msg)
+                        _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 异常：{err_msg}")
+                        _update_gap_progress(errors=list(track_errors[:20]))
+                    else:
+                        extra = f"（另有 {failed_cnt} 点失败）" if failed_cnt > 0 else ""
+                        _append_gap_log("success", f"[{step_idx}/{len(step_plan)}] 完成：上游 {d_str} 入库 {delta_cnt} 点·小时{extra}")
                 elif track == "merchant_hourly":
                     res = run_merchant_hourly_backfill(
                         target_date_str=d_str,
@@ -2659,13 +2691,29 @@ def run_gap_recovery(
                         progress_cb=_make_sub_progress_cb(step_label),
                     )
                     delta_cnt = int(res.get("updated_merchant_hours") or 0)
+                    failed_cnt = int(res.get("failed_count") if res.get("failed_count") is not None else len(res.get("failed_merchants") or []))
+                    total_cnt = int(res.get("merchants_total") or 0)
                     recovered_mh += delta_cnt
-                    _append_gap_log("success", f"[{step_idx}/{len(step_plan)}] 完成：商业小时 {d_str} 入库 {delta_cnt} 户·小时")
+                    if failed_cnt > 0 and (delta_cnt == 0 or (total_cnt > 0 and failed_cnt * 5 >= total_cnt)):
+                        err_msg = f"merchant_hourly@{d_str}: {failed_cnt}/{total_cnt} 户商业小时补采失败（入库 {delta_cnt} 户·小时）"
+                        track_errors.append(err_msg)
+                        _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 异常：{err_msg}")
+                        _update_gap_progress(errors=list(track_errors[:20]))
+                    else:
+                        extra = f"（另有 {failed_cnt} 户失败）" if failed_cnt > 0 else ""
+                        _append_gap_log("success", f"[{step_idx}/{len(step_plan)}] 完成：商业小时 {d_str} 入库 {delta_cnt} 户·小时{extra}")
                 elif track == "merchant_daily":
                     res = run_merchant_daily_cycle(target_date_str=d_str, trigger=trigger)
                     if res.get("ok") and not res.get("skipped"):
                         recovered_md += 1
-                    _append_gap_log("success", f"[{step_idx}/{len(step_plan)}] 完成：商业日报 {d_str}")
+                        _append_gap_log("success", f"[{step_idx}/{len(step_plan)}] 完成：商业日报 {d_str}")
+                    elif not res.get("ok") and not res.get("skipped"):
+                        err_msg = f"merchant_daily@{d_str}: {res.get('message') or '采集失败'}"
+                        track_errors.append(err_msg)
+                        _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 异常：{err_msg}")
+                        _update_gap_progress(errors=list(track_errors[:20]))
+                    else:
+                        _append_gap_log("info", f"[{step_idx}/{len(step_plan)}] 跳过：商业日报 {d_str}")
 
                 _update_gap_progress(
                     recovered_counts={

@@ -2408,3 +2408,108 @@ def test_pure_modes_upstream_merchant_and_temp_filtering():
     pure_dids, total_reg = rqs._evaluate_temp_day_purity(td_rows)
     assert pure_dids == {"T_OK"}
     assert total_reg == 2
+
+
+def test_extract_history_records_compat_and_station_calib(monkeypatch):
+    """验证历史接口兼容旧版顶层 list 与新版 {"data": [...], "names": {...}} 结构。"""
+    import backend.projects.smart_heating_platform.services.collector_engine as ce
+
+    assert ce._extract_history_records([{"a": 1}]) == [{"a": 1}]
+    assert ce._extract_history_records({"data": [{"a": 2}], "names": {"N1": "低区"}}) == [{"a": 2}]
+    assert ce._extract_history_records({"data": []}) == []
+    assert ce._extract_history_records(None) is None
+    assert ce._extract_history_records({}) is None
+    assert ce._extract_history_records({"data": "bad"}) is None
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "data": [
+                    {
+                        "create_time": "2026-12-25 00:00:00",
+                        "f1": 0.6, "f2": 40.0, "f3": 80.0, "f4": 0.4, "f5": 42.0,
+                        "f209": 0.0, "f220": 100.0, "f221": 1000.0, "f222": 10.0,
+                        "f253": 500.0, "f254": 20.0,
+                    },
+                    {
+                        "create_time": "2026-12-25 01:00:00",
+                        "f1": 0.6, "f2": 40.0, "f3": 80.0, "f4": 0.4, "f5": 42.0,
+                        "f209": 0.0, "f220": 140.0, "f221": 1012.5, "f222": 12.5,
+                        "f253": 510.0, "f254": 21.0,
+                    },
+                ],
+                "names": {"N1": "低区"},
+            }
+
+    monkeypatch.setattr(ce, "_post_with_retry", lambda *args, **kwargs: _FakeResp())
+    hr0 = datetime(2026, 12, 25, 0, 0, tzinfo=EAST_8)
+    st_name, upsert_rows, faults, ok_flag = ce._process_station_calibration(
+        {"station_id": "ST_TEST", "name": "国信", "covered_area": 100000.0},
+        "http://example.invalid",
+        "2026-12-24 23:30:00",
+        "2026-12-26 00:30:00",
+        [hr0],
+        15.0,
+        None,
+    )
+    assert ok_flag is True
+    assert st_name == "国信"
+    assert len(upsert_rows) == 1
+    assert upsert_rows[0]["hour_heat_gj"] == 12.5
+    assert upsert_rows[0]["hour_heat_source"] == "METER_DIFF"
+    assert faults == []
+
+
+def test_gap_recovery_marks_partial_and_skips_cooldown_on_calib_failure(monkeypatch):
+    """验证校准全失败时补采不再静默标 SUCCESS，且不将失败日期写入 24 小时冷却表。"""
+    import backend.projects.smart_heating_platform.services.collector_engine as ce
+
+    miss_hr = datetime(2026, 12, 8, 11, 0, tzinfo=EAST_8)
+    gap_payload = {
+        "has_gaps": True,
+        "empty_baseline": False,
+        "start_date": "2026-11-01",
+        "missing_dates": ["2026-12-08"],
+        "total_missing_track_hours": 1,
+        "tracks": {
+            "stations": {"missing_count": 1, "missing_hours": ["2026-12-08 11:00"]},
+            "upstream": {"missing_count": 0, "missing_hours": []},
+            "merchant_hourly": {"missing_count": 0, "missing_hours": []},
+            "merchant_daily": {"missing_count": 0, "missing_dates": []},
+        },
+        "_raw": {
+            "stations": [miss_hr],
+            "upstream": [],
+            "merchant_hourly": [],
+            "merchant_daily": [],
+        },
+    }
+    logged_statuses = []
+    monkeypatch.setattr(ce, "ensure_smart_heating_fact_tables", lambda: None)
+    monkeypatch.setattr(ce, "_read_raw_config", lambda: {"source_mode": "public", "cookie": ""})
+    monkeypatch.setattr(ce, "detect_data_gaps", lambda **kwargs: gap_payload)
+    monkeypatch.setattr(ce, "_insert_run_log", lambda *args, **kwargs: 999)
+    monkeypatch.setattr(ce, "_finish_run_log", lambda rid, sp, status, cv, summary, error_message=None: logged_statuses.append((status, summary)))
+    monkeypatch.setattr(
+        ce,
+        "run_table_bottom_calibration",
+        lambda **kwargs: {
+            "ok": True,
+            "stations_total": 242,
+            "updated_station_hours": 0,
+            "failed_count": 242,
+            "failed_stations": ["万众里"],
+        },
+    )
+
+    with ce._GAP_STATE_LOCK:
+        ce._GAP_COOLDOWN_UNTIL.clear()
+
+    res = ce.run_gap_recovery(trigger="MANUAL")
+    assert res["recovered_station_hours"] == 0
+    assert any(err.startswith("stations@2026-12-08:") for err in res["errors"])
+    assert logged_statuses and logged_statuses[0][0] == "PARTIAL"
+    with ce._GAP_STATE_LOCK:
+        assert ("stations", "2026-12-08 11:00") not in ce._GAP_COOLDOWN_UNTIL

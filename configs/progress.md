@@ -1,5 +1,19 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-25 兼容智慧供热平台源站 `/hrz_ls_zb/` 新版 JSON 结构并修复真空期补采静默失败
+- **缘由**：源站 `http://124.93.31.19:6688/hrz_ls_zb/` 在 `2026-12-08 11:15 ~ 12:05` 之间将响应从顶层数组 `[...]` 变更为 `{"data": [...], "names": {...}}`；原代码严格判断 `isinstance(raw_records, list)` 导致 242 座换热站校准与补采全部返回失败、数据库 `fact_station_hourly` 停留在 `2026-12-08 10:00`，且 `run_gap_recovery()` 未检查子步骤 `failed_count` 而静默标 `SUCCESS` 并误加 24 小时冷却。
+- **改动点**：
+  - `backend/projects/smart_heating_platform/services/collector_engine.py`：
+    - 新增 `_extract_history_records(payload)` 统一兼容旧版顶层 `list` 与新版 `{"data": [...]}` 字典包裹结构；
+    - 在 `_process_station_calibration()`、`run_merchant_hourly_backfill()` 与 `run_upstream_hourly_backfill()` 统一改用 `_extract_history_records()`（同时修正 `_fetch_one_upstream()` 失败分支返回 4 元组导致解包 `ValueError` 的隐患）；
+    - 在三个校准/补采函数的 `summary` 中新增精确 `failed_count` 字段（保留原 `failed_*` 截断列表兼容历史调用）；
+    - 修复 `run_gap_recovery()` 对各赛道失败比例与 `merchant_daily` 返回 `ok=False` 的判定：大面积失败或 0 入库有失败时记入 `track_errors`、标记 `PARTIAL` 并阻止错误进入 24 小时冷却表 `_GAP_COOLDOWN_UNTIL`。
+  - `backend/projects/smart_heating_platform/tests/test_cleaning_and_apis.py`：新增 `test_extract_history_records_compat_and_station_calib` 与 `test_gap_recovery_marks_partial_and_skips_cooldown_on_calib_failure` 两个单元测试。
+- **验证**：
+  - `$env:PYTHONPATH=".;backend"; python -m pytest backend/projects/smart_heating_platform/tests -v` → **31 passed**；
+  - 容器内实连源站执行 2 站抽检 `run_table_bottom_calibration(target_date_str='2026-12-25', station_names=['国信', '万众里'], trigger='MANUAL')` → `run_id=24291`，`ok=True`，`updated_station_hours=28`，`failed_count=0`，查库 `fact_station_hourly` 已出现 `2026-12-25 13:00` 真实 `METER_DIFF` 记录（国信 `hour_heat_gj=8.3594`）。
+- **回滚方式**：回退 `collector_engine.py` 与 `test_cleaning_and_apis.py` 本次提交即可。
+
 ## 2026-12-25 修复 `2026-10-22 ~ 2026-12-24` 调度日报时间轴一致性、跨日交接班归属与解析体检规则
 - **缘由**：按业务核查结论修复 `5432` 库（`phoenix_db`）中 `daily_report_25_26` 自 `2026-10-22` 起的调度事件与机炉状态在动态时间轴上的错位、解析误杀及北部三家单位转让交接后的设备残留，并将抢修记录从“工作票”视角调整为抢修工作过程视角。
 - **代码改动**：
