@@ -2192,6 +2192,28 @@ export async function getDashboardNetworkWaterDumbbell(projectKey, params = {}) 
   return response.json()
 }
 
+// 获取数据看板主城区近 7 日热网损耗数据（汽网 / 高温水网）
+export async function getDashboardNetworkLoss7d(projectKey, params = {}) {
+  const showDate = typeof params.showDate === 'string' ? params.showDate : (params.show_date || '')
+  const search = new URLSearchParams()
+  if (showDate) {
+    search.set('show_date', showDate)
+  }
+  if (params.days != null) {
+    search.set('days', String(params.days))
+  }
+  const queryStr = search.toString() ? `?${search.toString()}` : ''
+  const response = await authAwareFetch(`${projectPath(projectKey)}/dashboard/network_loss_7d${queryStr}`, {
+    headers: attachAuthHeaders(),
+    signal: params.signal,
+  })
+  if (!response.ok) {
+    const message = await response.text()
+    throw new Error(message || `获取主城区近7日热网损耗失败: ${response.status}`)
+  }
+  return response.json()
+}
+
 // 获取数据看板主城区供热联合评价双图数据（无权限限制，非测算期自动回退至最近有效日）
 export async function getDashboardJointEvaluation(projectKey, params = {}) {
   const showDate = typeof params.showDate === 'string' ? params.showDate : (params.show_date || '')

@@ -923,31 +923,33 @@
 
       <section class="dashboard-grid__item dashboard-grid__item--center">
         <Card title="主城区供热服务中心单耗明细" :extra="heatingCenterExtraLabel">
-          <div class="unit-phase-toggle" role="group" aria-label="供热服务中心单耗展示维度">
-            <span class="unit-phase-toggle__label">展示维度：</span>
-            <button
-              v-for="option in heatingCenterPhaseOptions"
-              :key="option.value"
-              type="button"
-              class="unit-phase-toggle__btn"
-              :class="{ 'is-active': option.value === heatingCenterPhaseMode }"
-              @click="selectHeatingCenterPhase(option.value)"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-          <div class="center-card__controls" role="group" aria-label="供热服务中心单耗排序">
-            <span class="center-card__controls-label">排序指标：</span>
-            <button
-              v-for="option in heatingCenterMetricOptions"
-              :key="option.key"
-              type="button"
-              class="center-card__metric-btn"
-              :class="{ 'is-active': option.key === heatingCenterMetric }"
-              @click="selectHeatingCenterMetric(option.key)"
-            >
-              {{ option.label }}
-            </button>
+          <div class="center-card__toolbar">
+            <div class="unit-phase-toggle" role="group" aria-label="供热服务中心单耗展示维度">
+              <span class="unit-phase-toggle__label">展示维度：</span>
+              <button
+                v-for="option in heatingCenterPhaseOptions"
+                :key="option.value"
+                type="button"
+                class="unit-phase-toggle__btn"
+                :class="{ 'is-active': option.value === heatingCenterPhaseMode }"
+                @click="selectHeatingCenterPhase(option.value)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+            <div class="center-card__controls" role="group" aria-label="供热服务中心单耗排序">
+              <span class="center-card__controls-label">排序指标：</span>
+              <button
+                v-for="option in heatingCenterMetricOptions"
+                :key="option.key"
+                type="button"
+                class="center-card__metric-btn"
+                :class="{ 'is-active': option.key === heatingCenterMetric }"
+                @click="selectHeatingCenterMetric(option.key)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
           </div>
           <div class="center-card__content">
             <EChart :option="heatingCenterOpt" height="340px" />
@@ -961,6 +963,15 @@
             </div>
           </div>
         </Card>
+      </section>
+
+      <!-- 主城区近7日热网损耗专题卡（右 4 格，与左侧服务中心单耗明细同行） -->
+      <section class="dashboard-grid__item dashboard-grid__item--network-loss">
+        <NetworkLossCard
+          ref="networkLossCardRef"
+          :project-key="projectKey"
+          :biz-date="pushDateValue || dashboardData.meta.pushDate"
+        />
       </section>
 
       <section class="dashboard-grid__item dashboard-grid__item--coal">
@@ -1062,6 +1073,7 @@ import DashboardCacheManager from '../components/DashboardCacheManager.vue'
 import MonthlyCoalProgressCard from '../components/MonthlyCoalProgressCard.vue'
 import NetworkWaterDumbbellCard from '../components/NetworkWaterDumbbellCard.vue'
 import JointEvaluationDashboardCard from '../components/JointEvaluationDashboardCard.vue'
+import NetworkLossCard from '../components/NetworkLossCard.vue'
 import {
   cancelCachePublishJob,
   disableDashboardCache,
@@ -5347,6 +5359,7 @@ const injectPdfSafeSummaryIcons = (clonedDocument) => {
 
 const networkWaterCardRef = ref(null)
 const jointEvalCardRef = ref(null)
+const networkLossCardRef = ref(null)
 const isExportingPdf = ref(false)
 const EXPORT_STANDARD_WIDTH = 1800
 
@@ -5391,6 +5404,9 @@ const downloadPDF = async () => {
     }
     if (jointEvalCardRef.value?.renderAllCharts) {
       jointEvalCardRef.value.renderAllCharts()
+    }
+    if (networkLossCardRef.value?.renderAllCharts) {
+      networkLossCardRef.value.renderAllCharts()
     }
 
     // 3. 驱动页面上所有 ECharts 图表按 1800px 桌面宽度重新计算与重绘
@@ -5495,6 +5511,9 @@ const downloadPDF = async () => {
     }
     if (jointEvalCardRef.value?.renderAllCharts) {
       jointEvalCardRef.value.renderAllCharts()
+    }
+    if (networkLossCardRef.value?.renderAllCharts) {
+      networkLossCardRef.value.renderAllCharts()
     }
     // 再次触发 resize，使界面图表平滑恢复适配当前设备的真实屏幕尺寸
     window.dispatchEvent(new Event('resize'))
@@ -7821,7 +7840,11 @@ watch(
   }
 
   .dashboard-grid__item--center {
-    grid-column: 1 / -1;
+    grid-column: span 8;
+  }
+
+  .dashboard-grid__item--network-loss {
+    grid-column: span 4;
   }
 
   .dashboard-grid__item--water {
@@ -8142,11 +8165,25 @@ watch(
   min-height: 0;
 }
 
+.center-card__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+}
+
+.center-card__toolbar .unit-phase-toggle,
+.center-card__toolbar .center-card__controls {
+  margin-bottom: 0;
+}
+
 .center-card__controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   margin-bottom: 12px;
 }
 
@@ -8183,22 +8220,22 @@ watch(
   .center-card__content {
     flex-direction: row;
     align-items: stretch;
-    gap: 24px;
+    gap: 16px;
   }
 }
 
 .center-card__content .dashboard-chart {
-  flex: 0 0 50%;
+  flex: 0 0 46%;
   min-width: 0;
 }
 
 .center-card__table {
-  flex: 1 1 50%;
+  flex: 1 1 54%;
   min-width: 0; /* Allow shrinking */
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 0 8px 0 0;
+  padding: 0;
   height: 100%;
 }
 
@@ -8294,7 +8331,7 @@ watch(
 
 .center-card__table .dashboard-table th,
 .center-card__table .dashboard-table td {
-  padding: 12px 18px;
+  padding: 8px 10px;
 }
 
 .dashboard-table-wrapper--small .dashboard-table th,
@@ -9092,7 +9129,11 @@ watch(
 }
 
 .dashboard-page--export-standard .dashboard-grid__item--center {
-  grid-column: 1 / -1 !important;
+  grid-column: span 8 !important;
+}
+
+.dashboard-page--export-standard .dashboard-grid__item--network-loss {
+  grid-column: span 4 !important;
 }
 
 .dashboard-page--export-standard .dashboard-grid__item--water {
@@ -9217,26 +9258,31 @@ watch(
   min-height: 320px !important;
 }
 
-/* 主城区供热服务中心单耗明细：强制左图右表水平并排排布 */
+/* 主城区供热服务中心单耗明细：8格宽强制左图右表水平并排排布 */
 .dashboard-page--export-standard .center-card__content {
   display: flex !important;
   flex-direction: row !important;
   align-items: stretch !important;
-  gap: 24px !important;
+  gap: 16px !important;
 }
 
 .dashboard-page--export-standard .center-card__content .dashboard-chart {
-  flex: 0 0 50% !important;
-  width: 50% !important;
+  flex: 0 0 46% !important;
+  width: 46% !important;
   min-width: 0 !important;
 }
 
 .dashboard-page--export-standard .center-card__table {
-  flex: 1 1 50% !important;
-  width: 50% !important;
+  flex: 1 1 54% !important;
+  width: 54% !important;
   min-width: 0 !important;
-  padding: 0 8px 0 0 !important;
+  padding: 0 !important;
   height: 100% !important;
+}
+
+.dashboard-page--export-standard .center-card__table .dashboard-table th,
+.dashboard-page--export-standard .center-card__table .dashboard-table td {
+  padding: 8px 10px !important;
 }
 
 /* 气温概览四宫格卡片 */

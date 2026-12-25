@@ -312,6 +312,33 @@ def get_dashboard_network_water_dumbbell(
 
 
 @public_router.get(
+    "/dashboard/network_loss_7d",
+    summary="获取数据看板主城区近7日热网损耗数据（汽网/高温水网）",
+    tags=["daily_report_25_26"],
+)
+def get_dashboard_network_loss_7d(
+    show_date: str = Query(
+        default="",
+        description="展示日期，格式为 YYYY-MM-DD；留空时自动回退至全局基准日期",
+    ),
+    days: int = Query(
+        default=7,
+        ge=1,
+        le=30,
+        description="回溯天数，默认近 7 日",
+    ),
+):
+    from backend.projects.daily_report_25_26.services.network_loss_service import (
+        get_network_loss_7d,
+    )
+    return get_network_loss_7d(
+        PROJECT_KEY,
+        show_date=show_date,
+        days=days,
+    )
+
+
+@public_router.get(
     "/dashboard/joint_evaluation",
     summary="获取数据看板主城区供热联合评价双图数据（近7日轨迹）",
     tags=["daily_report_25_26"],

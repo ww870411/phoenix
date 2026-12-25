@@ -1,5 +1,21 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-25 数据看板「左 8 + 右 4」布局重构与主城区近 7 日双网损专题卡
+- **缘由**：将「主城区供热服务中心单耗明细」从 12 格收缩为左 8 格并合并顶部两行控件为单行，在右侧空出的 4 格增加「主城区近 7 日热网损耗」专题卡（保留汽网与高温水网两类网损，逐日展现并体现近 7 日加权平均水平）。
+- **改动点**：
+  - 新建 [network_loss_service.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/services/network_loss_service.py)：`get_network_loss_7d()` 复用 `HeatingAnalysisEngine` 计算主城区近 7 日每日网损量/分母/网损率（含去年同期），并按「7 日分子累计 ÷ 7 日分母累计」计算期间加权平均网损率及同比百分点差。
+  - [dashboard.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/api/dashboard.py)：在 `@public_router` 下新增 `/dashboard/network_loss_7d` 接口。
+  - [api.js](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/services/api.js)：新增 `getDashboardNetworkLoss7d()` 客户端方法。
+  - 新建 [NetworkLossCard.vue](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/components/NetworkLossCard.vue)：纵向双泳道共享 7 日时间轴（上：汽网，下：高温水网），柱状图呈现日网损量、实线呈现本期网损率、虚线呈现同期网损率、`markLine` 水平参考线与顶部胶囊同步突出近 7 日加权平均水平（并显示同比百分点 `pp` 徽标与 Tooltip 差异），暴露 `renderAllCharts()` 供 PDF 导出重绘。
+  - [DashBoard.vue](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/pages/DashBoard.vue)：桌面端与 1800px PDF 导出均改为 `--center: span 8` + `--network-loss: span 4`，合并 `.center-card__toolbar` 单行工具栏并收紧 8 格内左图右表比例（`46% / 54%`）与表格内边距。
+  - 新建单测 [test_network_loss_card.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/tests/test_network_loss_card.py)。
+- **影响面**：仅影响数据看板该行布局与新增只读网损子接口，不改动原有看板缓存结构及数据库。
+- **验证**：
+  - `pytest backend/projects/daily_report_25_26/tests/test_network_loss_card.py -v` → **2 passed**；
+  - 实库核验（`2026-12-18 ~ 2026-12-24`）：汽网 7 日加权均值 `16.56%`（同期 `16.57%`，`-0.01pp`）、高温水网 `13.06%`（同期 `13.09%`，`-0.03pp`），与未预加载引擎直算完全一致；
+  - `npm --prefix frontend run build` → 生产构建成功（`31.61s`）。
+- **回滚方式**：删除新增的 3 个文件并回退 `dashboard.py`、`api.js`、`DashBoard.vue` 修改即可。
+
 ## 2026-12-25 周期运行汇报导出为主城区口径新增供汽、首站/低真空供热与网损指标
 - **缘由**：在周期运行汇报页面（`pages/period_report`）的 XLSX 导出中，仅为主城区汇总（`ZhuChengQu`）口径补充供汽量、首站供热量、低真空供热量、三项网损量及三项网损率，共计 9 项指标，其他主体保持不变。
 - **改动点**：
