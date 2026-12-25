@@ -416,7 +416,7 @@ def test_detect_data_gaps_and_recovery_orchestration(monkeypatch):
     monkeypatch.setattr(
         ce,
         "run_table_bottom_calibration",
-        lambda target_date_str=None, target_hours=None, trigger="AUTO", progress_cb=None: (
+        lambda target_date_str=None, target_hours=None, trigger="AUTO", progress_cb=None, stop_event=None: (
             (progress_cb(1, 1, "测试换热站") if progress_cb else None),
             calls.append(("station", target_date_str, len(target_hours or []))),
             {"updated_station_hours": len(target_hours or []) * 10},
@@ -425,7 +425,7 @@ def test_detect_data_gaps_and_recovery_orchestration(monkeypatch):
     monkeypatch.setattr(
         ce,
         "run_upstream_hourly_backfill",
-        lambda target_date_str=None, target_hours=None, trigger="AUTO", progress_cb=None: (
+        lambda target_date_str=None, target_hours=None, trigger="AUTO", progress_cb=None, stop_event=None: (
             (progress_cb(1, 1, "dc_dict:测试电厂") if progress_cb else None),
             calls.append(("upstream", target_date_str, len(target_hours or []))),
             {"updated_upstream_hours": len(target_hours or []) * 5},
@@ -434,7 +434,7 @@ def test_detect_data_gaps_and_recovery_orchestration(monkeypatch):
     monkeypatch.setattr(
         ce,
         "run_merchant_hourly_backfill",
-        lambda target_date_str=None, target_hours=None, trigger="AUTO", progress_cb=None: (
+        lambda target_date_str=None, target_hours=None, trigger="AUTO", progress_cb=None, stop_event=None: (
             (progress_cb(1, 1, "测试商业户") if progress_cb else None),
             calls.append(("merchant_hourly", target_date_str, len(target_hours or []))),
             {"updated_merchant_hours": len(target_hours or []) * 20},
@@ -2513,3 +2513,118 @@ def test_gap_recovery_marks_partial_and_skips_cooldown_on_calib_failure(monkeypa
     assert logged_statuses and logged_statuses[0][0] == "PARTIAL"
     with ce._GAP_STATE_LOCK:
         assert ("stations", "2026-12-08 11:00") not in ce._GAP_COOLDOWN_UNTIL
+
+
+def test_gap_recovery_manual_stop_pause_and_api_permissions(monkeypatch):
+    """验证手动停止补采可中止后续步骤、记 CANCELLED、不写冷却、暂停自动巡检并支持权限拦截。"""
+    import backend.projects.smart_heating_platform.services.collector_engine as ce
+
+    # 1. 空闲态调用停止返回 stopped=False
+    with ce._GAP_STATE_LOCK:
+        ce._GAP_RUNTIME_STATE["running"] = False
+        ce._GAP_RUNTIME_STATE["stop_requested"] = False
+        ce._GAP_MANUAL_PAUSE_UNTIL = None
+        ce._GAP_COOLDOWN_UNTIL.clear()
+        ce._GAP_STOP_EVENT.clear()
+
+    idle_stop = ce.request_stop_gap_recovery()
+    assert idle_stop["ok"] is True
+    assert idle_stop["stopped"] is False
+    assert idle_stop["running"] is False
+
+    # 2. 执行第 1 天时收到停止指令：应中止第 2 天，状态为 CANCELLED，不写入冷却，且自动巡检被暂停
+    hr_d1 = datetime(2026, 12, 10, 0, 0, tzinfo=EAST_8)
+    hr_d2 = datetime(2026, 12, 11, 0, 0, tzinfo=EAST_8)
+    gap_payload = {
+        "has_gaps": True,
+        "empty_baseline": False,
+        "start_date": "2026-11-01",
+        "missing_dates": ["2026-12-10", "2026-12-11"],
+        "total_missing_track_hours": 2,
+        "tracks": {
+            "stations": {"missing_count": 2, "missing_hours": ["2026-12-10 00:00", "2026-12-11 00:00"]},
+            "upstream": {"missing_count": 0, "missing_hours": []},
+            "merchant_hourly": {"missing_count": 0, "missing_hours": []},
+            "merchant_daily": {"missing_count": 0, "missing_dates": []},
+        },
+        "_raw": {
+            "stations": [hr_d1, hr_d2],
+            "upstream": [],
+            "merchant_hourly": [],
+            "merchant_daily": [],
+        },
+    }
+    called_dates = []
+    logged_statuses = []
+
+    monkeypatch.setattr(ce, "ensure_smart_heating_fact_tables", lambda: None)
+    monkeypatch.setattr(ce, "_read_raw_config", lambda: {"source_mode": "public", "cookie": ""})
+    monkeypatch.setattr(ce, "detect_data_gaps", lambda **kwargs: gap_payload)
+    monkeypatch.setattr(ce, "_insert_run_log", lambda *args, **kwargs: 1001)
+    monkeypatch.setattr(
+        ce,
+        "_finish_run_log",
+        lambda rid, sp, status, cv, summary, error_message=None: logged_statuses.append((status, summary)),
+    )
+
+    def _fake_calib(**kwargs):
+        called_dates.append(kwargs["target_date_str"])
+        stop_ret = ce.request_stop_gap_recovery(pause_auto_hours=6)
+        assert stop_ret["stopped"] is True
+        assert kwargs["stop_event"].is_set() is True
+        return {
+            "ok": True,
+            "stations_total": 242,
+            "updated_station_hours": 10,
+            "failed_count": 0,
+            "failed_stations": [],
+            "cancelled": True,
+        }
+
+    monkeypatch.setattr(ce, "run_table_bottom_calibration", _fake_calib)
+
+    res = ce.run_gap_recovery(trigger="MANUAL")
+    assert called_dates == ["2026-12-10"]
+    assert res["cancelled"] is True
+    assert res["recovered_station_hours"] == 10
+    assert logged_statuses and logged_statuses[0][0] == "CANCELLED"
+    with ce._GAP_STATE_LOCK:
+        assert ("stations", "2026-12-10 00:00") not in ce._GAP_COOLDOWN_UNTIL
+        assert ("stations", "2026-12-11 00:00") not in ce._GAP_COOLDOWN_UNTIL
+        assert ce._GAP_MANUAL_PAUSE_UNTIL is not None
+
+    # 3. 暂停期内自动巡检会被跳过，手动触发可解除暂停
+    auto_res = ce.run_gap_recovery(trigger="AUTO_WATCHDOG")
+    assert auto_res["ok"] is True
+    assert auto_res["paused"] is True
+    assert called_dates == ["2026-12-10"]
+
+    monkeypatch.setattr(
+        ce,
+        "run_table_bottom_calibration",
+        lambda **kwargs: {
+            "ok": True,
+            "stations_total": 242,
+            "updated_station_hours": 24,
+            "failed_count": 0,
+            "failed_stations": [],
+            "cancelled": False,
+        },
+    )
+    res_resume = ce.run_gap_recovery(trigger="MANUAL")
+    assert res_resume["cancelled"] is False
+    assert res_resume["recovered_station_hours"] == 48
+    with ce._GAP_STATE_LOCK:
+        assert ce._GAP_MANUAL_PAUSE_UNTIL is None
+
+    # 4. REST 端点权限与响应验证
+    app = create_app()
+    client = TestClient(app)
+    app.dependency_overrides[get_current_session] = lambda: _session("Group_admin")
+    assert client.post("/api/v1/projects/smart_heating_platform/reports/gap-recovery/stop").status_code == 403
+
+    app.dependency_overrides[get_current_session] = lambda: _session("Global_admin")
+    r_stop = client.post("/api/v1/projects/smart_heating_platform/reports/gap-recovery/stop")
+    assert r_stop.status_code == 200
+    assert r_stop.json()["ok"] is True
+    assert r_stop.json()["stopped"] is False

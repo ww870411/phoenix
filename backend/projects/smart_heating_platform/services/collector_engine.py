@@ -79,8 +79,11 @@ _MERCHANT_BACKFILL_LOCK = threading.RLock()
 _UPSTREAM_BACKFILL_LOCK = threading.RLock()
 _GAP_RECOVERY_LOCK = threading.RLock()
 _GAP_STATE_LOCK = threading.Lock()
+_GAP_STOP_EVENT = threading.Event()
+_GAP_MANUAL_PAUSE_UNTIL: Optional[datetime] = None
 _GAP_RUNTIME_STATE: Dict[str, Any] = {
     "running": False,
+    "stop_requested": False,
     "started_at": None,
     "finished_at": None,
     "last_heartbeat_at": None,
@@ -1433,6 +1436,7 @@ def run_table_bottom_calibration(
     target_hours: Optional[Sequence[datetime]] = None,
     trigger: str = "AUTO",
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """
     受控并行拉取 `/hrz_ls_zb/`（isdownload=1），按整点线性插值计算精确表底差值与代表断面，
@@ -1499,26 +1503,40 @@ def run_table_bottom_calibration(
         all_upsert_rows: List[Dict[str, Any]] = []
         failed_stations: List[str] = []
         all_faults: List[Dict[str, Any]] = []
+        was_cancelled = False
+
+        def _calib_worker(st: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]], List[Dict[str, Any]], bool, bool]:
+            if stop_event is not None and stop_event.is_set():
+                return st["name"], [], [], True, True
+            st_name, st_rows, st_faults, ok_flag = _process_station_calibration(
+                st,
+                base_url,
+                query_start,
+                query_end,
+                hours_to_calib,
+                timeout,
+                prev_station_map.get(st["station_id"]),
+            )
+            return st_name, st_rows, st_faults, ok_flag, False
 
         try:
             workers = max(1, min(max_workers, len(target_stations) or 1))
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = [
-                    pool.submit(
-                        _process_station_calibration,
-                        st,
-                        base_url,
-                        query_start,
-                        query_end,
-                        hours_to_calib,
-                        timeout,
-                        prev_station_map.get(st["station_id"]),
-                    )
-                    for st in target_stations
-                ]
+                futures = [pool.submit(_calib_worker, st) for st in target_stations]
                 total_futs = len(futures)
-                for idx_done, fut in enumerate(as_completed(futures), 1):
-                    st_name, st_rows, st_faults, ok_flag = fut.result()
+                idx_done = 0
+                for fut in as_completed(futures):
+                    if stop_event is not None and stop_event.is_set():
+                        was_cancelled = True
+                        for pending_fut in futures:
+                            pending_fut.cancel()
+                    if fut.cancelled():
+                        continue
+                    st_name, st_rows, st_faults, ok_flag, skipped = fut.result()
+                    if skipped:
+                        was_cancelled = True
+                        continue
+                    idx_done += 1
                     if progress_cb is not None:
                         progress_cb(idx_done, total_futs, st_name)
                     if not ok_flag:
@@ -1545,8 +1563,10 @@ def run_table_bottom_calibration(
                 "failed_stations": sorted(failed_stations)[:20],
                 "jump_faults": jump_count,
                 "max_workers": max_workers,
+                "cancelled": was_cancelled,
             }
-            _finish_run_log(run_id, started_perf, "SUCCESS" if not failed_stations else "PARTIAL", None, summary)
+            run_status = "CANCELLED" if was_cancelled else ("SUCCESS" if not failed_stations else "PARTIAL")
+            _finish_run_log(run_id, started_perf, run_status, None, summary)
             return {"ok": True, "run_id": run_id, **summary}
         except Exception as exc:
             logger.exception("表底校准任务异常: %s", exc)
@@ -1670,6 +1690,7 @@ def run_merchant_hourly_backfill(
     target_hours: Optional[Sequence[datetime]] = None,
     trigger: str = "MANUAL",
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """
     受控并行调用免 Cookie 历史接口 `/sh_ls_zb/`（5分钟颗粒度）补采商业用户指定日期逐小时指标，
@@ -1712,6 +1733,8 @@ def run_merchant_hourly_backfill(
 
         def _fetch_one_merchant(mc: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]], List[Dict[str, Any]], bool]:
             m_name = mc["name"]
+            if stop_event is not None and stop_event.is_set():
+                return m_name, [], [], True
             try:
                 with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
                     resp = _post_with_retry(
@@ -1823,13 +1846,25 @@ def run_merchant_hourly_backfill(
                 })
             return m_name, real_rows, empty_rows, True
 
+        was_cancelled = False
         try:
             workers = max(1, min(max_workers, len(target_merchants) or 1))
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = [pool.submit(_fetch_one_merchant, mc) for mc in target_merchants]
                 total_futs = len(futures)
-                for idx_done, fut in enumerate(as_completed(futures), 1):
+                idx_done = 0
+                for fut in as_completed(futures):
+                    if stop_event is not None and stop_event.is_set():
+                        was_cancelled = True
+                        for pending_fut in futures:
+                            pending_fut.cancel()
+                    if fut.cancelled():
+                        continue
                     m_name, real_out, empty_out, ok_flag = fut.result()
+                    if not real_out and not empty_out and ok_flag and stop_event is not None and stop_event.is_set():
+                        was_cancelled = True
+                        continue
+                    idx_done += 1
                     if progress_cb is not None:
                         progress_cb(idx_done, total_futs, m_name)
                     if not ok_flag:
@@ -1886,8 +1921,10 @@ def run_merchant_hourly_backfill(
                 "failed_count": len(failed_merchants),
                 "failed_merchants": sorted(failed_merchants)[:20],
                 "max_workers": max_workers,
+                "cancelled": was_cancelled,
             }
-            _finish_run_log(run_id, started_perf, "SUCCESS" if not failed_merchants else "PARTIAL", None, summary)
+            run_status = "CANCELLED" if was_cancelled else ("SUCCESS" if not failed_merchants else "PARTIAL")
+            _finish_run_log(run_id, started_perf, run_status, None, summary)
             return {"ok": True, "run_id": run_id, **summary}
         except Exception as exc:
             logger.exception("商业用户小时历史补采异常: %s", exc)
@@ -1921,6 +1958,7 @@ def run_upstream_hourly_backfill(
     target_hours: Optional[Sequence[datetime]] = None,
     trigger: str = "MANUAL",
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """
     受控并行调用免 Cookie 历史接口 `/ry_dcls_xx/get_history` 与 `/ry_szls_xx/get_history`
@@ -2017,6 +2055,8 @@ def run_upstream_hourly_backfill(
 
             def _fetch_one_upstream(task_item: Tuple[str, str, str, str]) -> Tuple[str, List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], bool]:
                 dz, sname, grp_id, ep = task_item
+                if stop_event is not None and stop_event.is_set():
+                    return f"{dz}:{sname}", [], [], [], True
                 id_key = "dc_station_id" if dz == "dc_dict" else "sz_station_id"
                 meta = caches["upstream_by_key"].get(
                     (dz, sname),
@@ -2145,12 +2185,24 @@ def run_upstream_hourly_backfill(
             all_real_rows: List[Dict[str, Any]] = []
             all_empty_rows: List[Dict[str, Any]] = []
             all_upstream_faults: List[Dict[str, Any]] = []
+            was_cancelled = False
             workers = max(1, min(max_workers, len(tasks) or 1))
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = [pool.submit(_fetch_one_upstream, t) for t in tasks]
                 total_futs = len(futures)
-                for idx_done, fut in enumerate(as_completed(futures), 1):
+                idx_done = 0
+                for fut in as_completed(futures):
+                    if stop_event is not None and stop_event.is_set():
+                        was_cancelled = True
+                        for pending_fut in futures:
+                            pending_fut.cancel()
+                    if fut.cancelled():
+                        continue
                     pt_key, real_out, empty_out, faults_out, ok_flag = fut.result()
+                    if not real_out and not empty_out and not faults_out and ok_flag and stop_event is not None and stop_event.is_set():
+                        was_cancelled = True
+                        continue
+                    idx_done += 1
                     if progress_cb is not None:
                         progress_cb(idx_done, total_futs, pt_key)
                     if not ok_flag:
@@ -2220,8 +2272,10 @@ def run_upstream_hourly_backfill(
                 "failed_count": len(failed_points),
                 "failed_points": sorted(failed_points)[:20],
                 "max_workers": max_workers,
+                "cancelled": was_cancelled,
             }
-            _finish_run_log(run_id, started_perf, "SUCCESS" if not failed_points else "PARTIAL", None, summary)
+            run_status = "CANCELLED" if was_cancelled else ("SUCCESS" if not failed_points else "PARTIAL")
+            _finish_run_log(run_id, started_perf, run_status, None, summary)
             return {"ok": True, "run_id": run_id, **summary}
         except Exception as exc:
             logger.exception("上游电厂/首站小时历史补采异常: %s", exc)
@@ -2489,9 +2543,19 @@ def get_gap_recovery_status(start_date_str: Optional[str] = None) -> Dict[str, A
                 "error_message": row.error_message,
             })
 
+    with _GAP_STATE_LOCK:
+        pause_until_dt = _GAP_MANUAL_PAUSE_UNTIL
+        manual_paused_until = (
+            pause_until_dt.strftime("%Y-%m-%d %H:%M:%S")
+            if (pause_until_dt is not None and pause_until_dt > now_e8)
+            else None
+        )
+
     return {
         **public_gaps,
         "running": runtime["running"],
+        "stop_requested": bool(runtime.get("stop_requested")),
+        "manual_paused_until": manual_paused_until,
         "running_started_at": runtime["started_at"],
         "running_finished_at": runtime["finished_at"],
         "running_trigger": runtime["trigger"],
@@ -2514,6 +2578,120 @@ def get_gap_recovery_status(start_date_str: Optional[str] = None) -> Dict[str, A
     }
 
 
+def request_stop_gap_recovery(pause_auto_hours: int = 6) -> Dict[str, Any]:
+    """向正在运行的真空期补采任务发送优雅停止信号，并按需暂停自动巡检一段时间。"""
+    now_e8 = datetime.now(EAST_8)
+    with _GAP_STATE_LOCK:
+        was_running = bool(_GAP_RUNTIME_STATE.get("running"))
+        if not was_running:
+            return {
+                "ok": True,
+                "stopped": False,
+                "running": False,
+                "message": "当前没有正在运行的补采任务",
+            }
+        _GAP_STOP_EVENT.set()
+        _GAP_RUNTIME_STATE["stop_requested"] = True
+        _GAP_RUNTIME_STATE["current_step_label"] = "正在等待当前在途请求结束后停止…"
+        pause_until_str: Optional[str] = None
+        if pause_auto_hours > 0:
+            global _GAP_MANUAL_PAUSE_UNTIL
+            _GAP_MANUAL_PAUSE_UNTIL = now_e8 + timedelta(hours=pause_auto_hours)
+            pause_until_str = _GAP_MANUAL_PAUSE_UNTIL.strftime("%Y-%m-%d %H:%M:%S")
+
+    _append_gap_log(
+        "warn",
+        f"收到人工停止指令：将在当前在途请求结束后立即停止（已入库数据完整保留，自动巡检暂停 {pause_auto_hours} 小时）",
+    )
+    return {
+        "ok": True,
+        "stopped": True,
+        "running": True,
+        "stop_requested": True,
+        "pause_auto_hours": pause_auto_hours,
+        "manual_paused_until": pause_until_str,
+        "message": "已下发停止指令，正在优雅中止补采（已入库数据完整保留）",
+    }
+
+
+def start_gap_recovery_async(
+    start_date_str: Optional[str] = None,
+    trigger: str = "MANUAL",
+    include_empty_baseline: bool = True,
+) -> Dict[str, Any]:
+    """在后台守护线程中异步启动真空期补采，立即返回状态以便前端实时观测与随时停止。"""
+    ensure_smart_heating_fact_tables()
+    with _GAP_STATE_LOCK:
+        if _GAP_RUNTIME_STATE.get("running"):
+            return {
+                "ok": True,
+                "already_running": True,
+                "started": False,
+                "has_gaps": True,
+                "message": "真空期补采已在后台运行中",
+            }
+        global _GAP_MANUAL_PAUSE_UNTIL
+        if trigger == "MANUAL":
+            _GAP_MANUAL_PAUSE_UNTIL = None
+            _GAP_COOLDOWN_UNTIL.clear()
+
+    gap_info = detect_data_gaps(
+        start_date_str=start_date_str,
+        include_empty_baseline=include_empty_baseline,
+        respect_cooldown=False,
+    )
+    if not gap_info["has_gaps"]:
+        return {
+            "ok": True,
+            "started": False,
+            "has_gaps": False,
+            "message": "当前无待补缺口",
+        }
+
+    if not _GAP_RECOVERY_LOCK.acquire(blocking=False):
+        return {
+            "ok": True,
+            "already_running": True,
+            "started": False,
+            "has_gaps": True,
+            "message": "真空期补采已在后台运行中",
+        }
+    _GAP_RECOVERY_LOCK.release()
+
+    started_evt = threading.Event()
+    with _GAP_STATE_LOCK:
+        _GAP_STOP_EVENT.clear()
+        _GAP_RUNTIME_STATE.update({
+            "running": True,
+            "stop_requested": False,
+            "current_step_label": "正在启动后台补采…",
+            "last_heartbeat_at": datetime.now(EAST_8).strftime("%Y-%m-%d %H:%M:%S"),
+        })
+
+    def _runner() -> None:
+        try:
+            started_evt.set()
+            run_gap_recovery(
+                start_date_str=start_date_str,
+                trigger=trigger,
+                include_empty_baseline=include_empty_baseline,
+            )
+        except Exception as exc:
+            logger.exception("异步真空期补采线程异常: %s", exc)
+        finally:
+            started_evt.set()
+
+    threading.Thread(target=_runner, name="SmartHeatingGapRecoveryAsync", daemon=True).start()
+    started_evt.wait(timeout=1.5)
+    return {
+        "ok": True,
+        "started": True,
+        "has_gaps": True,
+        "missing_dates": gap_info["missing_dates"],
+        "message": "已在后台启动真空期补采，可实时查看进度或随时点击停止",
+    }
+
+
 def run_gap_recovery(
     start_date_str: Optional[str] = None,
     trigger: str = "AUTO",
@@ -2523,19 +2701,33 @@ def run_gap_recovery(
     自动/手动补足停机真空期历史数据：
     从起始日期（默认 `2026-11-01`）起按缺失日期与缺失小时精准调起换热站表底校准、
     上游电厂/首站历史积分、商业用户 5 分钟历史积分，以及（Cookie 有效时）商业日耗补采。
-    全程实时上报当前步进、主体进度与最近心跳时间，便于前端观测是否正常运行。
+    全程实时上报当前步进、主体进度与最近心跳时间，便于前端观测是否正常运行，并支持协作式手动停止。
     """
     ensure_smart_heating_fact_tables()
     if not _GAP_RECOVERY_LOCK.acquire(blocking=False):
         return {"ok": True, "already_running": True, "has_gaps": True, "message": "真空期自动补采已在运行中"}
 
+    global _GAP_MANUAL_PAUSE_UNTIL
     run_id: Optional[int] = None
     started_perf = time.perf_counter()
+    was_cancelled = False
     try:
         is_manual = trigger == "MANUAL"
-        if is_manual:
-            with _GAP_STATE_LOCK:
+        now_check = datetime.now(EAST_8)
+        with _GAP_STATE_LOCK:
+            if is_manual:
                 _GAP_COOLDOWN_UNTIL.clear()
+                _GAP_MANUAL_PAUSE_UNTIL = None
+            elif _GAP_MANUAL_PAUSE_UNTIL is not None and _GAP_MANUAL_PAUSE_UNTIL > now_check:
+                pause_str = _GAP_MANUAL_PAUSE_UNTIL.strftime("%Y-%m-%d %H:%M:%S")
+                return {
+                    "ok": True,
+                    "has_gaps": True,
+                    "paused": True,
+                    "manual_paused_until": pause_str,
+                    "message": f"补采已被手动暂停至 {pause_str}，等待手动恢复或暂停期满",
+                }
+            _GAP_STOP_EVENT.clear()
 
         gap_info = detect_data_gaps(
             start_date_str=start_date_str,
@@ -2578,6 +2770,7 @@ def run_gap_recovery(
         with _GAP_STATE_LOCK:
             _GAP_RUNTIME_STATE.update({
                 "running": True,
+                "stop_requested": False,
                 "started_at": now_e8.strftime("%Y-%m-%d %H:%M:%S"),
                 "finished_at": None,
                 "last_heartbeat_at": now_e8.strftime("%Y-%m-%d %H:%M:%S"),
@@ -2634,6 +2827,10 @@ def run_gap_recovery(
             return _cb
 
         for step_idx, (track, d_str, step_label) in enumerate(step_plan, 1):
+            if _GAP_STOP_EVENT.is_set():
+                was_cancelled = True
+                _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 已收到停止指令，中止后续补采步骤（已入库数据已保留）")
+                break
             _update_gap_progress(
                 current_step_index=step_idx,
                 current_date=d_str,
@@ -2645,18 +2842,23 @@ def run_gap_recovery(
             )
             _append_gap_log("info", f"[{step_idx}/{len(step_plan)}] 开始：{step_label}")
             try:
+                res: Dict[str, Any] = {}
                 if track == "stations":
                     res = run_table_bottom_calibration(
                         target_date_str=d_str,
                         target_hours=st_by_date[d_str],
                         trigger=trigger,
                         progress_cb=_make_sub_progress_cb(step_label),
+                        stop_event=_GAP_STOP_EVENT,
                     )
                     delta_cnt = int(res.get("updated_station_hours") or 0)
                     failed_cnt = int(res.get("failed_count") if res.get("failed_count") is not None else len(res.get("failed_stations") or []))
                     total_cnt = int(res.get("stations_total") or 0)
                     recovered_st += delta_cnt
-                    if failed_cnt > 0 and (delta_cnt == 0 or (total_cnt > 0 and failed_cnt * 5 >= total_cnt)):
+                    if res.get("cancelled") or _GAP_STOP_EVENT.is_set():
+                        was_cancelled = True
+                        _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 已收到停止指令：换热站 {d_str} 已保留入库 {delta_cnt} 站·小时")
+                    elif failed_cnt > 0 and (delta_cnt == 0 or (total_cnt > 0 and failed_cnt * 5 >= total_cnt)):
                         err_msg = f"stations@{d_str}: {failed_cnt}/{total_cnt} 座换热站表底校准失败（入库 {delta_cnt} 站·小时）"
                         track_errors.append(err_msg)
                         _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 异常：{err_msg}")
@@ -2670,12 +2872,16 @@ def run_gap_recovery(
                         target_hours=up_by_date[d_str],
                         trigger=trigger,
                         progress_cb=_make_sub_progress_cb(step_label),
+                        stop_event=_GAP_STOP_EVENT,
                     )
                     delta_cnt = int(res.get("updated_upstream_hours") or 0)
                     failed_cnt = int(res.get("failed_count") if res.get("failed_count") is not None else len(res.get("failed_points") or []))
                     total_cnt = int(res.get("points_total") or 0)
                     recovered_up += delta_cnt
-                    if failed_cnt > 0 and (delta_cnt == 0 or (total_cnt > 0 and failed_cnt * 5 >= total_cnt)):
+                    if res.get("cancelled") or _GAP_STOP_EVENT.is_set():
+                        was_cancelled = True
+                        _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 已收到停止指令：上游 {d_str} 已保留入库 {delta_cnt} 点·小时")
+                    elif failed_cnt > 0 and (delta_cnt == 0 or (total_cnt > 0 and failed_cnt * 5 >= total_cnt)):
                         err_msg = f"upstream@{d_str}: {failed_cnt}/{total_cnt} 个上游测点补采失败（入库 {delta_cnt} 点·小时）"
                         track_errors.append(err_msg)
                         _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 异常：{err_msg}")
@@ -2689,12 +2895,16 @@ def run_gap_recovery(
                         target_hours=mh_by_date[d_str],
                         trigger=trigger,
                         progress_cb=_make_sub_progress_cb(step_label),
+                        stop_event=_GAP_STOP_EVENT,
                     )
                     delta_cnt = int(res.get("updated_merchant_hours") or 0)
                     failed_cnt = int(res.get("failed_count") if res.get("failed_count") is not None else len(res.get("failed_merchants") or []))
                     total_cnt = int(res.get("merchants_total") or 0)
                     recovered_mh += delta_cnt
-                    if failed_cnt > 0 and (delta_cnt == 0 or (total_cnt > 0 and failed_cnt * 5 >= total_cnt)):
+                    if res.get("cancelled") or _GAP_STOP_EVENT.is_set():
+                        was_cancelled = True
+                        _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 已收到停止指令：商业小时 {d_str} 已保留入库 {delta_cnt} 户·小时")
+                    elif failed_cnt > 0 and (delta_cnt == 0 or (total_cnt > 0 and failed_cnt * 5 >= total_cnt)):
                         err_msg = f"merchant_hourly@{d_str}: {failed_cnt}/{total_cnt} 户商业小时补采失败（入库 {delta_cnt} 户·小时）"
                         track_errors.append(err_msg)
                         _append_gap_log("warn", f"[{step_idx}/{len(step_plan)}] 异常：{err_msg}")
@@ -2723,6 +2933,9 @@ def run_gap_recovery(
                         "merchant_daily_days": recovered_md,
                     }
                 )
+                if was_cancelled or _GAP_STOP_EVENT.is_set():
+                    was_cancelled = True
+                    break
             except Exception as exc:
                 err_msg = f"{track}@{d_str}: {exc}"
                 track_errors.append(err_msg)
@@ -2730,23 +2943,24 @@ def run_gap_recovery(
                 _update_gap_progress(errors=list(track_errors[:20]))
 
         after_gaps = detect_data_gaps(start_date_str=gap_info["start_date"], include_empty_baseline=include_empty_baseline)
-        # 对本次无网络异常但源站仍无数据可补的历史时段记入 24 小时冷却，避免自动巡检死循环
-        err_tags = {e.split(":")[0] for e in track_errors}
-        cooldown_deadline = datetime.now(EAST_8) + timedelta(hours=24)
-        with _GAP_STATE_LOCK:
-            for trk, field in (("stations", "missing_hours"), ("upstream", "missing_hours"), ("merchant_hourly", "missing_hours")):
-                attempted = {h.strftime("%Y-%m-%d %H:00") for h in raw[trk]}
-                still_missing = set(after_gaps["tracks"][trk][field])
-                for sk in attempted & still_missing:
-                    d_part = sk[:10]
-                    if f"{trk}@{d_part}" not in err_tags:
-                        _GAP_COOLDOWN_UNTIL[(trk, sk)] = cooldown_deadline
-            if has_cookie:
-                attempted_md = {d.isoformat() for d in raw["merchant_daily"]}
-                still_md = set(after_gaps["tracks"]["merchant_daily"]["missing_dates"])
-                for dk in attempted_md & still_md:
-                    if f"merchant_daily@{dk}" not in err_tags:
-                        _GAP_COOLDOWN_UNTIL[("merchant_daily", dk)] = cooldown_deadline
+        # 人工取消时跳过 24 小时冷却，避免恢复时漏补；正常结束则仅对非失败且仍缺失的时段写入冷却
+        if not was_cancelled:
+            err_tags = {e.split(":")[0] for e in track_errors}
+            cooldown_deadline = datetime.now(EAST_8) + timedelta(hours=24)
+            with _GAP_STATE_LOCK:
+                for trk, field in (("stations", "missing_hours"), ("upstream", "missing_hours"), ("merchant_hourly", "missing_hours")):
+                    attempted = {h.strftime("%Y-%m-%d %H:00") for h in raw[trk]}
+                    still_missing = set(after_gaps["tracks"][trk][field])
+                    for sk in attempted & still_missing:
+                        d_part = sk[:10]
+                        if f"{trk}@{d_part}" not in err_tags:
+                            _GAP_COOLDOWN_UNTIL[(trk, sk)] = cooldown_deadline
+                if has_cookie:
+                    attempted_md = {d.isoformat() for d in raw["merchant_daily"]}
+                    still_md = set(after_gaps["tracks"]["merchant_daily"]["missing_dates"])
+                    for dk in attempted_md & still_md:
+                        if f"merchant_daily@{dk}" not in err_tags:
+                            _GAP_COOLDOWN_UNTIL[("merchant_daily", dk)] = cooldown_deadline
 
         summary = {
             "trigger": trigger,
@@ -2759,9 +2973,10 @@ def run_gap_recovery(
             "remaining_missing_hours": after_gaps["total_missing_track_hours"],
             "remaining_missing_dates": after_gaps["missing_dates"],
             "cookie_configured": has_cookie,
+            "cancelled": was_cancelled,
             "errors": track_errors[:20],
         }
-        status = "SUCCESS" if not track_errors else "PARTIAL"
+        status = "CANCELLED" if was_cancelled else ("SUCCESS" if not track_errors else "PARTIAL")
         _append_gap_log(
             "success" if status == "SUCCESS" else "warn",
             f"真空期补采结束（{status}）：站 +{recovered_st}、上游 +{recovered_up}、商业 +{recovered_mh}、日耗 +{recovered_md} 天，剩余未补 {after_gaps['total_missing_track_hours']} 时",
@@ -2778,8 +2993,9 @@ def run_gap_recovery(
         with _GAP_STATE_LOCK:
             _GAP_RUNTIME_STATE.update({
                 "running": False,
+                "stop_requested": False,
                 "finished_at": datetime.now(EAST_8).strftime("%Y-%m-%d %H:%M:%S"),
-                "current_step_label": "补采流程已结束",
+                "current_step_label": "已手动停止补采" if was_cancelled else "补采流程已结束",
                 "sub_item": "",
             })
         _GAP_RECOVERY_LOCK.release()

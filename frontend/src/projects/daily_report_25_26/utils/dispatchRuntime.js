@@ -2,8 +2,8 @@
 import { DAY_MS, dayTime, formatTime } from './dispatchLifecycle.js'
 
 const STARTUP = new Set(['点火', '点炉', '启动', '冲转'])
-const PRIMARY_ONLINE = new Set(['并汽', '并网', '并列'])
-const STOP = new Set(['停机', '停炉', '停运', '灭火', '解列', '跳闸'])
+const PRIMARY_ONLINE = new Set(['并汽', '并网', '并列', '停油枪接带负荷', '接带负荷'])
+const STOP = new Set(['停机', '停炉', '停运', '停止点炉', '灭火', '解列', '解汽', '熄火', '跳闸'])
 function activeStatus(status, includeStartup) {
   if (status === '运行') return true
   if (status === '启动中') return includeStartup

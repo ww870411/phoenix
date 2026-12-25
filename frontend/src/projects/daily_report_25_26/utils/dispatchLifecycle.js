@@ -5,7 +5,7 @@ export const DAY_MS = 86400000
 export const STATE_COLORS = { 运行: '#059669', 启动中: '#e79919', 停运: '#dc5263', 备用: '#8496ad', 检修: '#8b67c6', 未知: '#cbd5e1' }
 export const LIFECYCLE_SUBJECTS = [
   { name: '北海热电厂', aliases: ['北海热电联产', '北海电厂', '北海热电厂'] },
-  { name: '北海水路', aliases: ['北海水炉', '北海水路'] },
+  { name: '北海水炉', aliases: ['北海水炉', '北海水路'] },
   { name: '燃气锅炉', aliases: ['燃气锅炉'] },
   { name: '香海热电厂', aliases: ['香海电厂', '香海热电厂'] },
   { name: '金州热电', aliases: ['金州热电'] },
@@ -26,7 +26,7 @@ export function sortLifecycleDevices(devices) {
   return [...devices].sort((a, b) => compareLifecycleSubjects(a.plant, b.plant) || a.type.localeCompare(b.type, 'zh-CN') || Number(a.name.match(/\d+/)?.[0] || 0) - Number(b.name.match(/\d+/)?.[0] || 0))
 }
 const START_ACTIONS = new Set(['点火', '点炉', '启动', '冲转'])
-const STOP_ACTIONS = new Set(['停运', '停炉', '停机', '灭火', '解列', '跳闸'])
+const STOP_ACTIONS = new Set(['停运', '停炉', '停机', '停止点炉', '灭火', '解列', '解汽', '熄火', '跳闸'])
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 
 export function dayTime(day) {
@@ -127,17 +127,42 @@ export function buildLifecycleDateTicks(chart, start, end) {
   return ticks
 }
 
-export function buildLifecycleOption(devices, start, end, visibleDays = 14) {
+export function buildLifecycleOption(devices, start, end, visibleDays = 14, options = {}) {
   const totalDays = (end - start) / DAY_MS
   const visibleEnd = Math.min(totalDays, Math.max(1, visibleDays))
+  // P0：默认聚焦最新可视窗口（右侧），打开即可看到供暖近期状态，不必手动拖滑块。
+  const defaultStart = Math.max(0, totalDays - visibleEnd)
+  const totalEvents = devices.reduce((n, d) => n + d.events.length, 0)
+  const showLabels = typeof options.showLabels === 'boolean' ? options.showLabels : totalEvents <= 24
   const bands = [], points = []
   devices.forEach((device, row) => {
     device.segments.forEach(segment => bands.push({ value: [(segment.start - start) / DAY_MS, row, (segment.end - start) / DAY_MS], deviceKey: device.key, segment,
       itemStyle: { color: STATE_COLORS[segment.status] || STATE_COLORS.未知 } }))
-    device.events.filter(e => e.timestamp !== null).forEach(event => points.push({ value: [(event.timestamp - start) / DAY_MS, row], event, deviceKey: device.key,
-      symbol: event.kind === 'start' ? 'triangle' : event.kind === 'stop' ? 'rect' : 'diamond',
-      itemStyle: { color: STATE_COLORS[event.status] || '#334155', borderColor: '#fff', borderWidth: 2 },
-      label: { show: devices.reduce((n, d) => n + d.events.length, 0) <= 24, position: 'top', distance: 4, formatter: event.action, fontSize: 10, color: '#334155' } }))
+    // P2：同日多操作节点自动做轻微垂直错位，避免图标重叠无法点击。
+    const timedEvents = device.events.filter(e => e.timestamp !== null)
+    const dayGroups = new Map()
+    for (const event of timedEvents) {
+      if (!dayGroups.has(event.day)) dayGroups.set(event.day, [])
+      dayGroups.get(event.day).push(event)
+    }
+    const offsetByEvent = new Map()
+    for (const group of dayGroups.values()) {
+      if (group.length <= 1) continue
+      const step = 10
+      const mid = (group.length - 1) / 2
+      group.forEach((ev, idx) => {
+        const dy = Math.round((idx - mid) * step)
+        offsetByEvent.set(ev.id, [0, dy])
+      })
+    }
+    timedEvents.forEach((event, idx) => {
+      const symbolOffset = offsetByEvent.get(event.id) || [0, 0]
+      points.push({ value: [(event.timestamp - start) / DAY_MS, row], event, deviceKey: device.key,
+        symbol: event.kind === 'start' ? 'triangle' : event.kind === 'stop' ? 'rect' : 'diamond',
+        symbolOffset,
+        itemStyle: { color: STATE_COLORS[event.status] || '#334155', borderColor: '#fff', borderWidth: 2 },
+        label: { show: showLabels, position: idx % 2 ? 'bottom' : 'top', distance: 5, formatter: event.action, fontSize: 10, color: '#334155' } })
+    })
   })
   return {
     backgroundColor: '#fff',
@@ -153,11 +178,11 @@ export function buildLifecycleOption(devices, start, end, visibleDays = 14) {
     xAxis: { type: 'value', min: 0, max: totalDays, position: 'top', interval: 1,
       axisLabel: { formatter: day => !Number.isInteger(day) || day >= totalDays ? '' : formatTime(start + day * DAY_MS).slice(5), color: '#64748b', hideOverlap: false },
       axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: true, lineStyle: { color: '#e8eef5' } } },
-    yAxis: { type: 'category', inverse: true, data: devices.map(d => `${lifecycleSubjectName(d.plant)}\n${d.name}`),
+    yAxis: { type: 'category', inverse: true, triggerEvent: true, data: devices.map(d => `${lifecycleSubjectName(d.plant)}\n${d.name}`),
       axisLabel: { color: '#334155', fontSize: 11, lineHeight: 16 }, axisLine: { show: false }, axisTick: { show: false },
       splitArea: { show: true, areaStyle: { color: ['#f8fafc', '#fff'] } } },
     dataZoom: [{ type: 'slider', xAxisIndex: 0, filterMode: 'none', height: 18, bottom: 14, borderColor: '#e2e8f0',
-      startValue: 0, endValue: visibleEnd, minValueSpan: 1,
+      startValue: defaultStart, endValue: totalDays, minValueSpan: 1,
       showDetail: false, brushSelect: false }, { type: 'inside', xAxisIndex: 0, filterMode: 'none', minValueSpan: 1, zoomOnMouseWheel: false, moveOnMouseWheel: false }],
     series: [{ name: '日报状态', type: 'custom', encode: { x: [0, 2], y: 1 }, data: bands,
       renderItem(params, api) {

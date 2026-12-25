@@ -1,5 +1,23 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-25 为智慧供热平台停机真空期补采新增手动「🛑 停止补采」与异步启动能力
+- **缘由**：原 `run_gap_recovery()` 一旦启动无法中途优雅中止，且前端“一键补足真空期”走同步长请求易阻塞连接；用户希望支持随时手动停止并保留已落库天数。
+- **改动点**：
+  - `backend/projects/smart_heating_platform/services/collector_engine.py`：
+    - 新增 `_GAP_STOP_EVENT`、`_GAP_MANUAL_PAUSE_UNTIL` 及 `_GAP_RUNTIME_STATE.stop_requested`；
+    - 为 `run_table_bottom_calibration()`、`run_merchant_hourly_backfill()`、`run_upstream_hourly_backfill()` 增加可选 `stop_event` 参数，支持协作式取消未开始任务、取消队列中 future、保留已完成主体入库数据并将批次记为 `CANCELLED`；
+    - 新增 `request_stop_gap_recovery(pause_auto_hours=6)` 与 `start_gap_recovery_async()`；`run_gap_recovery()` 收到停止信号后中止后续日期、跳过 24 小时冷却并记为 `CANCELLED`；手动触发可立即解除暂停；
+    - `get_gap_recovery_status()` 增补 `stop_requested` 与 `manual_paused_until` 字段。
+  - `backend/projects/smart_heating_platform/api/reports.py`：新增 `POST /reports/gap-recovery/stop`（仅限 `Global_admin`）；`POST /reports/collect-now` 的 `gap_recovery` 改为调用 `start_gap_recovery_async()` 异步秒返，并兼容 `gap_recovery_stop` 动作。
+  - `frontend/src/projects/smart_heating_platform/services/api.js`：新增 `stopGapRecovery()`。
+  - `frontend/src/projects/smart_heating_platform/pages/HourlyReportView.vue`：顶部真空期横幅与实况详情抽屉在补采运行中显示红色「🛑 停止补采」按钮、停止中状态文案及自动巡检暂停提示，并兼容异步启动提示。
+  - `backend/projects/smart_heating_platform/tests/test_cleaning_and_apis.py`：更新既有 `test_detect_data_gaps_and_recovery_orchestration` mock 签名接收 `stop_event=None`，并新增 `test_gap_recovery_manual_stop_pause_and_api_permissions`。
+- **验证**：
+  - `$env:PYTHONPATH=".;backend"; python -m pytest backend/projects/smart_heating_platform/tests -v` → **32 passed**；
+  - `frontend` 目录执行 `npm run build` → Vite 生产构建通过（`25.68s`）；
+  - `phoenix_backend` 热重载后本地探测 `GET /api/v1/projects` 正常响应 `HTTP 401`。
+- **回滚方式**：回退本次修改的 5 个文件即可。
+
 ## 2026-12-25 兼容智慧供热平台源站 `/hrz_ls_zb/` 新版 JSON 结构并修复真空期补采静默失败
 - **缘由**：源站 `http://124.93.31.19:6688/hrz_ls_zb/` 在 `2026-12-08 11:15 ~ 12:05` 之间将响应从顶层数组 `[...]` 变更为 `{"data": [...], "names": {...}}`；原代码严格判断 `isinstance(raw_records, list)` 导致 242 座换热站校准与补采全部返回失败、数据库 `fact_station_hourly` 停留在 `2026-12-08 10:00`，且 `run_gap_recovery()` 未检查子步骤 `failed_count` 而静默标 `SUCCESS` 并误加 24 小时冷却。
 - **改动点**：
@@ -34,7 +52,12 @@
   - 按铁证修正 `11-04/05` 北方 `#2/#3`、`11-17` 北海水炉 `#1/#2`、`11-02/11-17/12-03/12-05/12-06/12-07/12-11` 跨日口径错位；对 `11-11` 北方等缺乏足够证据的记录保持原表留待人工核实。
 - **验证**：`pytest` 调度 3 个测试套件 **54 passed**；独立回读 `5432` 库 64 天复验通过：`OPS_LOG_MISMATCH=0`、`CROSS_DAY_REMAINING=0`、`NORTH_FAC_SINCE_12_17=0`、`TICKET_WORD_IN_RAW_DESC=0`、`DUPLICATE_DEVICES=0`、`UNRESOLVED_CONFLICTS=3`、`UNEXPLAINED_TRANSITIONS=8`（均为有佐证的真实漏记或期初边界）；`PeriodReportView.vue` ESLint 无本次改动引入的新错误。
 - **回滚方式**：执行 `backend/sql/dispatch_timeline_fix_20261225_rollback.sql` 从 `public.dispatch_daily_reports_backup_20261225` 一键恢复受影响日期数据。
+- **服务器迁移脚本**：已导出自包含、幂等、带事务与校验断言的 [dispatch_timeline_fix_20261225.sql](file:///D:/编程项目/phoenix/backend/sql/dispatch_timeline_fix_20261225.sql)（57 天最终快照，包含 `2026-12-23` 重整与 `2026-11-30` 去空格），本地 `ROLLBACK` 演练通过。
 - **补充整理（`2026-12-23` 与 `complete_operation_subject`）**：扩展 `dispatch_operations.py` 中 `complete_operation_subject` 规则支持 `关/关闭…查漏/抢修` 自动补全“恢复”主语（新增单测仍 **54 passed**）；重整 `2026-12-23` 全部 11 条事件（补全 `15:10` 磐海与 `22:19` 车二两处孤立“恢复”主语、迁入事件 `source_group` 加 `moved:` 前缀防撞号、统一 `HH:MM` 与去尾句号、按时间升序排列），并清理 `2026-11-30` 末尾多余空格 `5:00 。`。
+- **生命周期图 P0 + P2 优化（`dispatchLifecycle.js`, `dispatchRuntime.js`, `DispatchLifecycle.vue`）**：
+  - **P0**：`STOP_ACTIONS` / `STOP` 补全 `停止点炉`、`解汽`、`熄火`，`PRIMARY_ONLINE` 补全 `停油枪接带负荷`、`接带负荷`；修正 `北海水路 → 北海水炉` 错别字；`dataZoom` 初始窗口默认定位至右侧最新日期；
+  - **P2**：新增“显示节点标签”开关与同日多操作垂直错位防重叠；开启 `yAxis.triggerEvent` 支持点击左侧设备名切换详情；支持点击右侧事件卡片居中定位及“看当天”放大至 24 小时视图；窄屏取消 `min-width: 560px` 避免 Y 轴设备名滚出视口；空主体（无启停/差异）靠后并标注 `无启停`。
+  - **验证**：`node --test tests/dispatch-lifecycle*.test.mjs tests/dispatch-runtime.test.mjs` → **29 passed, 0 failed**。
 
 ## 2026-12-24 修正 `lo1_new_server.yml` 误引用 2026-03-08 旧镜像标签导致登录报“账户信息加载为空”
 - **缘由**：`lo1_new_server.yml` 中 `backend` 与 `web` 仍写死 `20260308210740` 旧镜像，导致服务器执行 `./lo1.sh` 后将线上服务回滚至 2026 年 3 月版本，无法解析 2026-11 升级后的新格式 `账户信息.json`（及缺失后续新增接口导致 404）。

@@ -151,7 +151,7 @@
       <div v-if="gapStatus && (gapStatus.has_gaps || gapStatus.running)" class="gap-banner">
         <div class="gap-banner-text">
           <template v-if="gapStatus.running">
-            <strong>🩹 正在后台自动补足停机真空期历史数据…</strong>
+            <strong>{{ gapStatus.stop_requested ? '🛑 正在优雅停止真空期补采（等待当前在途请求完成）…' : '🩹 正在后台自动补足停机真空期历史数据…' }}</strong>
             <span class="gap-step-inline">
               步骤 {{ gapStatus.current_step_index || 0 }}/{{ gapStatus.total_steps || 0 }}
               <template v-if="gapStatus.current_step_label"> · {{ gapStatus.current_step_label }}</template>
@@ -172,6 +172,15 @@
             @click="openGapDetailDrawer"
           >
             📋 查看详情
+          </button>
+          <button
+            v-if="gapStatus.running"
+            class="btn danger btn-sm"
+            type="button"
+            :disabled="stoppingGap || gapStatus.stop_requested"
+            @click="handleGapStopNow"
+          >
+            {{ stoppingGap || gapStatus.stop_requested ? '正在停止…' : '🛑 停止补采' }}
           </button>
           <button
             class="btn secondary btn-sm"
@@ -732,10 +741,14 @@
             <div class="gap-detail-toolbar">
               <div class="gap-status-badge-row">
                 <span
-                  :class="['src-pill', gapStatus?.running ? 'src-interp' : (gapStatus?.has_gaps ? 'src-off' : 'src-real')]"
+                  :class="['src-pill', gapStatus?.running ? (gapStatus?.stop_requested ? 'src-off' : 'src-interp') : (gapStatus?.has_gaps ? 'src-off' : 'src-real')]"
                   title="仅用于检测停机真空期漏采小时，不代表单户表计或日报源站缺项"
                 >
-                  {{ gapStatus?.running ? '后台运行中' : (gapStatus?.has_gaps ? '存在待补缺口' : '无停机采集缺口') }}
+                  {{
+                    gapStatus?.running
+                      ? (gapStatus?.stop_requested ? '正在停止中…' : '后台运行中')
+                      : (gapStatus?.has_gaps ? '存在待补缺口' : '无停机采集缺口')
+                  }}
                 </span>
                 <span
                   v-if="gapStatus?.running"
@@ -747,9 +760,24 @@
                       : `心跳正常（${gapStatus.heartbeat_age_seconds ?? 0}s 前活跃）`
                   }}
                 </span>
+                <span
+                  v-else-if="gapStatus?.manual_paused_until"
+                  class="src-pill src-interp"
+                >
+                  自动巡检已手动暂停至 {{ gapStatus.manual_paused_until }}（点击补采可立即恢复）
+                </span>
               </div>
               <div class="gap-detail-btns">
                 <button class="btn secondary btn-sm" type="button" @click="loadGapStatus">🔄 立即刷新</button>
+                <button
+                  v-if="gapStatus?.running"
+                  class="btn danger btn-sm"
+                  type="button"
+                  :disabled="stoppingGap || gapStatus?.stop_requested"
+                  @click="handleGapStopNow"
+                >
+                  {{ stoppingGap || gapStatus?.stop_requested ? '正在停止…' : '🛑 停止补采' }}
+                </button>
                 <button
                   class="btn primary btn-sm"
                   type="button"
@@ -908,6 +936,7 @@ import {
   fetchHourlyReport,
   fetchStationTempDevices,
   fetchUpstreamTrend24h,
+  stopGapRecovery,
   triggerManualCollect,
 } from '../services/api'
 
@@ -920,6 +949,7 @@ const loading = ref(false)
 const collecting = ref(false)
 const calibrating = ref(false)
 const recovering = ref(false)
+const stoppingGap = ref(false)
 const gapStatus = ref(null)
 const showTrendChart = ref(true)
 const activeTab = ref('groups')
@@ -1427,12 +1457,18 @@ function openGapDetailDrawer() {
 async function handleGapRecoverNow() {
   recovering.value = true
   notice.type = 'info'
-  notice.text = '正在自动识别并并行补足停机真空期缺失整点，请稍候…'
+  notice.text = '正在自动识别并启动停机真空期后台补采，请稍候…'
   try {
     const res = await triggerManualCollect({ action: 'gap_recovery' })
     if (res.already_running) {
       notice.type = 'info'
-      notice.text = '后台真空期自动补采正在运行中，可点击“查看详情”实时观测进度与心跳。'
+      notice.text = '后台真空期自动补采正在运行中，可点击“查看详情”实时观测进度与心跳，或随时点击“停止补采”。'
+    } else if (res.started) {
+      notice.type = 'info'
+      notice.text = res.message || '已在后台启动真空期补采，可点击“查看详情”实时观测进度或随时点击“停止补采”。'
+    } else if (res.has_gaps === false) {
+      notice.type = 'success'
+      notice.text = res.message || '当前无待补缺口。'
     } else {
       notice.type = 'success'
       notice.text = `真空期补全完成：换热站 ${res.recovered_station_hours || 0} 站·小时、上游 ${res.recovered_upstream_hours || 0} 点·小时、商业用户 ${res.recovered_merchant_hours || 0} 户·小时、商业日耗 ${res.recovered_merchant_daily_days || 0} 天。`
@@ -1445,6 +1481,21 @@ async function handleGapRecoverNow() {
     notice.text = `真空期补采失败：${err.message}`
   } finally {
     recovering.value = false
+  }
+}
+
+async function handleGapStopNow() {
+  stoppingGap.value = true
+  try {
+    const res = await stopGapRecovery()
+    notice.type = res?.stopped ? 'info' : 'success'
+    notice.text = res?.message || '已下发停止指令，正在优雅中止补采（已入库数据完整保留）。'
+    await loadGapStatus()
+  } catch (err) {
+    notice.type = 'error'
+    notice.text = `停止补采失败：${err.message}`
+  } finally {
+    stoppingGap.value = false
   }
 }
 
@@ -1846,6 +1897,9 @@ onBeforeUnmount(() => {
 .gap-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 10px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 13px; }
 .gap-banner-text { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .gap-banner-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn.danger { background: #dc2626; color: #fff; border: 1px solid #b91c1c; }
+.btn.danger:hover:not(:disabled) { background: #b91c1c; }
+.btn.danger:disabled { opacity: 0.6; cursor: not-allowed; }
 .slot-badge { font-size: 12px; background: #eff6ff; color: #1e40af; padding: 2px 10px; border-radius: 999px; border: 1px solid #bfdbfe; }
 .run-meta { font-size: 12px; color: #64748b; }
 .control-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

@@ -137,6 +137,9 @@ export function fetchCollectorRuns(limit = 20) {
 export function fetchGapStatus(params = {}) {
   return requestJson(`/reports/gap-status${toQuery(params)}`, { method: 'GET' })
 }
+export function stopGapRecovery() {
+  return requestJson('/reports/gap-recovery/stop', { method: 'POST' })
+}
 
 // 3. 阴面异常督办中心
 export function fetchFaultCoverage(params = {}, options = {}) {

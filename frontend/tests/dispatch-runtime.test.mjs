@@ -67,3 +67,16 @@ test('时刻无效及同刻相反动作保留未知时长，午夜结束不多�
   const midnight = calculateDeviceRuntime(device([], [event('2026-03-23', '00:00', '并汽', '运行')]), { start: '2026-03-23', end: '2026-03-23' })
   assert.equal(midnight.hours, 24)
 })
+
+test('P0新增水炉接带负荷与停止点炉/解汽/熄火参与运行时长结算', () => {
+  const water = calculateDeviceRuntime(device([['2026-11-05', '运行']], [
+    event('2026-11-05', '09:50', '点火', '启动中'),
+    event('2026-11-05', '15:20', '接带负荷', '运行'),
+  ]), { start: '2026-11-05', end: '2026-11-05' })
+  assert.ok(Math.abs(water.hours - (8 + 40 / 60)) < 1e-9)
+
+  const aborted = calculateDeviceRuntime(device([['2026-12-24', '备用']], [
+    event('2026-12-24', '04:29', '停止点炉', '停运'),
+  ]), { start: '2026-12-24', end: '2026-12-24' })
+  assert.ok(Math.abs(aborted.hours - (4 + 29 / 60)) < 1e-9)
+})

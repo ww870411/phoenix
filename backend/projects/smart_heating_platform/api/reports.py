@@ -17,6 +17,7 @@ from backend.db.database_daily_report_25_26 import engine
 from backend.projects.smart_heating_platform.services.cleaning_engine import EAST_8
 from backend.projects.smart_heating_platform.services.collector_engine import (
     get_gap_recovery_status,
+    request_stop_gap_recovery,
     run_daily_heat_audit_and_fix,
     run_gap_recovery,
     run_merchant_daily_cycle,
@@ -24,6 +25,7 @@ from backend.projects.smart_heating_platform.services.collector_engine import (
     run_snapshot_cycle,
     run_table_bottom_calibration,
     run_upstream_hourly_backfill,
+    start_gap_recovery_async,
 )
 from backend.projects.smart_heating_platform.services.report_query_service import (
     build_daily_excel,
@@ -231,11 +233,13 @@ def api_collect_now(
                 trigger="MANUAL",
             )
         elif action == "gap_recovery":
-            res = run_gap_recovery(
+            res = start_gap_recovery_async(
                 start_date_str=payload.start_date,
                 trigger="MANUAL",
                 include_empty_baseline=True,
             )
+        elif action == "gap_recovery_stop":
+            res = request_stop_gap_recovery()
         elif action == "heat_audit_fix":
             res = run_daily_heat_audit_and_fix(
                 start_date_str=payload.start_date,
@@ -261,6 +265,14 @@ def api_gap_status(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": True, "data": data}
+
+
+@router.post("/gap-recovery/stop", summary="手动优雅停止正在运行的真空期补采任务")
+def api_stop_gap_recovery(
+    session: AuthSession = Depends(get_current_session),
+):
+    _require_admin(session)
+    return request_stop_gap_recovery()
 
 
 @router.get("/runs", summary="查询最近采集运行记录")

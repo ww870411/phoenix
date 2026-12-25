@@ -17,7 +17,7 @@ test('六个主体按指定顺序显示，别名不改动原始归属，导出�
   const data = report('2026-10-30')
   data.boiler_turbine_status = ['北方热电', '香海电厂', '北海水炉', '金州热电', '燃气锅炉', '北海热电联产'].map(plant => ({ unit_or_plant: plant, standard_name: '#1汽炉', facility_type: '锅炉', status: '备用' }))
   const model = buildLifecycle([data], '2026-10-30', '2026-10-30')
-  const expected = ['北海热电厂', '北海水路', '燃气锅炉', '香海热电厂', '金州热电', '北方热电']
+  const expected = ['北海热电厂', '北海水炉', '燃气锅炉', '香海热电厂', '金州热电', '北方热电']
   assert.deepEqual(model.devices.map(d => lifecycleSubjectName(d.plant)), expected)
   assert.equal(model.devices[0].plant, '北海热电联产')
   const spec = buildLifecycleExport([...model.devices].reverse(), { start: '2026-10-30', end: '2026-10-30' }, { subjects: null, type: 'ALL' }, 1)
@@ -40,8 +40,28 @@ test('日刻度默认每天显示，节点保留时分，长范围初始窗口�
   assert.equal(option.xAxis.axisLabel.formatter(0), '03-01')
   assert.equal(option.xAxis.axisLabel.formatter(1), '03-02')
   assert.equal(option.xAxis.axisLabel.formatter(0.5), '')
-  assert.equal(option.dataZoom[0].endValue, 7)
+  // 默认定位在最新可视窗口（右侧 7 天）
+  assert.equal(option.dataZoom[0].startValue, 24)
+  assert.equal(option.dataZoom[0].endValue, 31)
   assert.equal(option.series[1].data[0].value[0], 22 + 10.5 / 24)
+  assert.equal(option.yAxis.triggerEvent, true)
+})
+
+test('P0新增停止动作识别为stop节点，P2支持标签开关与同日多操作错位', () => {
+  const mixed = [
+    { time: '04:29', action: '停止点炉', status: '停运', raw_description: '#4炉停止点炉' },
+    { time: '12:00', action: '解汽', status: '停运', raw_description: '#4炉解汽' },
+    { time: '23:10', action: '熄火', status: '停运', raw_description: '#4炉熄火' },
+  ]
+  const model = buildLifecycle([report('2026-12-24', '备用', mixed)], '2026-12-24', '2026-12-24')
+  assert.deepEqual(model.devices[0].events.map(e => e.kind), ['stop', 'stop', 'stop'])
+  const optOn = buildLifecycleOption(model.devices, model.start, model.end, 1, { showLabels: true })
+  const optOff = buildLifecycleOption(model.devices, model.start, model.end, 1, { showLabels: false })
+  assert.ok(optOn.series[1].data.every(p => p.label.show === true))
+  assert.ok(optOff.series[1].data.every(p => p.label.show === false))
+  // 同日 3 条操作垂直错开不完全重叠
+  const dys = optOn.series[1].data.map(p => p.symbolOffset[1])
+  assert.equal(new Set(dys).size, 3)
 })
 
 test('真实格式的复合操作成为两个按时刻排序的节点，日报状态保持独立', () => {
