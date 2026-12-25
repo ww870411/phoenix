@@ -1500,3 +1500,142 @@ class PeriodReportTests(TestCase):
         d09_grp = next(r for r in s8_rows if r[0] == '2026-11-09' and r[1] == 'Group')
         d10_gr = next(r for r in s8_rows if r[0] == '2026-11-10' and r[1] == 'GongRe')
         self.assertEqual((d09_gr[net_col], d09_grp[net_col], d10_gr[net_col]), (2.0, 6.0, 0.0))
+
+    def test_export_zhuchengqu_only_network_loss_and_supply_metrics(self):
+        """验证导出 XLSX 在 Sheet 1/6/7/8 仅为主城区口径新增 9 项供汽/首站/低真空/网损指标及百分比格式与 None 保护。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        start, end = date(2026, 11, 8), date(2026, 11, 14)
+        db = MagicMock()
+        db.execute.return_value.mappings.return_value.all.return_value = []
+
+        zc_specs = [
+            ('amount_steam_supply', '供汽量', '吨', 1200.0, 1000.0),
+            ('amount_first_station_heat_supply', '首站供热量', 'GJ', 50000.0, 48000.0),
+            ('amount_low_vacuum_heat_supply', '低真空供热量', 'GJ', 8000.0, 0.0),
+            ('amount_steam_network_loss', '汽网网损量', '吨', 60.0, 50.0),
+            ('amount_high_temp_water_network_loss', '高温水网网损量', 'GJ', 1000.0, 960.0),
+            ('amount_low_temp_water_network_loss', '低温水网网损量', 'GJ', 240.0, 0.0),
+            ('rate_steam_network_loss', '汽网网损率', '%', 0.05, 0.05),
+            ('rate_high_temp_water_network_loss', '高温水网网损率', '%', 0.02, 0.02),
+            ('rate_low_temp_water_network_loss', '低温水网网损率', '%', 0.03, None),
+        ]
+        zc_keys = [s[0] for s in zc_specs]
+        zc_key_set = set(zc_keys)
+        rate_keys = {
+            'rate_steam_network_loss',
+            'rate_high_temp_water_network_loss',
+            'rate_low_temp_water_network_loss',
+        }
+
+        def fake_analysis(company, keys, s, e, **kwargs):
+            # 对非主城区主体刻意返回干扰值，验证过滤逻辑完全生效
+            if company != 'ZhuChengQu':
+                return {
+                    k: {'value_biz_date': 999.0, 'value_peer_date': 888.0}
+                    for k in zc_keys
+                    if k in keys
+                }
+            idx = 4 if s.year == 2025 else 3
+            return {
+                spec[0]: {'value_biz_date': spec[idx], 'value_peer_date': spec[4]}
+                for spec in zc_specs
+                if spec[0] in keys
+            }
+
+        with patch(module + '._load_kdocs_gongre_net_complaints', return_value={'ok': False, 'note': ''}), \
+                patch(module + '.HeatingAnalysisEngine') as analysis, \
+                patch(module + '.compute_period_and_month_plans', return_value=({}, {})), \
+                patch(module + '.compute_period_weather', return_value={}), \
+                patch(module + '.DailyDashboardEngine') as daily:
+            analysis.return_value.compute_analysis_rows.side_effect = fake_analysis
+            daily.return_value.compute_temperature_data.return_value = []
+
+            wb = openpyxl.load_workbook(
+                generate_period_report_xlsx(db, start, end, include_prev=False, north_three_scope='include')
+            )
+
+        # 1. Sheet 1 指标对标全景总表
+        ws1 = wb['指标对标全景总表']
+        rows1 = list(ws1.iter_rows(min_row=3, values_only=True))
+        zc_rows1 = [r for r in rows1 if r[0] == 'ZhuChengQu' and r[3] in zc_key_set]
+        non_zc_rows1 = [r for r in rows1 if r[0] != 'ZhuChengQu' and r[3] in zc_key_set]
+        self.assertEqual([r[3] for r in zc_rows1], zc_keys)
+        self.assertEqual(non_zc_rows1, [])
+        for r, (key, cn, unit, curr_v, sync_v) in zip(zc_rows1, zc_specs):
+            self.assertEqual((r[4], r[5]), (cn, unit))
+            self.assertAlmostEqual(r[6], curr_v, places=4)
+            if sync_v is None:
+                self.assertIsNone(r[7])
+                self.assertIsNone(r[8])
+                self.assertIsNone(r[9])
+            else:
+                self.assertAlmostEqual(r[7], sync_v, places=4)
+        for excel_r_idx in range(3, ws1.max_row + 1):
+            if ws1.cell(excel_r_idx, 1).value == 'ZhuChengQu' and ws1.cell(excel_r_idx, 4).value in rate_keys:
+                self.assertEqual(ws1.cell(excel_r_idx, 7).number_format, '0.00%')
+                if ws1.cell(excel_r_idx, 4).value != 'rate_low_temp_water_network_loss':
+                    self.assertEqual(ws1.cell(excel_r_idx, 8).number_format, '0.00%')
+                    self.assertEqual(ws1.cell(excel_r_idx, 9).number_format, '+0.00%;-0.00%;0.00%')
+                else:
+                    self.assertIsNone(ws1.cell(excel_r_idx, 8).value)
+                    self.assertIsNone(ws1.cell(excel_r_idx, 9).value)
+                    self.assertEqual(ws1.cell(excel_r_idx, 9).number_format, 'General')
+
+        # 2. Sheet 6 当月累计与月计划对标
+        ws6 = wb['当月累计与月计划对标']
+        rows6 = list(ws6.iter_rows(min_row=3, values_only=True))
+        zc_rows6 = [r for r in rows6 if r[5] == 'ZhuChengQu' and r[8] in zc_key_set]
+        non_zc_rows6 = [r for r in rows6 if r[5] != 'ZhuChengQu' and r[8] in zc_key_set]
+        self.assertEqual([r[8] for r in zc_rows6], zc_keys)
+        self.assertEqual(non_zc_rows6, [])
+        for excel_r_idx in range(3, ws6.max_row + 1):
+            if ws6.cell(excel_r_idx, 6).value == 'ZhuChengQu' and ws6.cell(excel_r_idx, 9).value in rate_keys:
+                self.assertEqual(ws6.cell(excel_r_idx, 12).number_format, '0.00%')
+                if ws6.cell(excel_r_idx, 9).value != 'rate_low_temp_water_network_loss':
+                    self.assertEqual(ws6.cell(excel_r_idx, 18).number_format, '+0.00%;-0.00%;0.00%')
+                else:
+                    self.assertIsNone(ws6.cell(excel_r_idx, 18).value)
+
+        # 3. Sheet 7 历周精选指标趋势
+        ws7 = wb['历周精选指标趋势']
+        rows7 = list(ws7.iter_rows(min_row=3, values_only=True))
+        non_zc_rows7 = [r for r in rows7 if r[5] != 'ZhuChengQu' and r[8] in zc_key_set]
+        self.assertEqual(non_zc_rows7, [])
+        for week_label in ('第1周', '第2周(本期)'):
+            wk_zc = [r for r in rows7 if r[0] == week_label and r[5] == 'ZhuChengQu' and r[8] in zc_key_set]
+            self.assertEqual([r[8] for r in wk_zc], zc_keys)
+        for excel_r_idx in range(3, ws7.max_row + 1):
+            if ws7.cell(excel_r_idx, 6).value == 'ZhuChengQu' and ws7.cell(excel_r_idx, 9).value in rate_keys:
+                self.assertEqual(ws7.cell(excel_r_idx, 12).number_format, '0.00%')
+                if ws7.cell(excel_r_idx, 9).value != 'rate_low_temp_water_network_loss':
+                    self.assertEqual(ws7.cell(excel_r_idx, 13).number_format, '0.00%')
+                    self.assertEqual(ws7.cell(excel_r_idx, 14).number_format, '+0.00%;-0.00%;0.00%')
+                else:
+                    self.assertIsNone(ws7.cell(excel_r_idx, 13).value)
+
+        # 4. Sheet 8 每日分主体指标宽表
+        ws8 = wb['每日分主体指标宽表']
+        headers8 = list(ws8.values)[1]
+        expected_tail_headers = tuple(f'{cn}({unit})' for _, cn, unit, _, _ in zc_specs)
+        self.assertEqual(headers8[-9:], expected_tail_headers)
+        rows8 = list(ws8.iter_rows(min_row=3, values_only=True))
+        self.assertEqual(len(rows8), 140)
+        tail_start_col = len(headers8) - 8  # 1-indexed first of the 9 tail columns
+        for excel_r_idx in range(3, ws8.max_row + 1):
+            comp_code = ws8.cell(excel_r_idx, 2).value
+            if comp_code == 'ZhuChengQu':
+                day_str = str(ws8.cell(excel_r_idx, 1).value)
+                expected_steam = 1000.0 if day_str.startswith('2025-') else 1200.0
+                self.assertAlmostEqual(ws8.cell(excel_r_idx, tail_start_col).value, expected_steam, places=2)
+                self.assertEqual(ws8.cell(excel_r_idx, tail_start_col + 6).number_format, '0.00%')
+                self.assertEqual(ws8.cell(excel_r_idx, tail_start_col + 7).number_format, '0.00%')
+                # 本期日 2026-11-xx 低温水网损率为 0.03，同期日为 None
+                low_cell = ws8.cell(excel_r_idx, tail_start_col + 8)
+                if day_str.startswith('2025-'):
+                    self.assertIsNone(low_cell.value)
+                else:
+                    self.assertAlmostEqual(low_cell.value, 0.03, places=4)
+                    self.assertEqual(low_cell.number_format, '0.00%')
+            else:
+                for col_i in range(tail_start_col, tail_start_col + 9):
+                    self.assertIsNone(ws8.cell(excel_r_idx, col_i).value)

@@ -1,5 +1,23 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-25 周期运行汇报导出为主城区口径新增供汽、首站/低真空供热与网损指标
+- **缘由**：在周期运行汇报页面（`pages/period_report`）的 XLSX 导出中，仅为主城区汇总（`ZhuChengQu`）口径补充供汽量、首站供热量、低真空供热量、三项网损量及三项网损率，共计 9 项指标，其他主体保持不变。
+- **改动点**：
+  - [period_report_export.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/services/period_report_export.py)：
+    - 新增 `NETWORK_LOSS_RATE_KEYS` 并纳入 `PERCENT_VALUE_KEYS`；
+    - 新增 `ZHUCHENGQU_ONLY_METRICS`、`ZHUCHENGQU_ONLY_KEYS`、`ALL_EXPORT_METRICS` 与 `ZHUCHENGQU_WEEKLY_METRICS`；
+    - `_resolve_derived_metric()` 对网损率保留 `None`（避免分母为 0 时被 `report_value()` 转为 `0.0`）；
+    - `_query_subjects_metrics()` 仅对 `ZhuChengQu` 查询并解析 `ZHUCHENGQU_ONLY_KEYS`；
+    - Sheet 1（`指标对标全景总表`）、Sheet 6（`当月累计与月计划对标`）、Sheet 7（`历周精选指标趋势`）仅在 `ZhuChengQu` 下输出这 9 项，并补传 Sheet 7 的 `is_percent_metric=(b_key in PERCENT_VALUE_KEYS)`；
+    - Sheet 8（`每日分主体指标宽表`）表头末尾追加 9 列并在标题说明，仅在 `ZhuChengQu` 行填值，其他主体留空。
+  - [test_period_report.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/tests/test_period_report.py)：新增 `test_export_zhuchengqu_only_network_loss_and_supply_metrics` 单测。
+- **影响面**：仅影响后端周期汇报 XLSX 导出服务中 `ZhuChengQu` 的 4 个主体指标 Sheet；前端无需改动，其他主体及 Sheet 2/3/4/5/9 无变化。
+- **验证**：
+  - 新增单测 `test_export_zhuchengqu_only_network_loss_and_supply_metrics` → **1 passed**；
+  - 其余 8 个既有导出单测（在禁用 KDocs 外网请求、且对依赖 10 主体默认口径的 `test_export_new_metrics_and_weekly_trend_sheet` 注入 `normal` 策略下）全部 **ok**；
+  - 实库只读核验（`2026-12-01 ~ 2026-12-07`，`include_prev=True`）：Sheet 1/6/7/8 仅 `ZhuChengQu` 含 9 项指标，数值与 `HeatingAnalysisEngine` 误差 `< 1e-4`，3 项网损率格式为 `0.00%`（增减列 `+0.00%;-0.00%;0.00%`）。
+- **回滚方式**：回退上述两文件的 Git 修改即可（不涉及数据库或前端变更）。
+
 ## 2026-12-25 补录北海水炉全历史首站供热量并在数据查询与分析页接入 8 项指标及 3 项网损率
 - **缘由**：为北海水炉历史记录补齐 `首站供热量`（等于当日 `供热量`），并在「数据查询与分析」页接入本次新增的 5 个基础指标及 3 个网损率计算指标（其中高温水网网损率分母纳入北海全厂首站供热量，百分数按 `0.2 → 20%` 缩放展示）。
 - **改动点**：

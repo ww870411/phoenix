@@ -233,7 +233,12 @@ CONSOLIDATED_ZERO_KEYS = {
     "eco_inner_heat_supply_income",
     "eco_inner_purchased_heat_cost",
 }
-PERCENT_VALUE_KEYS = {"rate_overall_efficiency"}
+NETWORK_LOSS_RATE_KEYS = frozenset({
+    "rate_steam_network_loss",
+    "rate_high_temp_water_network_loss",
+    "rate_low_temp_water_network_loss",
+})
+PERCENT_VALUE_KEYS = {"rate_overall_efficiency", *NETWORK_LOSS_RATE_KEYS}
 
 # 保留指标白名单（严格排除剔除项，指标名称忠实对齐系统定义，共 43 项）
 # 格式: (类别, 字段键, 中文名称, 单位, 是否计算计划分解测算值, 小数位数)
@@ -288,6 +293,26 @@ METRICS_WHITELIST: List[Tuple[str, str, str, str, bool, int]] = [
     ("服务质量", "amount_daily_net_complaints", "当日净投诉量", "件", False, 0),
     ("服务质量", "amount_daily_service_complaints", "省市平台投诉量", "件", False, 0),
     ("服务质量", "amount_daily_net_complaints_per_10k_m2", "万平方米净投诉量", "件/万㎡", False, 4),
+]
+
+# 仅在主城区汇总 (ZhuChengQu) 口径展示的专属指标（9 项，按业务顺序排列）
+ZHUCHENGQU_ONLY_METRICS: List[Tuple[str, str, str, str, bool, int]] = [
+    ("生产指标", "amount_steam_supply", "供汽量", "吨", False, 2),
+    ("生产指标", "amount_first_station_heat_supply", "首站供热量", "GJ", False, 2),
+    ("生产指标", "amount_low_vacuum_heat_supply", "低真空供热量", "GJ", False, 2),
+    ("生产指标", "amount_steam_network_loss", "汽网网损量", "吨", False, 2),
+    ("生产指标", "amount_high_temp_water_network_loss", "高温水网网损量", "GJ", False, 2),
+    ("生产指标", "amount_low_temp_water_network_loss", "低温水网网损量", "GJ", False, 2),
+    ("单耗指标", "rate_steam_network_loss", "汽网网损率", "%", False, 4),
+    ("单耗指标", "rate_high_temp_water_network_loss", "高温水网网损率", "%", False, 4),
+    ("单耗指标", "rate_low_temp_water_network_loss", "低温水网网损率", "%", False, 4),
+]
+ZHUCHENGQU_ONLY_KEYS = frozenset(m[1] for m in ZHUCHENGQU_ONLY_METRICS)
+ALL_EXPORT_METRICS: List[Tuple[str, str, str, str, bool, int]] = (
+    METRICS_WHITELIST + ZHUCHENGQU_ONLY_METRICS
+)
+ZHUCHENGQU_WEEKLY_METRICS: List[Tuple[str, str, str, str, int]] = [
+    (cat, key, label, unit, dec) for cat, key, label, unit, _, dec in ZHUCHENGQU_ONLY_METRICS
 ]
 
 # 周度趋势精选指标清单（天气指标仅在 Group 行展示，其余 30 项覆盖全部 10 家主体）
@@ -769,7 +794,7 @@ def _resolve_derived_metric(
     calculated: Dict[str, Dict[str, Any]],
     value_field: str,
     comp_code: str = "",
-) -> float:
+) -> Optional[float]:
     """基于引擎返回结果计算报表专属派生指标，并处理合并口径的内部交易抵消。"""
     if comp_code in ("Group", "ZhuChengQu") and key in CONSOLIDATED_ZERO_KEYS:
         return 0.0
@@ -787,6 +812,9 @@ def _resolve_derived_metric(
         direct_income = report_value(calculated.get("eco_direct_income", {}).get(value_field))
         marginal_profit = report_value(calculated.get("eco_marginal_profit", {}).get(value_field))
         return round(direct_income - marginal_profit, 4)
+    if key in NETWORK_LOSS_RATE_KEYS:
+        raw_val = calculated.get(key, {}).get(value_field)
+        return number(raw_val) if raw_val is not None else None
     return report_value(calculated.get(key, {}).get(value_field))
 
 
@@ -957,25 +985,31 @@ def _query_subjects_metrics(
     policy: Optional[UnitScopePolicy] = None,
 ) -> Tuple[Dict[Tuple[str, str], Optional[float]], Dict[Tuple[str, str], Optional[float]]]:
     """统一通过 HeatingAnalysisEngine 批量计算有效主体指定区间的本期（及可选同期）指标值。"""
-    engine_keys = _expand_engine_query_keys(keys)
     curr_vals: Dict[Tuple[str, str], Optional[float]] = {}
     peer_vals: Dict[Tuple[str, str], Optional[float]] = {}
     active_subjects = list(subjects) if subjects is not None else _active_subjects()
 
     for comp_code, _ in active_subjects:
+        subject_keys = (
+            list(keys)
+            if comp_code == "ZhuChengQu"
+            else [k for k in keys if k not in ZHUCHENGQU_ONLY_KEYS]
+        )
+        subject_engine_keys = _expand_engine_query_keys(subject_keys)
         try:
             calculated = engine.compute_analysis_rows(
-                comp_code, engine_keys, w_start, w_end, aggregate=True, clip_to_season=False
+                comp_code, subject_engine_keys, w_start, w_end, aggregate=True, clip_to_season=False
             )
-            for k in keys:
+            for k in subject_keys:
                 curr_vals[(comp_code, k)] = _resolve_derived_metric(k, calculated, "value_biz_date", comp_code)
                 if include_peer:
                     peer_vals[(comp_code, k)] = _resolve_derived_metric(k, calculated, "value_peer_date", comp_code)
         except Exception:
-            for k in keys:
-                curr_vals[(comp_code, k)] = 0.0
+            for k in subject_keys:
+                fallback = None if k in NETWORK_LOSS_RATE_KEYS else 0.0
+                curr_vals[(comp_code, k)] = fallback
                 if include_peer:
-                    peer_vals[(comp_code, k)] = 0.0
+                    peer_vals[(comp_code, k)] = fallback
 
     if kdocs_bundle and ("amount_daily_net_complaints" in keys or "amount_daily_net_complaints_per_10k_m2" in keys):
         _apply_kdocs_gongre_net_complaints(
@@ -1194,13 +1228,13 @@ def _write_daily_wide_sheet(
         value=(
             f"供暖集团每日分主体全量指标明细宽表 "
             f"[本期: {start.isoformat()}~{end.isoformat()} | 同期: {peer_start.isoformat()}~{peer_end.isoformat()}{prev_desc}{scope_seg}{complaint_seg} | "
-            f"气象四列仅在集团全口径汇总行展示]"
+            f"气象四列仅在集团全口径汇总行展示；主城区专属9项指标仅在主城区汇总行展示]"
         ),
     )
     headers8 = [
         "日期", "主体编码", "单位名称",
         "主城区最高气温(℃)", "主城区最低气温(℃)", "主城区平均气温(℃)", "采暖度日数HDD20(℃·日)",
-    ] + [f"{label}({unit})" for _, _, label, unit, _, _ in METRICS_WHITELIST]
+    ] + [f"{label}({unit})" for _, _, label, unit, _, _ in ALL_EXPORT_METRICS]
     ws8.append(headers8)
 
     side_specs: List[Tuple[str, date, date]] = [("本期", start, end), ("同期", peer_start, peer_end)]
@@ -1209,7 +1243,7 @@ def _write_daily_wide_sheet(
 
     metric_formats = [
         "0.00%" if k in PERCENT_VALUE_KEYS else ("#,##0" if dec == 0 else f"#,##0.{'0' * dec}")
-        for _, k, _, _, _, dec in METRICS_WHITELIST
+        for _, k, _, _, _, dec in ALL_EXPORT_METRICS
     ]
 
     seen_days: set[date] = set()
@@ -1245,7 +1279,10 @@ def _write_daily_wide_sheet(
                     t_min if is_group else None,
                     t_avg if is_group else None,
                     hdd20_day if is_group else None,
-                ] + [day_vals.get((comp_code, k)) for k in keys]
+                ] + [
+                    None if (k in ZHUCHENGQU_ONLY_KEYS and comp_code != "ZhuChengQu") else day_vals.get((comp_code, k))
+                    for k in keys
+                ]
 
                 ws8.append(row_data8)
                 for col_i, val in enumerate(row_data8, start=1):
@@ -1628,7 +1665,7 @@ def generate_period_report_xlsx(
     complaint_note = str(kdocs_bundle.get("note") or "").strip()
     area_cache: Dict[str, Dict[str, float]] = {}
 
-    keys = [m[1] for m in METRICS_WHITELIST]
+    keys = [m[1] for m in ALL_EXPORT_METRICS]
     windows = [("curr", start, end), ("sync", peer_start, peer_end)]
     if has_prev and prev_start and prev_end:
         windows.append(("prev", prev_start, prev_end))
@@ -1711,7 +1748,8 @@ def generate_period_report_xlsx(
     end_month_curr = end_month_bundle["curr"]
     for comp_code, comp_cn in active_subjects:
         is_summary_comp = comp_code in ("Group", "ZhuChengQu")
-        for category, key, label, unit, has_plan, decimals in METRICS_WHITELIST:
+        subject_metrics = ALL_EXPORT_METRICS if comp_code == "ZhuChengQu" else METRICS_WHITELIST
+        for category, key, label, unit, has_plan, decimals in subject_metrics:
             curr_val = values.get(("curr", comp_code, key))
             sync_val = values.get(("sync", comp_code, key))
             prev_val = values.get(("prev", comp_code, key)) if has_prev else None
@@ -2077,7 +2115,8 @@ def generate_period_report_xlsx(
 
         for comp_code, comp_cn in active_subjects:
             is_summary_comp = comp_code in ("Group", "ZhuChengQu")
-            for category, key, label, unit, has_plan, decimals in METRICS_WHITELIST:
+            subject_metrics = ALL_EXPORT_METRICS if comp_code == "ZhuChengQu" else METRICS_WHITELIST
+            for category, key, label, unit, has_plan, decimals in subject_metrics:
                 mtd_actual = m_curr.get((comp_code, key))
                 mtd_sync = m_peer.get((comp_code, key))
 
@@ -2185,7 +2224,7 @@ def generate_period_report_xlsx(
     weekly_curr_weather = daily_weather
     weekly_peer_weather = peer_daily_weather
 
-    weekly_biz_keys = [m[1] for m in WEEKLY_BUSINESS_METRICS]
+    weekly_biz_keys = [m[1] for m in WEEKLY_BUSINESS_METRICS] + [m[1] for m in ZHUCHENGQU_WEEKLY_METRICS]
     row_idx7 = 3
     for w_period in weekly_periods:
         w_label = w_period["label"]
@@ -2269,7 +2308,12 @@ def generate_period_report_xlsx(
         # 2) 写入该周全部有效主体的精选生产与单耗指标
         for comp_code, comp_cn in active_subjects:
             is_summary_comp = comp_code in ("Group", "ZhuChengQu")
-            for b_cat, b_key, b_label, b_unit, b_dec in WEEKLY_BUSINESS_METRICS:
+            weekly_subject_metrics = (
+                WEEKLY_BUSINESS_METRICS + ZHUCHENGQU_WEEKLY_METRICS
+                if comp_code == "ZhuChengQu"
+                else WEEKLY_BUSINESS_METRICS
+            )
+            for b_cat, b_key, b_label, b_unit, b_dec in weekly_subject_metrics:
                 bc_val = w_curr_vals.get((comp_code, b_key))
                 bp_val = w_sync_vals.get((comp_code, b_key)) if (wp_start is not None and wp_end is not None) else None
                 b_diff, b_rate = _calc_diff_and_rate(bc_val, bp_val)
@@ -2289,6 +2333,7 @@ def generate_period_report_xlsx(
                     left_cols=(7, 10),
                     int_cols=(3, 5),
                     diff_cols=(14,),
+                    is_percent_metric=(b_key in PERCENT_VALUE_KEYS),
                     data_font=data_font,
                     bold_data_font=bold_data_font,
                     data_border=data_border,
