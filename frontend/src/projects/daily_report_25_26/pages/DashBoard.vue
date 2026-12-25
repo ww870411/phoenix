@@ -922,7 +922,10 @@
       </section>
 
       <section class="dashboard-grid__item dashboard-grid__item--center">
-        <Card title="主城区供热服务中心单耗明细" :extra="heatingCenterExtraLabel">
+        <Card title="主城区供热服务中心单耗明细">
+          <div v-if="heatingCenterExtraLabel" class="center-card__unit-note">
+            {{ heatingCenterExtraLabel }}
+          </div>
           <div class="center-card__toolbar">
             <div class="unit-phase-toggle" role="group" aria-label="供热服务中心单耗展示维度">
               <span class="unit-phase-toggle__label">展示维度：</span>
@@ -952,7 +955,7 @@
             </div>
           </div>
           <div class="center-card__content">
-            <EChart :option="heatingCenterOpt" height="340px" />
+            <EChart :option="heatingCenterOpt" height="346px" />
             <div class="center-card__table">
               <Table
                 :columns="heatingCenterTableColumns"
@@ -8165,13 +8168,29 @@ watch(
   min-height: 0;
 }
 
+.dashboard-grid__item--center .dashboard-card {
+  padding: 18px 20px;
+  gap: 2px;
+}
+
+.dashboard-grid__item--center .dashboard-card__body {
+  gap: 6px;
+}
+
+.center-card__unit-note {
+  font-size: 12px;
+  line-height: 1.3;
+  color: #94a3b8;
+  margin: 0;
+}
+
 .center-card__toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
-  margin-bottom: 10px;
+  margin-bottom: 0;
 }
 
 .center-card__toolbar .unit-phase-toggle,
@@ -8214,6 +8233,7 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 16px;
+  flex: 1 1 auto;
 }
 
 @media (min-width: 1024px) {
