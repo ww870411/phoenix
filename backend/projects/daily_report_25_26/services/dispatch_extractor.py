@@ -15,6 +15,7 @@ import json
 import logging
 from .dispatch_reconciliation import reconcile_report
 from .dispatch_operations import (
+    format_repair_event_text,
     is_routine_normal_summary,
     split_timed_clauses,
     ticket_continuation,
@@ -1319,7 +1320,10 @@ class UnifiedDispatchExtractor:
                     "time_range": time_range,
                     "raw_description": sub_d
                 }
-                events.extend(ticket_events(event))
+                for ticket_item in ticket_events(event):
+                    if ticket_item.get("is_ticket") and ticket_item.get("raw_description"):
+                        ticket_item["raw_description"] = format_repair_event_text(ticket_item["raw_description"])
+                    events.append(ticket_item)
 
         result["events"] = events
         return result, flat_water_metrics

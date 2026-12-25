@@ -1,11 +1,11 @@
 {
-  "last_sync_date": "2026-12-23",
-  "last_run_time": "2026-12-24 10:29:44",
+  "last_sync_date": "2026-12-24",
+  "last_run_time": "2026-12-25 08:28:26",
   "last_run_status": "SUCCESS",
-  "last_run_message": "【2026-12-23】现货电价数据已在库中完整存储，等待明日自动拉取",
-  "next_run_time": "2026-12-25 07:40:00",
-  "live_last_sync_date": "2026-12-24",
-  "live_last_run_time": "2026-12-24 14:11:12",
+  "last_run_message": "成功入库【2026-12-24】电力现货数据，共写入 96 个 15 分钟时点！",
+  "next_run_time": "2026-12-26 07:40:00",
+  "live_last_sync_date": "2026-12-25",
+  "live_last_run_time": "2026-12-25 14:03:46",
   "live_last_run_status": "SUCCESS",
-  "live_last_run_message": "已刷新【2026-12-24】准实时电价 (source_type=real)：更新 96 点位（日前有效 96 点，实时有效 44 点）"
+  "live_last_run_message": "已刷新【2026-12-25】准实时电价 (source_type=real)：更新 96 点位（日前有效 96 点，实时有效 44 点）"
 }

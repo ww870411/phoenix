@@ -189,6 +189,50 @@ class DispatchOperationTests(unittest.TestCase):
         self.assertEqual(len(op_items), 1)
         self.assertEqual(op_items[0]['responsible_org'], '北海电厂')
 
+    def test_planned_stop_fault_reason_shorthand_and_repair_text(self):
+        from backend.projects.daily_report_25_26.services.dispatch_operations import (
+            action_status,
+            format_repair_event_text,
+        )
+        # “按计划”属于已发生的非事故停运，“计划”仍视为未执行事项排除
+        planned_done = split_operations([operation('11:35', '#4汽炉按计划停炉。')], '2026-12-16')
+        self.assertEqual(planned_done[0]['main_description'], '#4汽炉停炉')
+        self.assertFalse(planned_done[0].get('exclude_main_inference', False))
+
+        # 故障停炉、停止点炉、原因逗号隔开、解汽熄火、锅炉简称
+        cases = [
+            ('18:32', '#2汽炉停炉（水冷壁爆管）', '#2汽炉停炉'),
+            ('10:55', '#2炉停止点炉（汽包北侧人孔门端盖漏汽）。', '#2炉停止点炉'),
+            ('19:40', '#4炉因水冷壁漏泄,停炉。', '#4炉停炉'),
+            ('20:35', '#3点火', '#3点火'),
+            ('22:53', '#3并汽', '#3并汽'),
+        ]
+        for clock, desc, expected in cases:
+            res = split_operations([operation(clock, desc, '香海电厂')], '2026-12-06')
+            self.assertEqual(res[0]['main_description'], expected, desc)
+
+        # 水炉“接带负荷 / 停油枪接带负荷”映射为运行
+        self.assertEqual(action_status('接带负荷'), '运行')
+        self.assertEqual(action_status('停油枪接带负荷'), '运行')
+        self.assertEqual(action_status('停止点炉'), '停运')
+        self.assertEqual(action_status('解汽'), '停运')
+        self.assertEqual(action_status('熄火'), '停运')
+
+        # 24:00 允许归并当日末，24:15 仍拒绝
+        self.assertEqual(event_time_fields('24:00', '2026-11-05'), {'event_date': '2026-11-05', 'event_clock': '24:00'})
+        self.assertEqual(event_time_fields('24:15', '2026-12-17'), {})
+
+        # 去掉“签发工作票”包装字样，保留核心抢修内容与工期
+        cleaned = format_repair_event_text('签发工作票“高温水星海商城支线DN150查漏抢修”,工期 24/12.19:00至25/12.8:00。')
+        self.assertEqual(cleaned, '高温水星海商城支线DN150查漏抢修 工期 24/12.19:00至25/12.8:00。')
+        self.assertNotIn('工作票', cleaned)
+
+        # 供热公司简称“关...隔离门查漏,恢复”应自动补全主语
+        branch_ops = split_operations([operation('12:20', '关高温水磐海支线隔离门查漏,15:10恢复。', '供热公司')], '2026-12-23')
+        self.assertEqual(len(branch_ops), 2)
+        self.assertEqual(branch_ops[1]['raw_description'], '高温水磐海支线隔离门恢复')
+        self.assertTrue(branch_ops[1]['subject_inferred'])
+
 
 if __name__ == '__main__':
     unittest.main()

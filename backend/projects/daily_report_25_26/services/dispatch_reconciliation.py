@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
-from .dispatch_operations import EXPLICIT, action_status, split_operations
+from .dispatch_operations import EXPLICIT, action_status, iter_explicit_matches, split_operations
 
 DISPLAY_STATES = ('运行', '备用', '检修', '启动中', '停运')
 RESOLUTIONS = ('table', 'events') + tuple('status:' + s for s in DISPLAY_STATES)
@@ -25,9 +25,12 @@ def _org_family(value):
 
 def _time_minutes(event):
     match = re.fullmatch(r'(\d{1,2}):(\d{2})', str(event.get('time', '')).strip())
-    if not match or int(match[1]) > 23 or int(match[2]) > 59:
+    if not match:
         return None
-    return int(match[1]) * 60 + int(match[2])
+    hour, minute = int(match[1]), int(match[2])
+    if minute > 59 or hour > 24 or (hour == 24 and minute > 0):
+        return None
+    return hour * 60 + minute
 
 
 def reconcile_report(report, choices=None):
@@ -47,16 +50,28 @@ def reconcile_report(report, choices=None):
     assigned = {device_key(f): [] for f in facilities}
     uncertain = {device_key(f): [] for f in facilities}
     warnings = []
+    # 体检告警 1：检测同一日报内是否存在重复设备键（如解析错位导致两台 #3汽炉）。
+    key_counts = {}
+    for fac in facilities:
+        dk = device_key(fac)
+        key_counts[dk] = key_counts.get(dk, 0) + 1
+    for dk, cnt in key_counts.items():
+        if cnt > 1:
+            warnings.append(f"重复设备记录：{dk} 在同日出现 {cnt} 次，请核对设备解析")
     for event in events:
         warnings.extend(event.get('parse_warnings') or [])
         if event.get('is_ticket') or event.get('exclude_main_inference'):
             continue
-        for match in EXPLICIT.finditer(event.get('main_description') or event.get('raw_description') or ''):
+        for match in iter_explicit_matches(event.get('main_description') or event.get('raw_description') or ''):
             number = re.search(r'\d+', match['device'])[0]
             kind = re.sub(r'#?\d+\s*', '', match['device'])
             turbine = kind in ('汽机', '机组', '机')
             action = match['action']
-            allowed = ('冲转', '并网', '并列', '并热网', '打闸停机', '停机', '解列', '跳闸', '恢复运行', '启动', '投运', '停运') if turbine else ('点火', '点炉', '并汽', '并热网', '灭火', '停炉', '恢复运行', '启动', '投运', '停运', '跳闸')
+            allowed = (
+                ('冲转', '并网', '并列', '并热网', '打闸停机', '停机', '解列', '跳闸', '恢复运行', '启动', '投运', '停运')
+                if turbine
+                else ('点火', '点炉', '并汽', '并热网', '停止点炉', '灭火', '停炉', '解汽', '熄火', '停油枪接带负荷', '接带负荷', '恢复运行', '启动', '投运', '停运', '跳闸')
+            )
             if action not in allowed:
                 warnings.append(f"{event.get('time', '')} {event['raw_description']}：动作与设备类型不匹配，未推断状态")
                 continue
@@ -167,3 +182,70 @@ def reconcile_report(report, choices=None):
         flat_map[f'{plant}_{name}'] = fac['status']
     stored['matrix'], stored['flat_map'] = matrix, flat_map
     return result
+
+
+def _status_bucket(status):
+    if status in ('运行', '启动中'):
+        return 'active'
+    if status in ('备用', '检修', '停运'):
+        return 'inactive'
+    return 'unknown'
+
+
+def detect_timeline_anomalies(reports):
+    """
+    跨多日时间轴体检告警：
+    1. 同一日报内重复设备键；
+    2. 无事件跨日跳变（相邻有报日状态在运行/启动中与备用/检修/停运之间切换，且当日无主设备标志性事件）。
+    说明：不追责“动作序列不完整”（如缺前置点火/冲转）。
+    """
+    duplicate_devices = []
+    unexplained_transitions = []
+    prev_day = None
+    prev_states = {}
+    for report in sorted(reports or [], key=lambda r: str(r.get('biz_date') or '')):
+        bd = str(report.get('biz_date') or '')
+        if not bd:
+            continue
+        facs = report.get('boiler_turbine_status') or []
+        seen = {}
+        cur_states = {}
+        for fac in facs:
+            dk = device_key(fac)
+            seen[dk] = seen.get(dk, 0) + 1
+            cur_states[dk] = fac
+        for dk, cnt in sorted(seen.items()):
+            if cnt > 1:
+                duplicate_devices.append({
+                    'biz_date': bd,
+                    'device': dk,
+                    'count': cnt,
+                    'reason': f'{dk} 在 {bd} 出现 {cnt} 条重复记录',
+                })
+        if prev_day:
+            for dk, fac in sorted(cur_states.items()):
+                if dk not in prev_states:
+                    continue
+                p_status = prev_states[dk].get('status', '')
+                c_status = fac.get('status', '')
+                p_bucket, c_bucket = _status_bucket(p_status), _status_bucket(c_status)
+                if p_bucket != c_bucket and 'unknown' not in (p_bucket, c_bucket):
+                    day_events = [
+                        e for e in (fac.get('main_events') or [])
+                        if (e.get('event_date') or bd) == bd
+                    ]
+                    if not day_events:
+                        unexplained_transitions.append({
+                            'biz_date': bd,
+                            'prev_date': prev_day,
+                            'device': dk,
+                            'prev_status': p_status,
+                            'status': c_status,
+                            'reason': f'{prev_day}({p_status}) → {bd}({c_status}) 当日无主设备标志性事件',
+                        })
+        prev_day = bd
+        prev_states = cur_states
+    return {
+        'duplicate_devices': duplicate_devices,
+        'unexplained_transitions': unexplained_transitions,
+    }

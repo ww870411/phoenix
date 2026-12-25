@@ -22882,6 +22882,45 @@
         "published_by": null,
         "published_at": null
       }
+    },
+    "2026-12-24T00:00:00+08:00": {
+      "units": {
+        "BeiHai": {
+          "status": "pending",
+          "approved_by": null,
+          "approved_at": null
+        },
+        "GongRe": {
+          "status": "pending",
+          "approved_by": null,
+          "approved_at": null
+        },
+        "ShouDian": {
+          "status": "pending",
+          "approved_by": null,
+          "approved_at": null
+        },
+        "XiangHai": {
+          "status": "pending",
+          "approved_by": null,
+          "approved_at": null
+        },
+        "YanJiuYuan": {
+          "status": "pending",
+          "approved_by": null,
+          "approved_at": null
+        },
+        "ZhuangHe": {
+          "status": "pending",
+          "approved_by": null,
+          "approved_at": null
+        }
+      },
+      "publish": {
+        "status": "pending",
+        "published_by": null,
+        "published_at": null
+      }
     }
   }
 }

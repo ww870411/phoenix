@@ -1,5 +1,27 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-25 修复 `2026-10-22 ~ 2026-12-24` 调度日报时间轴一致性、跨日交接班归属与解析体检规则
+- **缘由**：按业务核查结论修复 `5432` 库（`phoenix_db`）中 `daily_report_25_26` 自 `2026-10-22` 起的调度事件与机炉状态在动态时间轴上的错位、解析误杀及北部三家单位转让交接后的设备残留，并将抢修记录从“工作票”视角调整为抢修工作过程视角。
+- **代码改动**：
+  - `backend/projects/daily_report_25_26/services/dispatch_operations.py`：
+    - `NON_FACT` 改为 `(?<!按)计划`，放行“按计划停炉/停机/停运/解列”（已发生的非事故操作），保留未执行“计划/预计/拟/待”排除规则；
+    - 扩展主设备动作词（`停止点炉`、`解汽`、`熄火`、`停油枪接带负荷`、`接带负荷`），支持括号尾随原因、原因逗号隔开主谓（`#4炉因水冷壁漏泄,停炉`）及锅炉简称（`#3点火`/`#3并汽`）；
+    - `event_time_fields` 兼容 `24:00` 归并当日末（仍拒绝 `24:15`）；
+    - 新增 `format_repair_event_text` 去除“签发工作票”包装字样、保留核心抢修内容与工期。
+  - `backend/projects/daily_report_25_26/services/dispatch_reconciliation.py`：`_time_minutes` 兼容 `24:00`；扩展锅炉允许动作词；`reconcile_report` 新增同日重复设备键告警；新增 `detect_timeline_anomalies` 提供“重复设备键”与“无事件跨日跳变”体检告警（不追责“动作序列不完整”）。
+  - `backend/projects/daily_report_25_26/services/dispatch_extractor.py`：新提取抢修记录应用 `format_repair_event_text` 还原抢修工作过程（保留 `source_description` 与 `is_ticket` 兼容标记）。
+  - `backend/projects/daily_report_25_26/services/period_report_export.py` & `frontend/src/projects/daily_report_25_26/pages/PeriodReportView.vue`：面向用户的“抢修工作票”文案调整为“抢修事件 / 管网抢修/检修记录”。
+  - `backend/projects/daily_report_25_26/tests/test_dispatch_operations.py` & `test_dispatch_reconciliation.py`：新增新规则与体检告警单元测试。
+- **数据修复（`5432` 库，已先备份至 `public.dispatch_daily_reports_backup_20261225`，共更新 57 天）**：
+  - 移除 `2026-12-17 ~ 12-19` 北部单位（`金州热电`、`北方热电`）设备状态（39 条），燃煤统计列未动；
+  - 迁入 41 条跨日事件至 `T+1` 日（含次日凌晨 01:00~07:00 操作、抢修及 3 条次日开工抢修事件），保留 `source_biz_date` / `source_time` / `source_description`；
+  - 修复 `2026-11-27` 北海热电联产重复 `#3汽炉` 并补回 `#3汽机(检修)`、`#2/#4汽炉(运行)`；
+  - 补充 `2026-11-06` 北海热电联产 `#3汽机(备用)`，`2026-11-07` `#3汽机` 按用户确认记录为“冲转过程发生事故转检修”；
+  - 按铁证修正 `11-04/05` 北方 `#2/#3`、`11-17` 北海水炉 `#1/#2`、`11-02/11-17/12-03/12-05/12-06/12-07/12-11` 跨日口径错位；对 `11-11` 北方等缺乏足够证据的记录保持原表留待人工核实。
+- **验证**：`pytest` 调度 3 个测试套件 **54 passed**；独立回读 `5432` 库 64 天复验通过：`OPS_LOG_MISMATCH=0`、`CROSS_DAY_REMAINING=0`、`NORTH_FAC_SINCE_12_17=0`、`TICKET_WORD_IN_RAW_DESC=0`、`DUPLICATE_DEVICES=0`、`UNRESOLVED_CONFLICTS=3`、`UNEXPLAINED_TRANSITIONS=8`（均为有佐证的真实漏记或期初边界）；`PeriodReportView.vue` ESLint 无本次改动引入的新错误。
+- **回滚方式**：执行 `backend/sql/dispatch_timeline_fix_20261225_rollback.sql` 从 `public.dispatch_daily_reports_backup_20261225` 一键恢复受影响日期数据。
+- **补充整理（`2026-12-23` 与 `complete_operation_subject`）**：扩展 `dispatch_operations.py` 中 `complete_operation_subject` 规则支持 `关/关闭…查漏/抢修` 自动补全“恢复”主语（新增单测仍 **54 passed**）；重整 `2026-12-23` 全部 11 条事件（补全 `15:10` 磐海与 `22:19` 车二两处孤立“恢复”主语、迁入事件 `source_group` 加 `moved:` 前缀防撞号、统一 `HH:MM` 与去尾句号、按时间升序排列），并清理 `2026-11-30` 末尾多余空格 `5:00 。`。
+
 ## 2026-12-24 修正 `lo1_new_server.yml` 误引用 2026-03-08 旧镜像标签导致登录报“账户信息加载为空”
 - **缘由**：`lo1_new_server.yml` 中 `backend` 与 `web` 仍写死 `20260308210740` 旧镜像，导致服务器执行 `./lo1.sh` 后将线上服务回滚至 2026 年 3 月版本，无法解析 2026-11 升级后的新格式 `账户信息.json`（及缺失后续新增接口导致 404）。
 - **改动点**：`lo1_new_server.yml` 将 `backend` 与 `web` 标签统一改为 `:latest`，与 `lo1_new_server.ps1` 和 `lo1.sh` 保持一致。

@@ -276,6 +276,30 @@ class DispatchReconciliationTests(unittest.TestCase):
         self.assertEqual(res_str['status_conflicts'][0]['evidence'], res_date['status_conflicts'][0]['evidence'])
         self.assertEqual(res_str['boiler_turbine_status'][0]['main_events'], res_date['boiler_turbine_status'][0]['main_events'])
 
+    def test_duplicate_device_and_unexplained_transition_warnings(self):
+        from backend.projects.daily_report_25_26.services.dispatch_reconciliation import detect_timeline_anomalies
+        day1 = reconcile_report({
+            'biz_date': '2026-11-26',
+            'boiler_turbine_status': [
+                {'unit_or_plant': '北海热电联产', 'standard_name': '#3汽炉', 'facility_type': '锅炉', 'boiler_type': '汽炉', 'status': '检修'},
+            ],
+            'operations_and_tickets': [],
+        })
+        day2 = reconcile_report({
+            'biz_date': '2026-11-27',
+            'boiler_turbine_status': [
+                {'unit_or_plant': '北海热电联产', 'standard_name': '#3汽炉', 'facility_type': '锅炉', 'boiler_type': '汽炉', 'status': '检修'},
+                {'unit_or_plant': '北海热电联产', 'standard_name': '#3汽炉', 'facility_type': '锅炉', 'boiler_type': '汽炉', 'status': '运行'},
+            ],
+            'operations_and_tickets': [],
+        })
+        self.assertTrue(any('重复设备记录' in w for w in day2['extraction_warnings']))
+        anomalies = detect_timeline_anomalies([day1, day2])
+        self.assertEqual(len(anomalies['duplicate_devices']), 1)
+        self.assertEqual(anomalies['duplicate_devices'][0]['biz_date'], '2026-11-27')
+        self.assertEqual(len(anomalies['unexplained_transitions']), 1)
+        self.assertEqual(anomalies['unexplained_transitions'][0]['device'], '北海热电联产|#3汽炉')
+
 
 if __name__ == '__main__':
     unittest.main()

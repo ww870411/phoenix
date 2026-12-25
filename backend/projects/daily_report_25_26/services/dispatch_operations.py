@@ -5,14 +5,18 @@ import re
 from datetime import date, timedelta
 
 DEVICE = r'#?\d+\s*(?:蒸汽炉|燃气炉|汽炉|水炉|锅炉|汽机|机组|炉|机)'
-ACTION = r'恢复运行|打闸停机|并热网|点火|点炉|启动|冲转|投运|并汽|并网|并列|停运|停炉|停机|灭火|解列|跳闸'
-EXPLICIT = re.compile(rf'(?P<device>{DEVICE})\s*(?:与系统|与电网|已|开始)?\s*(?P<action>{ACTION})')
+ACTION = r'恢复运行|打闸停机|停止点炉|停油枪接带负荷|接带负荷|并热网|点火|点炉|启动|冲转|投运|并汽|并网|并列|停运|停炉|停机|灭火|解列|解汽|熄火|跳闸'
+EXPLICIT = re.compile(
+    rf'(?P<device>{DEVICE})\s*(?:按计划\s*)?(?:因[^，,。；;]{{1,20}}[，,、]\s*)?(?:与系统|与电网|已|开始)?\s*(?P<action>{ACTION})'
+)
+SHORT_BOILER_EXPLICIT = re.compile(r'(?P<device>#\d+)\s*(?P<action>点火|点炉|并汽)')
 ACTION_RE = re.compile(ACTION)
 DATE_PREFIX = r'(?:(?:\d{1,2}月)?\d{1,2}日|次日|翌日|当日)'
 TIME_RE = re.compile(rf'(?<!\d)(?P<time>(?:{DATE_PREFIX}\s*)?\d{{1,2}}[:：]\d{{2}})(?!\d)')
-NON_FACT = re.compile(r'计划|拟|预计|待|未|禁止|取消|若|如需|失败|试验|准备|不成功')
-CONTINUATION = re.compile(r'^(?:随后|然后|后|已|开始|与系统|与电网|粉仓烧空|煤仓烧空|因故|故障|保护动作|\s)*$')
-TAIL = re.compile(r'^(?:成功|完成|正常|后|消缺|检修|备用|保养|\s)*$')
+# “按计划”表达既定非事故停运（已发生），不同于“计划/预计/拟/待”等未执行事项。
+NON_FACT = re.compile(r'(?<!按)计划|拟|预计|待|未|禁止|取消|若|如需|失败|试验|准备|不成功')
+CONTINUATION = re.compile(r'^(?:随后|然后|后|已|开始|按计划|因[^，,。；;]{1,20}[，,、]?|与系统|与电网|粉仓烧空|煤仓烧空|因故|故障|保护动作|\s)*$')
+TAIL = re.compile(r'^(?:成功|完成|正常|后|消缺|检修|备用|保养|[（(][^）)]{1,40}[）)]|处理[^，,。；;]{1,20}缺陷|\s)*$')
 TICKET_DATE = r'(?:\d{1,2}月\d{1,2}日|\d{1,2}/\d{1,2})'
 TICKET_RANGE = re.compile(
     rf'工期\s*[:：]?\s*(?P<period>(?P<day>{TICKET_DATE})[.\s]*(?P<start>\d{{1,2}}:\d{{2}})'
@@ -103,7 +107,7 @@ def complete_operation_subject(item):
         (rf'({DEVICE}|#\d+)点火', r'(?:停油枪)?(?:接带负荷|并入?热网(?:运行)?|并汽)'),
         (r'(#\d+(?:汽炉|蒸汽炉|炉)[甲乙丙丁]?[吸引]风机)跳闸(?:[（(].*?[）)])?', r'处理好恢复运行|工频启动恢复|切换至变频运行'),
         (r'(#\d+高减)退出运行', r'投运'),
-        (r'关闭([^，,。；;]+?(?:大门|隔离门|支线))(?:消缺|处理漏点)?', r'恢复(?:供热|送汽|运行)?'),
+        (r'关闭?([^，,。；;]+?(?:大门|隔离门|支线))(?:消缺|查漏|处理漏点|抢修)?', r'恢复(?:供热|送汽|运行)?'),
     )
     for pattern, fragment in rules:
         match = re.fullmatch(pattern, head)
@@ -121,21 +125,51 @@ def complete_operation_subject(item):
             return
 
 
+def iter_explicit_matches(text):
+    """返回文本中的显式主设备操作匹配（含 #3点火/#3并汽 这类无歧义锅炉简称）。"""
+    matches = list(EXPLICIT.finditer(text or ''))
+    spans = [(m.start(), m.end()) for m in matches]
+    for short in SHORT_BOILER_EXPLICIT.finditer(text or ''):
+        if any(s <= short.start() < e or s < short.end() <= e for s, e in spans):
+            continue
+        matches.append(short)
+    matches.sort(key=lambda m: m.start())
+    return matches
+
+
+def format_repair_event_text(text):
+    """去除“签发工作票”包装字样，保留核心抢修内容与工期，还原抢修工作过程视角。"""
+    cleaned = str(text or '').strip()
+    if not cleaned:
+        return ''
+    cleaned = re.sub(r'^(?:签发|发)\s*工作票\s*(?:一份)?\s*[:：]?\s*', '', cleaned)
+    cleaned = re.sub(r'^签发\s*([“《"])', r'\1', cleaned)
+    cleaned = re.sub(r'([”》"])\s*工作票\s*[,，]?\s*', r'\1 ', cleaned)
+    cleaned = re.sub(r'工作票\s*[,，]?\s*', '', cleaned)
+    cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+    # 剥离最外层成对引号，保留内部括号和工期，避免“名称 ,工期”多余空格逗号
+    cleaned = re.sub(r'^[“"《]([^”"》]+)[”"》]\s*[,，]?\s*(?=工期)', r'\1 ', cleaned)
+    return re.sub(r'\s+', ' ', cleaned).strip()
+
+
 def action_status(action):
     """操作动作与状态映射集中维护。"""
     if action in ('点火', '点炉', '启动', '冲转'):
         return '启动中'
-    if action in ('投运', '并汽', '并网', '并列', '并热网', '恢复运行'):
+    if action in ('投运', '并汽', '并网', '并列', '并热网', '恢复运行', '停油枪接带负荷', '接带负荷'):
         return '运行'
     return '停运'
 
 
 def event_time_fields(time_text, biz_date=None):
-    """将‘1日1:40’归属到业务日之后的对应日期，跨月/跨年同样处理。"""
+    """将‘1日1:40’归属到业务日之后的对应日期，跨月/跨年同样处理；仅兼容‘24:00’为当日末。"""
     match = re.fullmatch(rf'(?P<prefix>{DATE_PREFIX})?\s*(?P<hour>\d{{1,2}})[:：](?P<minute>\d{{2}})', str(time_text or '').strip())
-    if not match or int(match['hour']) > 23 or int(match['minute']) > 59:
+    if not match:
         return {}
-    clock = f"{int(match['hour']):02d}:{match['minute']}"
+    hour, minute = int(match['hour']), int(match['minute'])
+    if minute > 59 or hour > 24 or (hour == 24 and minute > 0):
+        return {}
+    clock = f"{hour:02d}:{match['minute']}"
     if not biz_date:
         return {'event_clock': clock}
     try:
@@ -243,15 +277,21 @@ def _source_events(events):
 def _facts(text, current_device, planned=False):
     """内部按子句判定主设备事实，但说明性子句不拆成显示记录。"""
     facts, inferred = [], False
-    for segment in re.split(r'[,，;；。]', text):
+    # 保护“#4炉因水冷壁漏泄,停炉”这类主谓间被原因逗号隔开的句式（不修改原文）。
+    normalized = re.sub(
+        rf'({DEVICE})(\s*因[^，,。；;]{{1,20}})[,，](?=\s*(?:{ACTION}))',
+        r'\1\2、',
+        text or '',
+    )
+    for segment in re.split(r'[,，;；。]', normalized):
         segment = segment.strip()
         if not segment:
             continue
         if planned or NON_FACT.search(segment):
-            planned = planned or bool(re.search(r'计划|拟|预计|待|若|如需', segment))
+            planned = planned or bool(re.search(r'(?<!按)计划|拟|预计|待|若|如需', segment))
             current_device = None
             continue
-        matches = list(EXPLICIT.finditer(segment))
+        matches = iter_explicit_matches(segment)
         actions = list(ACTION_RE.finditer(segment))
         if not actions:
             current_device = None

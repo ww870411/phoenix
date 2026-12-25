@@ -1964,7 +1964,7 @@ def generate_period_report_xlsx(
     # Sheet 4: 调度日志与抢修记录
     # =========================================================================
     ws4 = wb.create_sheet(title="调度日志与抢修记录")
-    ws4.cell(row=1, column=1, value=f"生产调度发令事件与管网抢修/检修工作票记录表 [{start.isoformat()} ~ {end.isoformat()} | 口径: {scope_detail_label}]")
+    ws4.cell(row=1, column=1, value=f"生产调度发令事件与管网抢修/检修记录表 [{start.isoformat()} ~ {end.isoformat()} | 口径: {scope_detail_label}]")
     headers4 = ["业务日期", "发生时刻", "责任单位", "事项类型", "涉及管线/设备", "调度指令与工况描述", "工期或抢修说明"]
     ws4.append(headers4)
 
@@ -1980,7 +1980,7 @@ def generate_period_report_xlsx(
             if exclude_north_three and _is_north_three_dispatch_name(org):
                 continue
             is_ticket = ev.get("is_ticket", False)
-            ev_type = "抢修工作票" if is_ticket else "调度指令"
+            ev_type = "抢修事件" if is_ticket else "调度指令"
             pipe_or_dev = ev.get("pipe_size") or ev.get("location") or "-"
             desc = ev.get("raw_description") or ev.get("source_description") or ""
             time_range = ev.get("time_range") or "-"
