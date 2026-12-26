@@ -7,6 +7,8 @@
                 "Group":"集团全口径",
                 "ZhuChengQu":"主城区",
                 "BeiHai":"北海热电厂",
+                "BeiHai_co_generation_Sheet":"北海热电联产",
+                "BeiHai_water_boiler_Sheet":"北海水炉",
                 "XiangHai":"香海热电厂",
                 "GongRe":"供热公司",
                 "JinZhou":"金州热电",
@@ -29,11 +31,13 @@
             "视图映射":{
                 "单日数据":{
                     "analysis_company_daily":["北海热电厂","香海热电厂","供热公司","金州热电","北方热电","金普热电","庄河环海","研究院","华乐中心","东港中心","春海中心","中山中心","北岗中心","双兴中心","香炉礁中心","兴工中心","大纺中心","管网中心"],
-                    "analysis_groups_daily":["集团全口径","主城区"]
+                    "analysis_groups_daily":["集团全口径","主城区"],
+                    "analysis_beihai_sub_daily":["北海热电联产","北海水炉"]
                 },
                 "累计数据":{
                     "analysis_company_sum":["北海热电厂","香海热电厂","供热公司","金州热电","北方热电","金普热电","庄河环海","研究院","华乐中心","东港中心","春海中心","中山中心","北岗中心","双兴中心","香炉礁中心","兴工中心","大纺中心","管网中心"],
-                    "analysis_groups_sum":["集团全口径","主城区"]
+                    "analysis_groups_sum":["集团全口径","主城区"],
+                    "analysis_beihai_sub_sum":["北海热电联产","北海水炉"]
                 }
                 
             },
@@ -161,14 +165,15 @@
                 "price_denitration_agent": "脱硝剂单价"
             },
             "视图映射":{
-                    "主要指标":["analysis_company_daily","analysis_groups_daily","analysis_company_sum","analysis_groups_sum"],
+                    "主要指标":["analysis_company_daily","analysis_groups_daily","analysis_company_sum","analysis_groups_sum","analysis_beihai_sub_daily","analysis_beihai_sub_sum"],
                     "调整指标":["analysis_groups_daily","analysis_groups_sum"],
                     "常量指标":["constant_data"],
                     "气温指标":["calc_temperature_data"]
             },
             "累计数据":{
                 "analysis_company_sum":["北海热电厂","香海热电厂","供热公司","金州热电","北方热电","金普热电","庄河环海","研究院","华乐中心","东港中心","春海中心","中山中心","北岗中心","双兴中心","香炉礁中心","兴工中心","大纺中心","管网中心"],
-                "analysis_groups_sum":["集团全口径","主城区"]
+                "analysis_groups_sum":["集团全口径","主城区"],
+                "analysis_beihai_sub_sum":["北海热电联产","北海水炉"]
             }
         }
 

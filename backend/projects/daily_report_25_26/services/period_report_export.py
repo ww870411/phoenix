@@ -71,6 +71,43 @@ SUBJECTS: List[Tuple[str, str]] = [
     ("YanJiuYuan", "研究院"),
 ]
 
+# 北海热电厂内部子口径（启用 split_beihai 时紧跟 BeiHai 输出，不影响主城区与集团汇总）
+BEIHAI_SUB_SUBJECTS: List[Tuple[str, str]] = [
+    ("BeiHai_co_generation_Sheet", "北海热电联产"),
+    ("BeiHai_water_boiler_Sheet", "北海水炉"),
+]
+BEIHAI_SUB_CODES = frozenset(code for code, _ in BEIHAI_SUB_SUBJECTS)
+
+# 各北海子口径实际拥有的生产指标键（其余生产、单耗、投诉指标在导出表中留空）
+BEIHAI_SUB_SUPPORTED_PROD_KEYS: Dict[str, frozenset] = {
+    "BeiHai_co_generation_Sheet": frozenset({
+        "amount_heat_supply",
+        "amount_power_generation",
+        "amount_power_sales",
+        "consumption_std_coal",
+        "consumption_amount_raw_coal",
+        "consumption_oil",
+        "consumption_water",
+        "consumption_purchased_power",
+        "consumption_acid",
+        "consumption_alkali",
+        "consumption_limestone_powder",
+        "consumption_ammonia_water",
+    }),
+    "BeiHai_water_boiler_Sheet": frozenset({
+        "amount_heat_supply",
+        "consumption_std_coal",
+        "consumption_amount_raw_coal",
+        "consumption_oil",
+        "consumption_water",
+        "consumption_purchased_power",
+        "consumption_acid",
+        "consumption_alkali",
+        "consumption_limestone_powder",
+        "consumption_ammonia_water",
+    }),
+}
+
 # 调度设备与日志中识别北部三家单位的关键词
 NORTH_THREE_DISPATCH_KEYWORDS: Tuple[str, ...] = ("金州", "北方", "金普")
 
@@ -83,25 +120,45 @@ GROUP_RATE_PLAN_KEYS = frozenset({
 })
 
 
-def _active_subjects(policy: Optional[UnitScopePolicy] = None) -> List[Tuple[str, str]]:
+def _active_subjects(
+    policy: Optional[UnitScopePolicy] = None,
+    *,
+    split_beihai: bool = False,
+) -> List[Tuple[str, str]]:
     active_policy = policy or resolve_scope_policy()
-    if active_policy.hide_north_three_in_display:
-        return [item for item in SUBJECTS if not active_policy.is_north_three(item[0])]
-    return list(SUBJECTS)
+    base = (
+        [item for item in SUBJECTS if not active_policy.is_north_three(item[0])]
+        if active_policy.hide_north_three_in_display
+        else list(SUBJECTS)
+    )
+    if not split_beihai:
+        return base
+    expanded: List[Tuple[str, str]] = []
+    for item in base:
+        expanded.append(item)
+        if item[0] == "BeiHai":
+            expanded.extend(BEIHAI_SUB_SUBJECTS)
+    return expanded
 
 
-def _format_scope_desc(policy: UnitScopePolicy, subject_count: int) -> Tuple[str, str]:
+def _format_scope_desc(
+    policy: UnitScopePolicy,
+    subject_count: int,
+    *,
+    split_beihai: bool = False,
+) -> Tuple[str, str]:
     """返回 (口径短文案, 口径完整说明文案)。"""
+    split_suffix = "·含北海拆分" if split_beihai else ""
     if policy.is_comparable:
         short_label = "不含北部三家单位"
-        detail_label = f"不含北部三家单位（可比模式，{subject_count}家主体）"
+        detail_label = f"不含北部三家单位（可比模式，{subject_count}家主体{split_suffix}）"
     elif policy.is_stop_report:
         short_label = "含北部三家单位"
         cutoff_hint = f"，T={policy.cutoff_date.isoformat()}" if policy.cutoff_date else ""
-        detail_label = f"含北部三家单位（停报模式{cutoff_hint}，{subject_count}家主体）"
+        detail_label = f"含北部三家单位（停报模式{cutoff_hint}，{subject_count}家主体{split_suffix}）"
     else:
         short_label = "含北部三家单位"
-        detail_label = f"含北部三家单位（正常模式，{subject_count}家主体）"
+        detail_label = f"含北部三家单位（正常模式，{subject_count}家主体{split_suffix}）"
     return short_label, detail_label
 
 
@@ -295,6 +352,11 @@ METRICS_WHITELIST: List[Tuple[str, str, str, str, bool, int]] = [
     ("服务质量", "amount_daily_net_complaints_per_10k_m2", "万平方米净投诉量", "件/万㎡", False, 4),
 ]
 
+# 北海子口径在无值时需统一置 0 的指标（全部 16 项经营科目 + 全厂热效率）
+BEIHAI_SUB_ZERO_FILL_KEYS = frozenset(
+    {k for cat, k, _, _, _, _ in METRICS_WHITELIST if cat == "经营指标"} | {"rate_overall_efficiency"}
+)
+
 # 仅在主城区汇总 (ZhuChengQu) 口径展示的专属指标（9 项，按业务顺序排列）
 ZHUCHENGQU_ONLY_METRICS: List[Tuple[str, str, str, str, bool, int]] = [
     ("生产指标", "amount_steam_supply", "供汽量", "吨", False, 2),
@@ -323,6 +385,7 @@ WEEKLY_WEATHER_METRICS: List[Tuple[str, str, str, str, int]] = [
 ]
 
 WEEKLY_BUSINESS_METRICS: List[Tuple[str, str, str, str, int]] = [
+    ("生产指标", "amount_heat_supply", "供热量", "GJ", 2),
     ("生产指标", "amount_power_generation", "发电量", "万kWh", 2),
     ("生产指标", "amount_power_sales", "售电量", "万kWh", 2),
     ("生产指标", "consumption_purchased_power", "外购电量", "万kWh", 2),
@@ -335,6 +398,7 @@ WEEKLY_BUSINESS_METRICS: List[Tuple[str, str, str, str, int]] = [
     ("单耗指标", "rate_heat_per_10k_m2", "供暖热单耗", "GJ/万㎡", 2),
     ("单耗指标", "rate_water_per_10k_m2", "供暖水单耗", "吨/万㎡", 2),
     ("单耗指标", "rate_power_per_10k_m2", "供暖电单耗", "kWh/万㎡", 2),
+    ("单耗指标", "rate_overall_efficiency", "全厂热效率", "%", 4),
     ("经营指标", "eco_direct_income", "直接收入", "万元", 2),
     ("经营指标", "eco_power_supply_income", "售电收入", "万元", 2),
     ("经营指标", "eco_heating_supply_income", "供暖收入", "万元", 2),
@@ -621,6 +685,8 @@ def compute_period_and_month_plans(
 
                 if has_full_month is True:
                     for comp_code, _ in active_subjects:
+                        if comp_code in BEIHAI_SUB_CODES:
+                            continue
                         try:
                             decomp = get_dynamic_daily_decomposition(
                                 comp_code, ym, db, north_three_scope=north_three_scope
@@ -795,7 +861,17 @@ def _resolve_derived_metric(
     value_field: str,
     comp_code: str = "",
 ) -> Optional[float]:
-    """基于引擎返回结果计算报表专属派生指标，并处理合并口径的内部交易抵消。"""
+    """基于引擎返回结果计算报表专属派生指标，并处理合并口径的内部交易抵消与北海子口径置0/留空规范。"""
+    if comp_code in BEIHAI_SUB_CODES:
+        if key in BEIHAI_SUB_ZERO_FILL_KEYS:
+            if key == "eco_total_cost":
+                direct_income = report_value(calculated.get("eco_direct_income", {}).get(value_field))
+                marginal_profit = report_value(calculated.get("eco_marginal_profit", {}).get(value_field))
+                return round(direct_income - marginal_profit, 4)
+            return report_value(calculated.get(key, {}).get(value_field))
+        if key in BEIHAI_SUB_SUPPORTED_PROD_KEYS.get(comp_code, frozenset()):
+            return report_value(calculated.get(key, {}).get(value_field))
+        return None
     if comp_code in ("Group", "ZhuChengQu") and key in CONSOLIDATED_ZERO_KEYS:
         return 0.0
     if key == "amount_industrial_commercial_heat_sales":
@@ -1006,7 +1082,14 @@ def _query_subjects_metrics(
                     peer_vals[(comp_code, k)] = _resolve_derived_metric(k, calculated, "value_peer_date", comp_code)
         except Exception:
             for k in subject_keys:
-                fallback = None if k in NETWORK_LOSS_RATE_KEYS else 0.0
+                if comp_code in BEIHAI_SUB_CODES:
+                    fallback: Optional[float] = (
+                        0.0
+                        if (k in BEIHAI_SUB_ZERO_FILL_KEYS or k in BEIHAI_SUB_SUPPORTED_PROD_KEYS.get(comp_code, frozenset()))
+                        else None
+                    )
+                else:
+                    fallback = None if k in NETWORK_LOSS_RATE_KEYS else 0.0
                 curr_vals[(comp_code, k)] = fallback
                 if include_peer:
                     peer_vals[(comp_code, k)] = fallback
@@ -1606,15 +1689,17 @@ def generate_period_report_xlsx(
     end: date,
     include_prev: bool = True,
     north_three_scope: Optional[str] = None,
+    split_beihai: bool = False,
 ) -> io.BytesIO:
     """
     生成周期运行汇报综合多维数据分析 XLSX 报表（包含 9 个标准 Sheet）。
     支持 north_three_scope ('include'/'exclude' 或 'normal'/'stop_report'/'comparable') 控制北部三家单位口径。
+    支持 split_beihai=True 时在北海热电厂后紧跟输出北海热电联产与北海水炉两个子口径。
     返回内存中的二进制字节流。
     """
     policy = resolve_scope_policy(north_three_scope=north_three_scope)
-    active_subjects = _active_subjects(policy)
-    _, scope_detail_label = _format_scope_desc(policy, len(active_subjects))
+    active_subjects = _active_subjects(policy, split_beihai=split_beihai)
+    _, scope_detail_label = _format_scope_desc(policy, len(active_subjects), split_beihai=split_beihai)
     exclude_north_three = policy.hide_north_three_in_display
 
     comp_dates = compute_comparison_dates(start, end, include_prev)
@@ -2412,6 +2497,7 @@ def save_period_report_xlsx(
     include_prev: bool = True,
     filename: Optional[str] = None,
     north_three_scope: Optional[str] = None,
+    split_beihai: bool = False,
 ) -> Dict[str, Any]:
     """
     生成并在服务器物理持久化保存 XLSX 报表至【材料仓库】空间。
@@ -2430,7 +2516,7 @@ def save_period_report_xlsx(
 
     target_path = store_dir / filename
     stream = generate_period_report_xlsx(
-        db, start, end, include_prev, north_three_scope=north_three_scope
+        db, start, end, include_prev, north_three_scope=north_three_scope, split_beihai=split_beihai
     )
     target_path.write_bytes(stream.getvalue())
 

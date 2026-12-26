@@ -1,5 +1,55 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-26 周期运行汇报「导出数据 (XLSX)」新增「拆分北海口径」及历周供热量/全厂热效率
+- **缘由**：在 `pages/period_report` 的多维 XLSX 导出中增加北海热电联产、北海水炉两个子口径，并在 Sheet 7《历周精选指标趋势》补齐供热量与全厂热效率，便于分析北海内部负荷分配。
+- **改动点**：
+  - [analysis_engine.py](file:///D:/编程项目/phoenix/backend/services/heating_metrics/analysis_engine.py)：`preload_daily_range()` 增加北海子表 `(date, sheet_name, item)` 批量内存预加载，`fetch_base_beihai_sub()` 命中缓存时直读内存；`compute_beihai_sub_analysis()` 新增 `clip_to_season` 参数并在 `compute_analysis_rows()` 透传。
+  - [period_report_export.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/services/period_report_export.py)：新增 `BEIHAI_SUB_SUBJECTS`、`BEIHAI_SUB_CODES`、`BEIHAI_SUB_SUPPORTED_PROD_KEYS`（联产 12 项、水炉 10 项）与 `BEIHAI_SUB_ZERO_FILL_KEYS`（16 项经营科目 + `rate_overall_efficiency`）；`_active_subjects()` 与 `_format_scope_desc()` 支持 `split_beihai`；`WEEKLY_BUSINESS_METRICS` 由 30 项扩充至 32 项（新增 `amount_heat_supply` 供热量、`rate_overall_efficiency` 全厂热效率）；`_resolve_derived_metric()` 对子口径落实“经营科目及热效率置 `0`，其余非本表指标与计划列留空”；`compute_period_and_month_plans()` 跳过子口径动态分解。`ZHUCHENGQU_ONLY_METRICS`（缺口 1）保持不变。
+  - [period_report.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/api/period_report.py)：`/period-report/export-xlsx` 新增 `split_beihai: bool = False` 查询参数并透传至导出/保存服务。
+  - [api.js](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/services/api.js)：`exportPeriodReportXlsx()` 支持透传布尔参数 `split_beihai`。
+  - [PeriodReportView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/pages/PeriodReportView.vue)：导出弹窗区块三改为双列并排 `.export-opt-grid`，左侧保留「包含上期值」，右侧新增默认选中（`true`）的「拆分北海口径 (热电联产 / 水炉)」；主体数标签与 Sheet 1/6/7/8 描述动态联动（含 `12/9 家主体` 与 Sheet 7 `32 项业务指标`）。
+  - [test_period_report.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/tests/test_period_report.py)：新增 `test_export_xlsx_split_beihai_and_weekly_heat_efficiency_metrics`。
+- **影响面**：仅影响周期运行汇报 XLSX 导出弹窗、接口与生成服务；不改变 `Group` / `ZhuChengQu` 汇总口径及「数据查询与分析」页既有行为；后端参数默认 `False` 兼容历史调用。
+- **验证**：
+  - `test_period_report.py` 导出相关单测（禁用 KDocs 外网请求）：新增单测与其余 8 个导出用例 **9 passed**（`test_period_plan_dynamic_decomposition_and_rate_fallback` 因当前库全局处于 `comparable` 模式而按既有规则未注入 `normal` 策略失败，与本次改动无关）；
+  - 实库只读导出核验（`2026-12-18 ~ 2026-12-24`，`north_three_scope='exclude'`，`split_beihai=True`）：耗时 **`7.67s`**，9 Sheet / 9 家主体顺序准确，供热量 `196853.81 + 185240.00 = 382093.81 GJ`、标煤 `9132.34 + 6857.12 = 15989.46 吨`、直接收入 `1168.95 + 926.20 = 2095.15 万`、总成本 `1065.18 + 788.24 = 1853.42 万`、边际利润 `103.76 + 137.96 = 241.73 万`、可比煤价边际利润 `230.81 + 233.36 = 464.17 万`，热效率 `85.76% / 80.95% / 92.17%`，水炉发电/售电留空、售电收入置 `0`、计划列留空，Sheet 7 业务指标 `32` 项，Sheet 8 数据行 `189` 行，预加载与直查 SQL 完全一致；
+  - `npm --prefix frontend run build` → 生产构建成功（`1127 modules`, `23.98s`）。
+- **回滚方式**：回退本次修改的 6 个文件即可（无数据库变更）。
+
+## 2026-12-26 数据查询与分析新增「拆分北海口径」（北海热电联产 / 北海水炉）
+- **缘由**：北海热电厂底表由热电联产与水炉两张有数子表组成，需在「数据查询与分析」页支持按需拆分查询并与全厂口径并排核对；同时遵循“无此指标及其对应计算指标标 `—`，参与其他计算时按 `0` 处理不报错”的口径。
+- **改动点**：
+  - [数据结构_数据分析表.json](file:///D:/编程项目/phoenix/backend_data/projects/daily_report_25_26/config/数据结构_数据分析表.json)：`单位字典` 新增 `BeiHai_co_generation_Sheet`（`北海热电联产`）与 `BeiHai_water_boiler_Sheet`（`北海水炉`）；同步补充 `视图映射`（`analysis_beihai_sub_daily` / `analysis_beihai_sub_sum`）及 `主要指标` / `累计数据` 视图清单；`显示单位` 保持原有 10 家不变，避免污染默认显示。
+  - [analysis_engine.py](file:///D:/编程项目/phoenix/backend/services/heating_metrics/analysis_engine.py)：新增 `BEIHAI_SUB_SHEET_LABELS`；`compute_beihai_sub_analysis()` 使用子口径标签，水炉不单独产出 `eco_power_supply_income`（展示为 `—`，但在计算 `直接收入` / `边际利润` 时按 `0` 处理），固定子口径暖收入为 `0.0` 防误分摊全厂 `eco_season_heating_income`；`compute_analysis_rows()` 与 `compute_analysis_timeline()` 支持按子口径 `unit_key` 自动路由。
+  - [data_analysis.py](file:///D:/编程项目/phoenix/backend/services/data_analysis.py) & [legacy_full.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/api/legacy_full.py)：从 `PLAN_UNIT_MAPPING` 移除北海子表映射；新增 `resolve_beihai_sub_scope()`、`filter_constant_metrics_for_sub_scope()` 与 `BEIHAI_SUB_PLAN_NOTE`；单查/批查支持直接以子口径 `unit_key` 并发查询（内部归并至 `company='BeiHai'` + `sheet_name` 过滤，响应保留原 `unit_key`）；子口径常量指标归并至 `BeiHai` 并排除不适用单价（联产排除 `price_natural_gas`，水炉排除 `price_power_sales` 与 `price_natural_gas`）；子口径跳过全厂月度计划对比并返回说明；修复 `legacy_full.py` 环比 `prev_rows_map` 优先读取 `value_biz_date`；`data_analysis.py` 同步对 `unsupported_metrics` 做软降级标缺失。
+  - [DataAnalysisView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/pages/DataAnalysisView.vue)：`.scope-switch-bar` 改为常驻并在右侧新增默认不选中的「拆分北海口径」复选框（重置恢复未选中）；勾选后保留 `北海热电厂` 并在其后紧跟展开带虚线轻量样式的 `北海热电联产`、`北海水炉`，取消勾选自动剔除已选子口径；加固 `computeRelativeRate()` 在 `null/undefined` 时返回 `null` 防 `-100%` 误算。
+  - [analysisExcelExport.js](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/utils/analysisExcelExport.js)：加固 `computeRate()` 对 `null/undefined` 返回 `null`，确保导出 Excel 中缺失项同比/环比严格显示 `—`。
+  - 新建单测 [test_beihai_sub_analysis.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/tests/test_beihai_sub_analysis.py)。
+- **影响面**：仅影响「数据查询与分析」页、配套只读分析/导出逻辑；`ZhuChengQu` 与 `Group` 汇总仍只认 `BeiHai`，不产生重复累加。
+- **降级说明**：因 `backend/services/data_analysis.py` 与 `backend/projects/daily_report_25_26/api/legacy_full.py` 历史混用 CRLF/LF 换行导致 native `edit_file` 无法精确匹配，已使用单点断言（`match count == 1`）的 Python 补丁脚本完成该两文件的局部修改并保留原行尾编码。
+- **验证**：
+  - `pytest`（`test_beihai_sub_analysis.py` + `test_network_loss_analysis.py` + `test_unit_scope_modes.py`）→ **15 passed**；
+  - 实库只读对账（`2026-12-24` 单日 & `2026-12-01 ~ 2026-12-24` 累计）：全部可累加生产与经济指标满足 `北海热电联产 + 北海水炉 == 北海热电厂`（误差 `< 1e-3`），单日直接收入 `166.08 + 136.27 = 302.35` 万、边际利润 `13.10 + 20.51 = 33.61` 万，累计直接收入 `4040.01 + 2854.43 = 6894.43` 万、边际利润 `320.45 + 420.42 = 740.87` 万，子口径热效率单日 `80.44% / 92.37%`、累计 `81.19% / 92.19%`，缺失项标记及计划屏蔽均准确；
+  - `npm --prefix frontend run build` → 生产构建成功（`1127 modules`, `30.74s`）。
+- **回滚方式**：回退本次修改的 6 个文件并删除 `test_beihai_sub_analysis.py` 即可（无数据库变更）。
+
+## 2026-12-26 智慧供热平台项目展示名称更名
+- **缘由**：将 `smart_heating_platform` 项目（`/projects/smart_heating_platform/pages`）的展示名称由「智慧供热平台精算模块」统一更名为「智慧供热管理平台数智分析与辅助决策系统」，保持 `project_key` 与路由不变。
+- **改动点**：
+  - [项目列表.json](file:///D:/编程项目/phoenix/backend_data/shared/项目列表.json)：修改 `smart_heating_platform.project_name`。
+  - [useProjects.js](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/composables/useProjects.js)：在 `KNOWN_PROJECT_NAMES` 中新增 `smart_heating_platform` 兜底名称。
+  - [PageSelectView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/pages/PageSelectView.vue)：改为 `ensureProjectsLoaded(true)` 强制刷新项目列表缓存，并新增 `remoteProjectName` 兜底读取 `listPages` 响应中的 `project_name`，避免旧 `localStorage` 缓存残留旧名。
+  - [AppHeader.vue](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/components/AppHeader.vue)：在 `getCurrentPageName()` 的 `projectMap` 中补充 `smart_heating_platform` 名称。
+  - [PlatformSubNav.vue](file:///D:/编程项目/phoenix/frontend/src/projects/smart_heating_platform/components/PlatformSubNav.vue)：同步更新 `aria-label`。
+  - 8 个子页面面包屑同步更名：[AlgorithmGuideView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/smart_heating_platform/pages/AlgorithmGuideView.vue)、[CleaningPipelineView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/smart_heating_platform/pages/CleaningPipelineView.vue)、[DailyReportView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/smart_heating_platform/pages/DailyReportView.vue)、[DcsWorkbenchView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/smart_heating_platform/pages/DcsWorkbenchView.vue)、[DictCenterView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/smart_heating_platform/pages/DictCenterView.vue)、[FaultAuditView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/smart_heating_platform/pages/FaultAuditView.vue)、[HourlyReportView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/smart_heating_platform/pages/HourlyReportView.vue)、[SettingsView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/smart_heating_platform/pages/SettingsView.vue)。
+  - [index.js](file:///D:/编程项目/phoenix/frontend/src/router/index.js)：同步更新第 355 行路由注释。
+- **影响面**：仅影响 `smart_heating_platform` 的前端展示名称、面包屑、无障碍标签与项目列表缓存刷新逻辑，不改变 `project_key`、路由路径、权限规则或后端 schema。
+- **验证**：
+  - `backend_data/shared/项目列表.json` 校验为无 BOM UTF-8 合法 JSON，`smart_heating_platform.project_name` 为「智慧供热管理平台数智分析与辅助决策系统」。
+  - `frontend/src` 与 `backend_data/shared/项目列表.json` 检索 `智慧供热平台精算模块` → `0 matches`。
+  - `npm --prefix frontend run build` → 构建成功（`24.83s`）。
+- **回滚方式**：将上述 14 个文件（含本条记录）中的新名称改回「智慧供热平台精算模块」并回退 `PageSelectView.vue` 的 `remoteProjectName` / 强刷逻辑即可。
+
 ## 2026-12-25 数据看板「左 8 + 右 4」布局重构与主城区近 7 日双网损专题卡
 - **缘由**：将「主城区供热服务中心单耗明细」从 12 格收缩为左 8 格并合并顶部两行控件为单行，在右侧空出的 4 格增加「主城区近 7 日热网损耗」专题卡（保留汽网与高温水网两类网损，逐日展现并体现近 7 日加权平均水平）。
 - **改动点**：

@@ -1026,7 +1026,7 @@ let faultChart = null
 
 const breadcrumbItems = computed(() => [
   { label: '项目选择', to: '/projects' },
-  { label: '智慧供热平台精算模块', to: '/projects/smart_heating_platform/pages' },
+  { label: '智慧供热管理平台数智分析与辅助决策系统', to: '/projects/smart_heating_platform/pages' },
   { label: '异常数据监测', to: null },
 ])
 

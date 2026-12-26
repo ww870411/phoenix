@@ -375,7 +375,15 @@ export async function downloadWorkflowArchive(folder = '', { signal } = {}) {
 }
 
 export async function exportPeriodReportXlsx(
-  { start, end, include_prev = true, save_to_space = false, filename = null, north_three_scope = '' },
+  {
+    start,
+    end,
+    include_prev = true,
+    save_to_space = false,
+    filename = null,
+    north_three_scope = '',
+    split_beihai = undefined,
+  },
   { signal } = {},
 ) {
   const params = new URLSearchParams({
@@ -390,6 +398,9 @@ export async function exportPeriodReportXlsx(
   const normalizedScope = normalizeNorthThreeScopeParam(north_three_scope)
   if (normalizedScope) {
     params.set('north_three_scope', normalizedScope)
+  }
+  if (typeof split_beihai === 'boolean') {
+    params.set('split_beihai', String(split_beihai))
   }
   const url = `${projectPath('daily_report_25_26')}/period-report/export-xlsx?${params.toString()}`
 

@@ -1,0 +1,1631 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>热电联产机组电力现货市场超额溢价机制与“以热定电”多维临界点实证研究</title>
+  <style>
+    :root {
+      --navy: #142c47;
+      --navy-mid: #234970;
+      --navy-soft: #eff4f9;
+      --navy-border: #c5d5e6;
+      --terra: #9a3412;
+      --terra-soft: #fff6f1;
+      --terra-border: #f3c8b2;
+      --emerald: #047857;
+      --emerald-soft: #ecfdf5;
+      --emerald-border: #a7f3d0;
+      --amber: #b45309;
+      --amber-soft: #fffbeb;
+      --amber-border: #fcd34d;
+      --crimson: #b91c1c;
+      --crimson-soft: #fef2f2;
+      --slate: #1e293b;
+      --muted: #475569;
+      --light: #64748b;
+      --rule: #cbd5e1;
+      --rule-soft: #e2e8f0;
+      --desk: #e5e9f0;
+      --serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif;
+      --sans: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+      --mono: "Cascadia Mono", "Consolas", "Courier New", monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    @page {
+      size: A4 portrait;
+      margin: 12mm 12mm 13mm 12mm;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--desk);
+      color: var(--slate);
+      font-family: var(--sans);
+      font-size: 8.8pt;
+      line-height: 1.56;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    /* 吸顶工具栏（打印隐藏） */
+    .screen-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 99;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px 20px;
+      background: var(--navy);
+      color: #f8fafc;
+      box-shadow: 0 3px 12px rgba(15, 23, 42, 0.25);
+    }
+    .toolbar-left {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .toolbar-brand {
+      font-family: var(--serif);
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+    .toolbar-sub {
+      font-size: 11px;
+      color: #cbd5e1;
+    }
+    .toolbar-nav {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .nav-pill {
+      text-decoration: none;
+      color: #e2e8f0;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .nav-pill:hover {
+      background: rgba(255, 255, 255, 0.2);
+      color: #fff;
+    }
+    .print-btn {
+      appearance: none;
+      margin-left: 4px;
+      background: var(--terra);
+      border: 1px solid #c2410c;
+      color: #fff;
+      border-radius: 5px;
+      padding: 5px 12px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .print-btn:hover { background: #7c2d12; }
+
+    /* A4 纸张容器 */
+    .a4-sheet {
+      width: 210mm;
+      min-height: 297mm;
+      margin: 14px auto;
+      padding: 13mm 13mm 14mm 13mm;
+      background: #ffffff;
+      box-shadow: 0 4px 18px rgba(15, 23, 42, 0.12);
+      position: relative;
+    }
+    .a4-sheet.flow-sheet {
+      min-height: auto;
+    }
+
+    /* 封面页眉 / 学术论文抬头 */
+    .journal-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-top: 2.5px solid var(--navy);
+      border-bottom: 1px solid var(--navy);
+      padding: 4px 0;
+      margin-bottom: 14px;
+      font-size: 7.8pt;
+      color: var(--navy);
+      font-weight: 600;
+      letter-spacing: 0.4px;
+    }
+    .paper-title {
+      font-family: var(--serif);
+      font-size: 18pt;
+      line-height: 1.32;
+      color: var(--navy);
+      text-align: center;
+      margin: 10px 0 6px 0;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+    .paper-subtitle {
+      font-family: var(--serif);
+      font-size: 10.6pt;
+      color: var(--muted);
+      text-align: center;
+      margin: 0 0 12px 0;
+      font-weight: 500;
+    }
+    .paper-meta {
+      text-align: center;
+      font-size: 8.2pt;
+      color: var(--muted);
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--rule);
+    }
+    .paper-meta strong { color: var(--slate); }
+
+    /* 摘要框 */
+    .abstract-box {
+      background: var(--navy-soft);
+      border: 1px solid var(--navy-border);
+      border-left: 3.5px solid var(--navy);
+      padding: 9px 12px;
+      margin-bottom: 12px;
+      font-size: 8.3pt;
+      line-height: 1.58;
+      text-align: justify;
+    }
+    .abstract-box .ab-label {
+      font-family: var(--serif);
+      font-weight: 700;
+      color: var(--navy);
+      font-size: 8.8pt;
+    }
+    .keywords {
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px dashed var(--navy-border);
+      font-size: 8pt;
+      color: var(--muted);
+    }
+    .keywords strong { color: var(--navy); }
+
+    /* KPI 概览卡片 */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin: 10px 0 13px 0;
+    }
+    .kpi-card {
+      border: 1px solid var(--rule);
+      border-top: 2.5px solid var(--navy);
+      padding: 7px 9px;
+      background: #fafcff;
+    }
+    .kpi-card.emerald { border-top-color: var(--emerald); background: #f6fdf9; }
+    .kpi-card.terra { border-top-color: var(--terra); background: #fffaf7; }
+    .kpi-card.amber { border-top-color: var(--amber); background: #fffdf5; }
+    .kpi-label {
+      font-size: 7.4pt;
+      color: var(--light);
+      margin-bottom: 2px;
+    }
+    .kpi-val {
+      font-family: var(--mono);
+      font-size: 12.2pt;
+      font-weight: 700;
+      color: var(--navy);
+      line-height: 1.25;
+    }
+    .kpi-card.emerald .kpi-val { color: var(--emerald); }
+    .kpi-card.terra .kpi-val { color: var(--terra); }
+    .kpi-card.amber .kpi-val { color: var(--amber); }
+    .kpi-sub {
+      font-size: 7.1pt;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* 章节标题 */
+    h2.sec-title {
+      font-family: var(--serif);
+      font-size: 11.8pt;
+      color: var(--navy);
+      margin: 14px 0 6px 0;
+      padding: 3px 0 3px 8px;
+      border-left: 3.5px solid var(--navy);
+      border-bottom: 1px solid var(--rule-soft);
+      font-weight: 700;
+    }
+    h3.sub-title {
+      font-family: var(--sans);
+      font-size: 9.4pt;
+      color: var(--navy-mid);
+      margin: 10px 0 4px 0;
+      font-weight: 700;
+    }
+    p {
+      margin: 0 0 6px 0;
+      text-align: justify;
+    }
+    .lead-in { font-weight: 700; color: var(--navy); }
+
+    /* 公式框 */
+    .eq-box {
+      margin: 8px 0 10px 0;
+      padding: 8px 12px;
+      background: #f8fafc;
+      border: 1px solid var(--rule);
+      border-radius: 3px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-family: var(--serif);
+      font-size: 9.1pt;
+    }
+    .eq-main {
+      flex: 1;
+      text-align: center;
+      color: #0f172a;
+      line-height: 1.7;
+    }
+    .eq-num {
+      font-family: var(--mono);
+      font-size: 8pt;
+      color: var(--light);
+      white-space: nowrap;
+    }
+
+    /* 提示 / 诊断框 */
+    .callout {
+      margin: 8px 0 10px 0;
+      padding: 7px 10px;
+      border: 1px solid var(--rule);
+      border-left: 3px solid var(--amber);
+      background: var(--amber-soft);
+      font-size: 8.1pt;
+      line-height: 1.5;
+    }
+    .callout.info {
+      border-left-color: var(--emerald);
+      background: var(--emerald-soft);
+      border-color: var(--emerald-border);
+    }
+    .callout.warn {
+      border-left-color: var(--crimson);
+      background: var(--crimson-soft);
+      border-color: #fecaca;
+    }
+    .callout strong { color: var(--slate); }
+
+    /* 学术三线表 */
+    table.acad-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 6px 0 10px 0;
+      font-size: 7.5pt;
+      line-height: 1.38;
+    }
+    table.acad-table thead { display: table-header-group; }
+    table.acad-table th {
+      background: #f1f5f9;
+      color: var(--navy);
+      font-weight: 700;
+      border-top: 1.5px solid var(--navy);
+      border-bottom: 1px solid var(--navy);
+      padding: 4px 4px;
+      text-align: left;
+      vertical-align: middle;
+    }
+    table.acad-table td {
+      padding: 3.3px 4px;
+      border-bottom: 0.6px solid var(--rule-soft);
+      vertical-align: middle;
+    }
+    table.acad-table tbody tr:last-child td {
+      border-bottom: 1.5px solid var(--navy);
+    }
+    table.acad-table tr.sum-row td {
+      background: #eff4f9;
+      font-weight: 700;
+      border-top: 1px solid var(--navy);
+      border-bottom: 1.5px solid var(--navy);
+    }
+    table.acad-table tr.row-warn td { background: #fef2f2 !important; }
+    table.acad-table tr.row-note td { background: #fffbeb !important; }
+    table.acad-table tr.row-lock td { background: #f8fafc; }
+    table.acad-table th.num, table.acad-table td.num {
+      text-align: right;
+      font-family: var(--mono);
+      font-size: 7.2pt;
+      white-space: nowrap;
+    }
+    table.acad-table th.ctr, table.acad-table td.ctr {
+      text-align: center;
+      white-space: nowrap;
+    }
+    table.acad-table td.pos { color: var(--emerald); font-weight: 600; }
+    table.acad-table td.pos-hi { color: #065f46; font-weight: 700; background: #ecfdf5; }
+    table.acad-table td.neg { color: var(--terra); }
+    table.acad-table td.neg-hi { color: var(--crimson); font-weight: 700; background: #fee2e2; }
+    table.acad-table td.note-col {
+      font-size: 6.7pt;
+      color: var(--muted);
+      max-width: 118px;
+      word-break: break-all;
+    }
+
+    /* 超紧凑 50 天数据附表 */
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 5px 0 8px 0;
+      font-size: 6.55pt;
+      line-height: 1.28;
+    }
+    table.data-table thead { display: table-header-group; }
+    table.data-table th {
+      background: #eef3f8;
+      color: var(--navy);
+      font-weight: 700;
+      border-top: 1.4px solid var(--navy);
+      border-bottom: 1px solid var(--navy);
+      padding: 3px 2.3px;
+      text-align: center;
+      vertical-align: bottom;
+    }
+    table.data-table td {
+      padding: 2.35px 2.3px;
+      border-bottom: 0.45px solid #e2e8f0;
+      white-space: nowrap;
+    }
+    table.data-table td.num {
+      text-align: right;
+      font-family: var(--mono);
+      font-size: 6.35pt;
+    }
+    table.data-table td.ctr {
+      text-align: center;
+      font-family: var(--mono);
+      font-size: 6.35pt;
+    }
+    table.data-table td.pos { color: var(--emerald); }
+    table.data-table td.pos-hi { color: #065f46; font-weight: 700; background: #ecfdf5; }
+    table.data-table td.neg { color: var(--terra); }
+    table.data-table td.neg-hi { color: var(--crimson); font-weight: 700; background: #fee2e2; }
+    table.data-table td.note-col {
+      white-space: normal;
+      font-size: 6pt;
+      color: var(--muted);
+      line-height: 1.2;
+      max-width: 96px;
+    }
+    table.data-table tr.row-warn td { background: #fef2f2; }
+    table.data-table tr.row-note td { background: #fffbeb; }
+    table.data-table tr.row-lock td { background: #f8fafc; }
+    table.data-table tbody tr:last-child td { border-bottom: 1.2px solid var(--navy); }
+    table.data-table tr.sum-row td {
+      background: #e9eff7;
+      font-weight: 700;
+      border-top: 1.1px solid var(--navy);
+      border-bottom: 1.5px solid var(--navy);
+      font-family: var(--mono);
+      font-size: 6.35pt;
+    }
+
+    /* 图表容器 */
+    .fig-card {
+      margin: 8px 0 11px 0;
+      padding: 8px 9px 7px 9px;
+      border: 1px solid var(--rule);
+      background: #fcfdff;
+      page-break-inside: avoid;
+    }
+    .fig-card svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #ffffff;
+      border: 0.5px solid #e2e8f0;
+    }
+    .fig-cap {
+      margin-top: 5px;
+      font-size: 7.5pt;
+      color: var(--muted);
+      line-height: 1.42;
+    }
+    .fig-cap strong { color: var(--navy); }
+
+    /* 双栏布局 */
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 11px;
+      margin: 6px 0 8px 0;
+    }
+    .col-card {
+      border: 1px solid var(--rule);
+      background: #fafcff;
+      padding: 7px 9px;
+      font-size: 8.1pt;
+      line-height: 1.48;
+      page-break-inside: avoid;
+    }
+    .col-card h4 {
+      margin: 0 0 4px 0;
+      font-size: 8.6pt;
+      color: var(--navy);
+      border-bottom: 1px solid var(--rule-soft);
+      padding-bottom: 3px;
+    }
+    .col-card.terra h4 { color: var(--terra); border-bottom-color: var(--terra-border); }
+    .col-card.emerald h4 { color: var(--emerald); border-bottom-color: var(--emerald-border); }
+
+    /* 临界点徽章与列表 */
+    .cp-tag {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-family: var(--mono);
+      font-size: 6.9pt;
+      font-weight: 700;
+      color: #fff;
+      background: var(--navy);
+      margin-right: 3px;
+    }
+    .cp-tag.bh { background: var(--emerald); }
+    .cp-tag.xh { background: var(--terra); }
+    .cp-tag.mkt { background: var(--amber); }
+
+    .running-head {
+      display: flex;
+      justify-content: space-between;
+      border-bottom: 0.7px solid var(--rule);
+      padding-bottom: 3px;
+      margin-bottom: 9px;
+      font-size: 7.3pt;
+      color: var(--light);
+    }
+    .page-foot {
+      margin-top: 12px;
+      padding-top: 4px;
+      border-top: 0.7px solid var(--rule-soft);
+      display: flex;
+      justify-content: space-between;
+      font-size: 7.2pt;
+      color: var(--light);
+    }
+    ul.compact-list {
+      margin: 4px 0 6px 0;
+      padding-left: 16px;
+    }
+    ul.compact-list li {
+      margin-bottom: 3.5px;
+      text-align: justify;
+    }
+
+    @media print {
+      html, body { background: #fff; }
+      .screen-toolbar { display: none !important; }
+      .a4-sheet {
+        width: auto;
+        min-height: auto;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+        page-break-after: always;
+      }
+      .a4-sheet:last-child { page-break-after: auto; }
+      table.acad-table tr, table.data-table tr { page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 屏幕导航工具栏 -->
+  <div class="screen-toolbar">
+    <div class="toolbar-left">
+      <span class="toolbar-brand">Phoenix 凤凰计划 · 专题研究论文</span>
+      <span class="toolbar-sub">A4 印刷版 · 2026-11-01 ~ 2026-12-20 实盘 4,800 时点</span>
+    </div>
+    <nav class="toolbar-nav">
+      <a class="nav-pill" href="#sec-1">摘要</a>
+      <a class="nav-pill" href="#sec-2">口径与分解</a>
+      <a class="nav-pill" href="#sec-3">相关性实证</a>
+      <a class="nav-pill" href="#sec-4">以热定电机理</a>
+      <a class="nav-pill" href="#sec-5">七大临界点</a>
+      <a class="nav-pill" href="#sec-6">运行处方</a>
+      <a class="nav-pill" href="#app-c">附表C</a>
+      <a class="nav-pill" href="#app-a1">附表A-1(北海)</a>
+      <a class="nav-pill" href="#app-a2">附表A-2(香海)</a>
+      <a class="nav-pill" href="#app-b">附表B</a>
+      <button class="print-btn" type="button" onclick="window.print()">🖨️ 打印 / 导出 A4 PDF</button>
+    </nav>
+  </div>
+
+  <!-- ==================== 第 1 页：抬头、摘要、口径与极端样本 ==================== -->
+  <section class="a4-sheet" id="sec-1">
+    <div class="journal-bar">
+      <span>PHOENIX PLAN · 供暖集团数智经营与电力现货研究专刊</span>
+      <span>研究周期：2026年11月1日 — 2026年12月26日｜A4 研究论文</span>
+    </div>
+
+    <h1 class="paper-title">热电联产机组电力现货市场超额溢价机制与<br/>“以热定电”多维临界点实证研究</h1>
+    <div class="paper-subtitle">——基于北海、香海热电厂 2026–2027 供暖期 4,800 时点高频结算数据的计量检验</div>
+    <div class="paper-meta">
+      <strong>数据来源</strong>：Phoenix 平台 PostgreSQL 生产库（<code>spot_electricity_15min_data</code>、<code>daily_basic_data</code>、<code>calc_temperature_data</code>、<code>dispatch_daily_reports</code>）　|　
+      <strong>有效样本</strong>：50 个完整结算日（4,800×15min 点位）＋ 6 日待出账参考
+    </div>
+
+    <div class="abstract-box">
+      <span class="ab-label">摘要：</span>随着辽宁省电力现货市场深入运行，热电联产机组的日内调峰能力与“以热定电”物理边界直接决定其加权平均现货电价相对全省统一结算点实时均价的超额溢价水平。本文基于 <strong>2026年11月1日至12月20日</strong> 北海、香海两家电厂 <strong>50 个完整结算日（4,800 个 15 分钟交易时点）</strong> 的原始日结算账单、生产日报及调度运行数据，首先构建零误差<strong>协方差恒等分解模型</strong>，剥离市场政策结算折算基差与纯日内量价协同溢价；其次采用 Pearson 线性相关、Spearman 秩相关及多元 OLS 回归量化四大维度指标的解释权重；最后重点针对“以热定电”约束，运用 Hansen 门槛回归与分段折线（Hinge）模型精确定位了<strong>七大临界点</strong>。实证表明：① <strong>低电价时段（&lt;200 元/MWh）压出力减发率</strong>是决定现货超额溢价的最强单一实操指标（常规日香海 <em>r</em> = +0.960，稳态 <em>R</em><sup>2</sup> = 80.3%；北海 <em>r</em> = +0.761，<em>R</em><sup>2</sup> = 57.3%）；② <strong>香海低真空供热的最小电出力锁定斜率高达 +5.11 ~ +6.36 MW/千GJ</strong>，是北海常规抽凝（+0.74 MW/千GJ）的 <strong>6.9 ~ 8.6 倍</strong>；③ 北海凭借“3 台热水锅炉等负荷缓冲垫”在全厂总供热 <strong>11,051 ~ 51,849 GJ/日</strong> 形成“倒 U 型黄金深调区间”，直至总供热突破 <strong>55,586 GJ/日</strong>（水炉触顶 26,950 GJ/日）后调峰坍塌；而香海在总供热突破 <strong>19,599 GJ/日</strong>、低真空突破 <strong>5,341 / 7,184 GJ/日</strong> 或日均温跌破 <strong>+2.07℃</strong> 后，超额溢价即出现悬崖式衰减。
+      <div class="keywords"><strong>关键词：</strong>电力现货市场；加权平均电价溢价；以热定电；低真空供热；热水锅炉解耦；Hansen 临界点回归；热电联产</div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card emerald">
+        <div class="kpi-label">北海常规 49 日平均溢价</div>
+        <div class="kpi-val">+16.03 <span style="font-size:7.5pt;">元/MWh</span></div>
+        <div class="kpi-sub">全 50 日含 12-16：+13.44｜纯调峰：+14.44</div>
+      </div>
+      <div class="kpi-card terra">
+        <div class="kpi-label">香海常规 49 日平均溢价</div>
+        <div class="kpi-val">+15.63 <span style="font-size:7.5pt;">元/MWh</span></div>
+        <div class="kpi-sub">全 50 日含 12-16：+12.99｜纯调峰：+14.02</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">最强单因子解释度 (<em>R</em><sup>2</sup>)</div>
+        <div class="kpi-val">80.3% / 57.3%</div>
+        <div class="kpi-sub">低价(&lt;200元)压出力减发率（香海 / 北海）</div>
+      </div>
+      <div class="kpi-card amber">
+        <div class="kpi-label">刚性锁死临界斜率对比</div>
+        <div class="kpi-val">6.9 ×</div>
+        <div class="kpi-sub">香海低真空 5.11 vs 北海抽凝 0.74 MW/千GJ</div>
+      </div>
+    </div>
+
+    <h2 class="sec-title" id="sec-2">一、研究背景、系统数据口径与数学分解模型</h2>
+
+    <p><span class="lead-in">1.1 样本范围与系统字段契约：</span>截至 2026年12月26日，系统数据库已完整收录 <strong>2026-11-01 至 2026-12-20</strong> 共 <strong>50 天 × 96 时点 = 4,800 条</strong> 全覆盖结算数据（包括两厂 7 台机组省内实时科目 <code>100600</code> 电量 <code>*_sales</code>、中长期合约电量 <code>*_contract_quantity</code>、账单实时电价 <code>bill_real_time_price</code> 及发改委统一结算点实时/日前电价 <code>real_time_price</code> / <code>day_ahead_price</code>）。<code>2026-12-21 ~ 2026-12-26</code> 6 天仅有省网电价而尚未导入电厂日结算账单，单独列于文末附表 B 供参考。</p>
+
+    <p><span class="lead-in">1.2 每日电价差距的零误差协方差恒等分解：</span>系统现货分析页将电厂每日加权平均现货电价定义为 <em>P</em><sub>VWAP,<em>i</em>,<em>d</em></sub> = ∑<em>Q</em><sub><em>i</em>,<em>d</em>,<em>t</em></sub>·<em>P</em><sub>bill,<em>d</em>,<em>t</em></sub> / ∑<em>Q</em><sub><em>i</em>,<em>d</em>,<em>t</em></sub>，省统一结算点日内实时均价定义为 <em>P̄</em><sub>RT,<em>d</em></sub> = (1/96)·∑<em>P</em><sub>RT,<em>d</em>,<em>t</em></sub>。根据样本协方差代数恒等式，两者之差 Δ<em>P</em><sub><em>i</em>,<em>d</em></sub> 可精确分解为<strong>纯运行调峰溢价</strong>与<strong>结算折算基差</strong>两项之和：</p>
+
+    <div class="eq-box">
+      <div class="eq-main">
+        Δ<em>P</em><sub><em>i</em>,<em>d</em></sub> = <em>P</em><sub>VWAP, bill, <em>i</em>, <em>d</em></sub> − <em>P̄</em><sub>RT, <em>d</em></sub>
+        = <span style="border-bottom:1.5px solid #047857;padding:0 3px;"><em>r</em>(<em>Q</em><sub><em>i</em>,<em>d</em></sub>, <em>P</em><sub>bill,<em>d</em></sub>) · CV(<em>Q</em><sub><em>i</em>,<em>d</em></sub>) · <em>σ</em>(<em>P</em><sub>bill,<em>d</em></sub>)</span><sub>① 纯量价协同溢价 Δ<em>P</em><sub>timing</sub></sub>
+        + <span style="border-bottom:1.5px solid #9a3412;padding:0 3px;">(<em>P̄</em><sub>bill,<em>d</em></sub> − <em>P̄</em><sub>RT,<em>d</em></sub>)</span><sub>② 账单折算基差 Δ<em>P</em><sub>basis</sub></sub>
+      </div>
+      <div class="eq-num">(Eq. 1)</div>
+    </div>
+
+    <p>上式揭示了获取现货超额正溢价的三重乘积法则：<strong>① 调峰方向正确性</strong> <em>r</em>(<em>Q</em>, <em>P</em>)（必须为正）、<strong>② 日内负荷调节深度</strong> CV(<em>Q</em>) = <em>σ<sub>Q</sub></em>/<em>Q̄</em>（必须有足够下探空间）、<strong>③ 市场电价波动幅度</strong> <em>σ<sub>P</sub></em>（外部套利窗口）。三者任一趋近于零，电厂加权均价即贴近省均价。对于纯物理调峰评价，采用同口径 <strong>Δ<em>P</em><sub>pure</sub> = <em>P</em><sub>VWAP, RT</sub> − <em>P̄</em><sub>RT</sub></strong> 可彻底消除账单折算扰动。</p>
+
+    <div class="callout warn">
+      <strong>⚠️ 极端样本识别与防伪相关诊断（建模前提）：</strong><br/>
+      <strong>① 2026-12-16（二级限价统一折算日）：</strong>当日省统一结算点实时均价飙升至 <strong>677.33 元/MWh</strong>（00:15 达上限 1,500.00 元/MWh），电网日结算账单对全天 96 个时点统一乘以约 <strong>0.82264</strong> 的折算系数（账单均价压至 557.34 元/MWh，基差 <strong>−119.99 元/MWh</strong>）。表观总差距骤降至北海 −113.57、香海 −116.07 元/MWh，但同口径纯调峰溢价仍为 <strong>+7.81</strong> 与 <strong>+4.75 元/MWh</strong>！该单日贡献了北海 50 日总价差方差的 <strong>43.54%</strong>。<br/>
+      <strong>② 2026-11-01（香海供暖首日开机杠杆日）：</strong>当日 16:28 香海 #4 机首次并列，仅在晚高峰高价时段上网 29 个点位（全天售电仅 53.86 MWh），导致加权均价高达 469.24 元/MWh（单日溢价 <strong>+200.79 元/MWh</strong>）。极小电量分母会使“中长期合约占比”“热电比”在全 50 日产生 <em>r</em> ≈ +0.72 ~ +0.75 的虚高线性相关，剔除后稳态 48 日回落至 +0.083 / +0.057（无实质线性关联）。
+    </div>
+
+    <div class="fig-card">
+      <svg viewBox="0 0 720 246" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei, sans-serif">
+        <rect x="50" y="20" width="650" height="190" fill="#fafcff" stroke="#cbd5e1" stroke-width="0.8"/>
+        <!-- Horizontal gridlines & ticks -->
+        <line x1="50" y1="195.8" x2="700" y2="195.8" stroke="#e2e8f0" stroke-width="0.7" stroke-dasharray="3,3"/><text x="44" y="198.8" text-anchor="end" font-size="8.2" fill="#475569">-100</text>
+        <line x1="50" y1="167.5" x2="700" y2="167.5" stroke="#e2e8f0" stroke-width="0.7" stroke-dasharray="3,3"/><text x="44" y="170.5" text-anchor="end" font-size="8.2" fill="#475569">-50</text>
+        <line x1="50" y1="139.1" x2="700" y2="139.1" stroke="#334155" stroke-width="1.0"/><text x="44" y="142.1" text-anchor="end" font-size="8.2" font-weight="700" fill="#334155">0</text>
+        <line x1="50" y1="110.7" x2="700" y2="110.7" stroke="#e2e8f0" stroke-width="0.7" stroke-dasharray="3,3"/><text x="44" y="113.7" text-anchor="end" font-size="8.2" fill="#475569">+50</text>
+        <line x1="50" y1="82.4" x2="700" y2="82.4" stroke="#e2e8f0" stroke-width="0.7" stroke-dasharray="3,3"/><text x="44" y="85.4" text-anchor="end" font-size="8.2" fill="#475569">+100</text>
+        <line x1="50" y1="54.0" x2="700" y2="54.0" stroke="#e2e8f0" stroke-width="0.7" stroke-dasharray="3,3"/><text x="44" y="57.0" text-anchor="end" font-size="8.2" fill="#475569">+150</text>
+        <line x1="50" y1="25.7" x2="700" y2="25.7" stroke="#e2e8f0" stroke-width="0.7" stroke-dasharray="3,3"/><text x="44" y="28.7" text-anchor="end" font-size="8.2" fill="#475569">+200</text>
+        <!-- Vertical highlight bands -->
+        <rect x="457" y="20" width="35" height="190" fill="#ecfdf5" opacity="0.75"/>
+        <rect x="642" y="20" width="10" height="190" fill="#fee2e2" opacity="0.8"/>
+        <!-- X axis ticks -->
+        <line x1="50.0" y1="210" x2="50.0" y2="214" stroke="#64748b"/><text x="50.0" y="224" text-anchor="middle" font-size="7.8" fill="#475569">11-01</text>
+        <line x1="142.9" y1="210" x2="142.9" y2="214" stroke="#64748b"/><text x="142.9" y="224" text-anchor="middle" font-size="7.8" fill="#475569">11-08</text>
+        <line x1="235.7" y1="210" x2="235.7" y2="214" stroke="#64748b"/><text x="235.7" y="224" text-anchor="middle" font-size="7.8" fill="#475569">11-15</text>
+        <line x1="328.6" y1="210" x2="328.6" y2="214" stroke="#64748b"/><text x="328.6" y="224" text-anchor="middle" font-size="7.8" fill="#475569">11-22</text>
+        <line x1="421.4" y1="210" x2="421.4" y2="214" stroke="#64748b"/><text x="421.4" y="224" text-anchor="middle" font-size="7.8" fill="#475569">11-29</text>
+        <line x1="514.3" y1="210" x2="514.3" y2="214" stroke="#64748b"/><text x="514.3" y="224" text-anchor="middle" font-size="7.8" fill="#475569">12-06</text>
+        <line x1="607.1" y1="210" x2="607.1" y2="214" stroke="#64748b"/><text x="607.1" y="224" text-anchor="middle" font-size="7.8" fill="#475569">12-13</text>
+        <line x1="700.0" y1="210" x2="700.0" y2="214" stroke="#64748b"/><text x="700.0" y="224" text-anchor="middle" font-size="7.8" fill="#475569">12-20</text>
+        <!-- Polylines: System gap (dashed) & Pure timing gap (solid) -->
+        <polyline fill="none" stroke="#9a3412" stroke-width="1.0" stroke-dasharray="3,2" opacity="0.6" points="50.0,25.2 63.3,143.5 76.5,132.9 89.8,137.1 103.1,130.2 116.3,118.6 129.6,120.7 142.9,139.2 156.1,139.9 169.4,139.0 182.7,126.7 195.9,108.3 209.2,138.7 222.4,139.0 235.7,122.9 249.0,138.8 262.2,137.5 275.5,124.0 288.8,134.6 302.0,120.8 315.3,135.2 328.6,132.8 341.8,135.8 355.1,154.3 368.4,131.6 381.6,139.2 394.9,111.4 408.2,144.3 421.4,138.5 434.7,138.5 448.0,138.7 461.2,98.1 474.5,103.8 487.8,95.3 501.0,137.6 514.3,150.6 527.6,145.2 540.8,124.6 554.1,135.7 567.3,138.6 580.6,139.5 593.9,139.1 607.1,133.8 620.4,138.6 633.7,133.2 646.9,204.9 660.2,137.7 673.5,135.0 686.7,140.1 700.0,137.5"/>
+        <polyline fill="none" stroke="#047857" stroke-width="1.0" stroke-dasharray="3,2" opacity="0.6" points="50.0,140.2 63.3,136.2 76.5,137.1 89.8,139.4 103.1,137.3 116.3,132.0 129.6,107.0 142.9,139.0 156.1,135.0 169.4,144.8 182.7,135.4 195.9,138.4 209.2,134.2 222.4,142.1 235.7,121.0 249.0,138.3 262.2,138.5 275.5,122.6 288.8,136.4 302.0,113.8 315.3,135.9 328.6,134.0 341.8,123.9 355.1,130.9 368.4,119.6 381.6,137.7 394.9,116.5 408.2,107.7 421.4,133.3 434.7,136.1 448.0,96.3 461.2,111.5 474.5,96.1 487.8,113.2 501.0,141.7 514.3,134.5 527.6,117.9 540.8,137.2 554.1,136.5 567.3,141.7 580.6,139.0 593.9,136.5 607.1,115.7 620.4,129.0 633.7,135.8 646.9,203.5 660.2,134.5 673.5,135.1 686.7,137.4 700.0,136.7"/>
+        <polyline fill="none" stroke="#c2410c" stroke-width="1.45" points="50.0,25.5 63.3,143.7 76.5,133.4 89.8,137.7 103.1,130.8 116.3,119.0 129.6,120.7 142.9,139.1 156.1,140.2 169.4,139.1 182.7,128.2 195.9,108.7 209.2,138.7 222.4,139.1 235.7,123.4 249.0,139.2 262.2,137.6 275.5,125.0 288.8,135.6 302.0,122.2 315.3,135.3 328.6,133.1 341.8,137.3 355.1,155.2 368.4,133.4 381.6,139.3 394.9,112.4 408.2,145.0 421.4,138.9 434.7,139.2 448.0,139.3 461.2,98.4 474.5,104.8 487.8,96.7 501.0,137.9 514.3,154.8 527.6,147.3 540.8,128.4 554.1,138.7 567.3,139.8 580.6,139.5 593.9,139.5 607.1,134.2 620.4,139.2 633.7,133.6 646.9,136.4 660.2,138.8 673.5,135.6 686.7,140.3 700.0,138.5"/>
+        <polyline fill="none" stroke="#047857" stroke-width="1.55" points="50.0,140.4 63.3,136.3 76.5,137.5 89.8,140.0 103.1,137.8 116.3,132.5 129.6,106.9 142.9,138.9 156.1,135.3 169.4,144.9 182.7,136.8 195.9,138.7 209.2,134.2 222.4,142.2 235.7,121.6 249.0,138.6 262.2,138.6 275.5,123.6 288.8,137.4 302.0,115.3 315.3,135.9 328.6,134.3 341.8,125.2 355.1,132.1 368.4,121.5 381.6,137.8 394.9,117.6 408.2,108.6 421.4,133.7 434.7,136.7 448.0,96.6 461.2,111.8 474.5,97.1 487.8,114.5 501.0,142.1 514.3,139.2 527.6,120.3 540.8,141.3 554.1,139.5 567.3,143.0 580.6,139.1 593.9,136.9 607.1,116.2 620.4,129.5 633.7,136.1 646.9,134.7 660.2,135.5 673.5,135.7 686.7,137.6 700.0,137.9"/>
+        <!-- Key annotations -->
+        <circle cx="50.0" cy="25.2" r="3.2" fill="#9a3412"/><text x="58" y="31" font-size="7.2" fill="#9a3412" font-weight="700">11-01 香海并网 +200.79</text>
+        <circle cx="474.5" cy="96.1" r="3.0" fill="#047857"/><circle cx="487.8" cy="95.3" r="3.0" fill="#c2410c"/>
+        <text x="474" y="79" text-anchor="middle" font-size="7.2" fill="#065f46" font-weight="700">12-01~04 负电价套利峰</text>
+        <text x="474" y="88" text-anchor="middle" font-size="6.8" fill="#475569">北海+75.8 / 香海+77.3</text>
+        <circle cx="646.9" cy="203.5" r="3.0" fill="#b91c1c"/>
+        <circle cx="646.9" cy="134.7" r="2.7" fill="#047857" stroke="#fff" stroke-width="0.8"/>
+        <line x1="646.9" y1="138" x2="646.9" y2="200" stroke="#b91c1c" stroke-width="0.8" stroke-dasharray="2,2"/>
+        <text x="638" y="198" text-anchor="end" font-size="7.1" fill="#b91c1c" font-weight="700">12-16 账单×0.82264折算</text>
+        <text x="638" y="206.5" text-anchor="end" font-size="6.6" fill="#7f1d1d">表观−113.6/−116.1｜纯调峰+7.8/+4.8</text>
+        <text x="355" y="166" text-anchor="middle" font-size="6.6" fill="#9a3412">11-24 #2机上午解列 −26.7</text>
+        <!-- Axis title & Legend -->
+        <text x="14" y="118" transform="rotate(-90 14 118)" text-anchor="middle" font-size="8" fill="#334155">电价差距（元/MWh）</text>
+        <g transform="translate(185, 238)" font-size="7.4" fill="#334155">
+          <line x1="0" y1="-3" x2="16" y2="-3" stroke="#047857" stroke-width="1.6"/><text x="20" y="0">北海纯调峰溢价 ΔP_pure</text>
+          <line x1="125" y1="-3" x2="141" y2="-3" stroke="#c2410c" stroke-width="1.5"/><text x="145" y="0">香海纯调峰溢价 ΔP_pure</text>
+          <line x1="252" y1="-3" x2="268" y2="-3" stroke="#64748b" stroke-width="1.0" stroke-dasharray="3,2"/><text x="272" y="0">虚线：系统账单总价差 ΔP_sys</text>
+        </g>
+      </svg>
+      <div class="fig-cap"><strong>图 1：2026-11-01 ~ 2026-12-20 北海与香海热电厂每日纯调峰溢价及系统账单总价差走势。</strong>实线剔除了账单实时价与发改委统一结算点实时价之间的基差，虚线为系统页面展示口径。可见除 2026-12-16 触发二级限价折算导致虚实线大幅分离外，其余 49 天两口径高度重合。</div>
+    </div>
+
+    <div class="page-foot">
+      <span>Phoenix 凤凰计划 · 供暖期电力现货与“以热定电”研究</span>
+      <span>第 1 页 · 摘要、数据口径与数学分解</span>
+    </div>
+  </section>
+
+  <!-- ==================== 第 2 页：多维度相关性实证与市场分层 ==================== -->
+  <section class="a4-sheet" id="sec-3">
+    <div class="running-head">
+      <span>热电联产机组电力现货市场超额溢价机制与“以热定电”多维临界点实证研究</span>
+      <span>第 2 页 · 相关性实证评估</span>
+    </div>
+
+    <h2 class="sec-title">二、多维指标相关性全景计量评估</h2>
+    <p>为避免单一异常日干扰结论，本节同步报告<strong>全样本 50 天</strong>、<strong>常规 49 天（剔除 12-16 限价折算日）</strong>与<strong>稳态 48 天（剔除 11-01 首日开机与 12-16）</strong>下的 Pearson 线性相关系数 <em>r</em> 与 Spearman 秩相关系数 <em>ρ</em>。结果表明，影响每日现货电价差距的核心指标呈清晰的“三层金字塔”结构：</p>
+
+    <table class="acad-table">
+      <thead>
+        <tr>
+          <th style="width:16%;">驱动层级</th>
+          <th style="width:27%;">指标名称（口径说明）</th>
+          <th class="ctr" style="width:12%;">北海 49 日<br/><em>r</em> (<em>ρ</em>)</th>
+          <th class="ctr" style="width:11%;">北海 50 日<br/><em>r</em> (<em>ρ</em>)</th>
+          <th class="ctr" style="width:12%;">香海 48 日<br/><em>r</em> (<em>ρ</em>)</th>
+          <th class="ctr" style="width:11%;">香海 50 日<br/><em>r</em> (<em>ρ</em>)</th>
+          <th style="width:11%;">主要作用</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td rowspan="6"><strong>一、日内调峰<br/>执行层</strong><br/><span style="color:#64748b;font-size:6.8pt;">(直接决定项)</span></td>
+          <td>协方差三因子乘积 <em>r</em>·CV·<em>σ<sub>P</sub></em></td>
+          <td class="num pos-hi">+0.997 (+0.962)</td>
+          <td class="num pos">+0.781 (+0.922)</td>
+          <td class="num pos-hi">+0.998 (+0.983)</td>
+          <td class="num pos">+0.895 (+0.948)</td>
+          <td class="ctr">理论恒等</td>
+        </tr>
+        <tr>
+          <td><strong>低价(&lt;200元)压出力减发率</strong></td>
+          <td class="num pos-hi">+0.761 (+0.781)</td>
+          <td class="num pos">+0.618 (+0.781)</td>
+          <td class="num pos-hi">+0.896 (+0.859)</td>
+          <td class="num pos-hi">+0.868 (+0.859)</td>
+          <td class="ctr"><strong>实操冠军</strong></td>
+        </tr>
+        <tr>
+          <td>负电价(&lt;0元)压出力减发率</td>
+          <td class="num pos-hi">+0.755 (+0.801)</td>
+          <td class="num pos">+0.620 (+0.802)</td>
+          <td class="num pos-hi">+0.855 (+0.838)</td>
+          <td class="num pos-hi">+0.846 (+0.842)</td>
+          <td class="ctr">低谷避险</td>
+        </tr>
+        <tr>
+          <td>出力-实时电价波形相关 <em>r<sub>Q,RT</sub></em></td>
+          <td class="num pos-hi">+0.759 (+0.866)</td>
+          <td class="num pos">+0.592 (+0.850)</td>
+          <td class="num pos-hi">+0.873 (+0.962)</td>
+          <td class="num pos">+0.547 (+0.910)</td>
+          <td class="ctr">方向校验</td>
+        </tr>
+        <tr>
+          <td>出力-日前电价波形相关 <em>r<sub>Q,DA</sub></em></td>
+          <td class="num pos">+0.575 (+0.718)</td>
+          <td class="num pos">+0.431 (+0.701)</td>
+          <td class="num pos">+0.716 (+0.840)</td>
+          <td class="num pos">+0.523 (+0.826)</td>
+          <td class="ctr">日前排班</td>
+        </tr>
+        <tr>
+          <td>日内出力变异系数 CV<sub><em>Q</em></sub></td>
+          <td class="num pos-hi">+0.746 (+0.651)</td>
+          <td class="num pos">+0.581 (+0.636)</td>
+          <td class="num pos">+0.517 (+0.514)</td>
+          <td class="num pos-hi">+0.769 (+0.563)</td>
+          <td class="ctr">调峰深度</td>
+        </tr>
+        <tr>
+          <td rowspan="5"><strong>二、结算机制<br/>与市场行情</strong><br/><span style="color:#64748b;font-size:6.8pt;">(外部窗口项)</span></td>
+          <td>账单均价−省实时均价 (基差)</td>
+          <td class="num">+0.085 (+0.389)</td>
+          <td class="num pos">+0.660 (+0.425)</td>
+          <td class="num">−0.048 (+0.195)</td>
+          <td class="num pos">+0.467 (+0.210)</td>
+          <td class="ctr">限价折算</td>
+        </tr>
+        <tr>
+          <td><strong>实时电价四分位距 IQR<sub>RT</sub></strong></td>
+          <td class="num pos">+0.494 (+0.491)</td>
+          <td class="num">+0.286 (+0.461)</td>
+          <td class="num pos">+0.438 (+0.294)</td>
+          <td class="num">+0.108 (+0.246)</td>
+          <td class="ctr">裂口空间</td>
+        </tr>
+        <tr>
+          <td>实时负电价时点数 <em>N</em><sub>neg</sub></td>
+          <td class="num">+0.298 (+0.413)</td>
+          <td class="num">+0.325 (+0.442)</td>
+          <td class="num">+0.232 (+0.353)</td>
+          <td class="num">+0.163 (+0.374)</td>
+          <td class="ctr">激活信号</td>
+        </tr>
+        <tr>
+          <td>省实时日均价 <em>P̄</em><sub>RT</sub></td>
+          <td class="num neg">−0.295 (−0.395)</td>
+          <td class="num neg">−0.456 (−0.431)</td>
+          <td class="num neg">−0.244 (−0.367)</td>
+          <td class="num neg">−0.270 (−0.379)</td>
+          <td class="ctr">低价放大</td>
+        </tr>
+        <tr>
+          <td>日前-实时电价相关度 <em>r</em><sub>DA,RT</sub></td>
+          <td class="num">+0.281 (+0.270)</td>
+          <td class="num">+0.324 (+0.299)</td>
+          <td class="num">+0.212 (+0.173)</td>
+          <td class="num">+0.205 (+0.186)</td>
+          <td class="ctr">预测准度</td>
+        </tr>
+        <tr>
+          <td rowspan="5"><strong>三、热电耦合<br/>与生产运行</strong><br/><span style="color:#64748b;font-size:6.8pt;">(物理边界项)</span></td>
+          <td><strong>联产热电比 (供热量/发电量)</strong></td>
+          <td class="num pos">+0.497 (+0.490)</td>
+          <td class="num pos">+0.491 (+0.519)</td>
+          <td class="num">+0.057 (+0.222)</td>
+          <td class="num">+0.669* (+0.300)</td>
+          <td class="ctr">压电保热</td>
+        </tr>
+        <tr>
+          <td>机组日内启停台数</td>
+          <td class="num pos">+0.525 (+0.503)</td>
+          <td class="num pos">+0.437 (+0.503)</td>
+          <td class="num neg">−0.170 (−0.139)</td>
+          <td class="num">+0.051 (−0.054)</td>
+          <td class="ctr">择时分化</td>
+        </tr>
+        <tr>
+          <td>运行汽轮机台数</td>
+          <td class="num">−0.133 (−0.025)</td>
+          <td class="num">−0.225 (−0.072)</td>
+          <td class="num">−0.257 (−0.099)</td>
+          <td class="num neg">−0.408 (−0.195)</td>
+          <td class="ctr">全开锁死</td>
+        </tr>
+        <tr>
+          <td>香海低真空供热量 <em>H</em><sub>LV</sub></td>
+          <td class="ctr">—</td>
+          <td class="ctr">—</td>
+          <td class="num">−0.197 (−0.172)</td>
+          <td class="num neg">−0.395 (−0.257)</td>
+          <td class="ctr">刚性约束</td>
+        </tr>
+        <tr>
+          <td>北海水炉供热占比</td>
+          <td class="num">−0.240 (−0.210)</td>
+          <td class="num">−0.159 (−0.194)</td>
+          <td class="ctr">—</td>
+          <td class="ctr">—</td>
+          <td class="ctr">严寒同步</td>
+        </tr>
+        <tr>
+          <td rowspan="2"><strong>四、气象与<br/>中长期合约</strong></td>
+          <td>日平均气温 <em>T</em><sub>aver</sub> (℃)</td>
+          <td class="num">−0.016 (−0.124)</td>
+          <td class="num">+0.107 (−0.072)</td>
+          <td class="num">+0.251 (+0.236)</td>
+          <td class="num pos">+0.358 (+0.304)</td>
+          <td class="ctr">香海敏感</td>
+        </tr>
+        <tr>
+          <td>中长期合约电量占比</td>
+          <td class="num">−0.150 (+0.002)</td>
+          <td class="num">−0.003 (+0.061)</td>
+          <td class="num">+0.083 (+0.144)</td>
+          <td class="num">+0.693* (+0.240)</td>
+          <td class="ctr">无实质关联</td>
+        </tr>
+      </tbody>
+    </table>
+    <p style="font-size:7.1pt;color:#64748b;margin-top:-5px;">注：标 * 数值受 2026-11-01 香海首日开机极小电量分母（53.86 MWh）放大所致；OLS 多元解释度检验显示，仅用 [<em>r<sub>Q,RT</sub></em>, CV<sub><em>Q</em></sub>, <em>σ</em><sub>RT</sub>] 三个线性变量即可解释 48 稳态日总价差方差的 <strong>80.5%（北海）</strong> 与 <strong>81.9%（香海）</strong>；加入折算基差后全 50 日解释度达 <strong>90.5% / 87.6%</strong>。</p>
+
+    <h3 class="sub-title">2.1 外部市场行情分层检验：为何“负电价越多、越能跑赢省均价”？</h3>
+    <p>将 48 个稳态日按全省实时负电价时点数（每点 15 分钟）分成四档，两厂的超额溢价呈显著阶跃式跃升：</p>
+
+    <table class="acad-table">
+      <thead>
+        <tr>
+          <th style="width:20%;">实时负电价时点数分档</th>
+          <th class="ctr" style="width:8%;">天数</th>
+          <th class="num" style="width:12%;">省实时均价<br/>(元/MWh)</th>
+          <th class="num" style="width:12%;">电价 IQR<br/>(元/MWh)</th>
+          <th class="num" style="width:12%;">北海平均价差<br/>(元/MWh)</th>
+          <th class="num" style="width:11%;">北海波形<br/><em>r<sub>Q,RT</sub></em></th>
+          <th class="num" style="width:13%;">香海平均价差<br/>(元/MWh)</th>
+          <th class="num" style="width:12%;">香海波形<br/><em>r<sub>Q,RT</sub></em></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>无负电价（0 点）</td><td class="ctr">6</td><td class="num">423.46</td><td class="num">118.86</td><td class="num">+11.33</td><td class="num">+0.18</td><td class="num">+6.00</td><td class="num">+0.16</td></tr>
+        <tr><td>浅度负电价（1 ~ 25 点）</td><td class="ctr">18</td><td class="num">316.54</td><td class="num">178.09</td><td class="num">+4.75</td><td class="num">+0.09</td><td class="num">+3.33</td><td class="num">+0.05</td></tr>
+        <tr class="row-note"><td><strong>中度深 V 波动（26 ~ 50 点）</strong></td><td class="ctr"><strong>9</strong></td><td class="num">160.58</td><td class="num"><strong>410.93</strong></td><td class="num pos-hi">+30.63</td><td class="num pos">+0.55</td><td class="num pos-hi">+18.88</td><td class="num pos">+0.30</td></tr>
+        <tr class="row-note"><td><strong>重度负电价（&gt; 50 点）</strong></td><td class="ctr"><strong>15</strong></td><td class="num">11.67</td><td class="num">220.61</td><td class="num pos-hi">+23.88</td><td class="num pos">+0.45</td><td class="num pos-hi">+19.94</td><td class="num pos">+0.31</td></tr>
+      </tbody>
+    </table>
+
+    <p>可见 <strong>26 点（6.5 小时）</strong>是外部市场的“调峰激活阈值”。当负电价仅零星出现（1~25 点）时，全天价差平坦，两厂调峰收益微薄（+3.33 ~ +4.75 元/MWh）；一旦风光大发驱动负电价超过 26 点、IQR 扩张至 220~411 元/MWh，主动压低谷负荷可带来 <strong>5 ~ 6 倍</strong>的超额正溢价。</p>
+
+    <h3 class="sub-title">2.2 两厂运行行为分化：为何北海几乎不输大盘，而香海偶现大额负溢价？</h3>
+    <p>稳态 48 日内，北海与香海每日电价差距的相关系数仅为 <strong><em>r</em> = +0.465</strong>（<em>ρ</em> = +0.347），分水岭在于<strong>非稳态日机组并解列时机与“以热定电”灵活性</strong>：</p>
+    <div class="two-col">
+      <div class="col-card emerald">
+        <h4>北海热电厂：择时顶峰启停 + 压电保热</h4>
+        <p>北海日内启停台数与溢价呈显著<strong>正相关（<em>r</em> = +0.525）</strong>。在 <code>11-07</code>（#2机高价段运行25点，+56.68）、<code>11-28</code>（#1/#3择时切换，+55.32）、<code>12-01</code>（#2机顶峰41点，+75.53）及 <code>12-07</code>（#2机运行57点，+37.46），均精准匹配高价窗口。除 12-16 限价折算日外，50 天内最差单日仅 −10.06 元/MWh。</p>
+      </div>
+      <div class="col-card terra">
+        <h4>香海热电厂：供热/检修驱动的逆价差启停</h4>
+        <p>香海日内启停与溢价呈弱<strong>负相关（<em>r</em> = −0.170）</strong>，3 台机过渡期平均溢价仅 <strong>+3.20 元/MWh</strong>。典型亏损日：<code>11-24</code> <strong>09:50 #2机解列</strong>（凌晨负电价开 4 机、白天高价剩 3 机，<em>r</em> = −0.49，<strong>−26.72 元/MWh</strong>）；<code>12-06</code> 19:46 #1机并列叠加波动（<em>r</em> = −0.34，<strong>−20.26 元/MWh</strong>）。</p>
+      </div>
+    </div>
+
+    <div class="page-foot">
+      <span>Phoenix 凤凰计划 · 供暖期电力现货与“以热定电”研究</span>
+      <span>第 2 页 · 相关性实证评估与运行分化</span>
+    </div>
+  </section>
+
+  <!-- ==================== 第 3 页：“以热定电”物理可行域与单机解剖 ==================== -->
+  <section class="a4-sheet" id="sec-4">
+    <div class="running-head">
+      <span>热电联产机组电力现货市场超额溢价机制与“以热定电”多维临界点实证研究</span>
+      <span>第 3 页 · “以热定电”物理可行域与单机解剖</span>
+    </div>
+
+    <h2 class="sec-title">三、“以热定电”物理可行域、单机角色与耦合斜率解剖</h2>
+    <p>热电联产机组区别于纯凝火电的核心约束在于其“电—热耦合运行可行域”：供热量越高，抽汽或低真空乏汽所需的最小主蒸汽流量越大，迫使最小上网电功率底荷 <em>P</em><sub>min</sub> 不断抬升，直接吞噬低谷压出力空间。本节基于 4,800 个 15 分钟点位（换算功率 <strong>MW = 15min 电量 × 4</strong>），从<strong>机组硬件角色</strong>与<strong>实测耦合斜率</strong>两个层面拆解两厂物理差异。</p>
+
+    <h3 class="sub-title">3.1 汽轮机运行台数阶梯效应（48 个稳态日分组均值）</h3>
+    <table class="acad-table">
+      <thead>
+        <tr>
+          <th style="width:16%;">电厂及运行台数</th>
+          <th class="ctr" style="width:7%;">天数</th>
+          <th class="num" style="width:10%;">日均温<br/>(℃)</th>
+          <th class="num" style="width:12%;">日售电量<br/>(MWh)</th>
+          <th class="num" style="width:13%;">核心供热量*<br/>(GJ/日)</th>
+          <th class="num" style="width:11%;">日均 <em>P</em><sub>min</sub><br/>(MW)</th>
+          <th class="num" style="width:10%;">调峰深度<br/>CV<sub><em>Q</em></sub></th>
+          <th class="num" style="width:10%;">波形相关<br/><em>r<sub>Q,RT</sub></em></th>
+          <th class="num" style="width:11%;">平均价差<br/>(元/MWh)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>北海 · 1 台汽机</td><td class="ctr">15</td><td class="num">+9.55</td><td class="num">286.3</td><td class="num">12,120</td><td class="num">8.5</td><td class="num">0.229</td><td class="num">+0.26</td><td class="num pos-hi">+19.24</td></tr>
+        <tr><td>北海 · 2 台汽机</td><td class="ctr">20</td><td class="num">+5.30</td><td class="num">489.1</td><td class="num">20,104</td><td class="num">14.2</td><td class="num">0.204</td><td class="num pos">+0.40</td><td class="num pos-hi">+18.29</td></tr>
+        <tr class="row-lock"><td><strong>北海 · 3 台全开</strong></td><td class="ctr"><strong>13</strong></td><td class="num"><strong>−4.09</strong></td><td class="num">781.8</td><td class="num"><strong>31,124</strong></td><td class="num"><strong>26.4</strong></td><td class="num neg"><strong>0.137</strong></td><td class="num">+0.18</td><td class="num"><strong>+10.23</strong></td></tr>
+        <tr><td>香海 · 2 台汽机</td><td class="ctr">26</td><td class="num">+8.45</td><td class="num">557.1</td><td class="num">17,608 (LV 4,279)</td><td class="num">14.1</td><td class="num">0.219</td><td class="num">+0.24</td><td class="num pos-hi">+17.51</td></tr>
+        <tr><td>香海 · 3 台过渡</td><td class="ctr">7</td><td class="num">+2.19</td><td class="num">675.1</td><td class="num">27,175 (LV 6,023)</td><td class="num">16.3</td><td class="num">0.331</td><td class="num">+0.09</td><td class="num neg">+3.20</td></tr>
+        <tr class="row-lock"><td><strong>香海 · 4 台全开</strong></td><td class="ctr"><strong>15</strong></td><td class="num"><strong>−2.60</strong></td><td class="num">1,159.7</td><td class="num"><strong>30,323 (LV 8,043)</strong></td><td class="num"><strong>38.7</strong></td><td class="num neg"><strong>0.111</strong></td><td class="num">+0.16</td><td class="num neg-hi"><strong>+5.81</strong></td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:7.1pt;color:#64748b;margin-top:-5px;">*核心供热量：北海列示联产车间供热量（不含水炉），香海列示全厂总供热量及括号内低真空供热量（LV）。两厂全开后调峰深度 CV<sub><em>Q</em></sub> 均发生腰斩（北海 −40%、香海 −49%），香海平均溢价更是跌至双机期的 <strong>1/3</strong>。</p>
+
+    <h3 class="sub-title">3.2 电热最小出力耦合斜率 <em>c<sub>m</sub></em> = ∂<em>P</em><sub>min</sub>/∂<em>H</em>（32 个低价激励日实证）</h3>
+    <p>为测量真实的物理下限约束（排除高电价日主动顶峰抬高 <em>P</em><sub>min</sub> 的干扰），筛选全天 <code>&lt;200 元/MWh</code> 时点数 ≥ 16 点（≥4 小时存在强烈压出力激励）的 <strong>32 个样本日</strong>，对最小上网电功率 <em>P</em><sub>min</sub> 与供热量 <em>H</em> 进行 OLS 回归，结果揭示出两厂本质性的工艺代差：</p>
+
+    <div class="eq-box" style="flex-direction:column;gap:4px;font-size:8.4pt;align-items:stretch;">
+      <div><span class="cp-tag bh">北海联产抽凝</span> <em>P</em><sub>min</sub> = −0.84 + <strong>0.739</strong> × (<em>H</em><sub>cogen</sub> / 1000) MW　|　<em>r</em> = +0.808, <em>p</em> = 2.23×10<sup>−8</sup>　（<em>P</em><sub>max</sub> 斜率 +1.199 MW/千GJ）</div>
+      <div><span class="cp-tag xh">香海全厂总热</span> <em>P</em><sub>min</sub> = −13.97 + <strong>1.369</strong> × (<em>H</em><sub>total</sub> / 1000) MW　|　<em>r</em> = +0.707, <em>p</em> = 6.02×10<sup>−6</sup>　（底荷抬升为北海的 <strong>1.85 倍</strong>）</div>
+      <div><span class="cp-tag" style="background:#b91c1c;">香海低真空 LV</span> <em>P</em><sub>min</sub> = −10.89 + <strong>5.114</strong> × (<em>H</em><sub>LV</sub> / 1000) MW　|　<em>r</em> = +0.747, <em>p</em> = 8.87×10<sup>−7</sup>　（<strong>&gt;4,710 GJ 后斜率达 +6.36 MW/千GJ</strong>）</div>
+    </div>
+
+    <p><strong>核心物理发现：</strong>香海低真空供热每新增 <strong>1,000 GJ/日</strong>，全厂电出力硬底荷被迫刚性抬升 <strong>5.11 ~ 6.36 MW</strong>，锁定强度高达北海抽凝供热（0.74 MW/千GJ）的 <strong>6.9 ~ 8.6 倍</strong>！调度运行表 <code>dispatch_daily_reports</code> 进一步证实：进入高负荷期后，香海一期与三期低真空循环水泵流量均被锁定在 <strong>3,488 ~ 3,489 t/h</strong> 附近；此时乏汽潜热与进汽量呈准背压定比耦合，强行压电出力将直接造成热网供水温度失稳。</p>
+
+    <div class="fig-card">
+      <svg viewBox="0 0 720 232" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei, sans-serif">
+        <!-- Left Panel: BeiHai -->
+        <text x="184" y="13" text-anchor="middle" font-size="8.6" font-weight="700" fill="#142c47">(a) 北海联产供热量 vs 功率包络 (49 稳态日)</text>
+        <rect x="42" y="22" width="284" height="173" fill="#fafcff" stroke="#cbd5e1" stroke-width="0.8"/>
+        <!-- Y ticks left -->
+        <line x1="42" y1="148.9" x2="326" y2="148.9" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="38" y="151.9" text-anchor="end" font-size="7.4" fill="#475569">20</text>
+        <line x1="42" y1="102.7" x2="326" y2="102.7" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="38" y="105.7" text-anchor="end" font-size="7.4" fill="#475569">40</text>
+        <line x1="42" y1="56.6" x2="326" y2="56.6" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="38" y="59.6" text-anchor="end" font-size="7.4" fill="#475569">60</text>
+        <text x="38" y="198" text-anchor="end" font-size="7.4" fill="#475569">0</text>
+        <!-- X ticks left: 7000..39500 -->
+        <text x="68" y="206" text-anchor="middle" font-size="7.2" fill="#475569">10k</text>
+        <text x="155" y="206" text-anchor="middle" font-size="7.2" fill="#475569">20k</text>
+        <text x="243" y="206" text-anchor="middle" font-size="7.2" fill="#475569">30k</text>
+        <text x="321" y="206" text-anchor="middle" font-size="7.2" fill="#475569">39k</text>
+        <!-- Threshold line 22367 -->
+        <line x1="176.3" y1="22" x2="176.3" y2="195" stroke="#b91c1c" stroke-width="1.0" stroke-dasharray="4,2"/>
+        <text x="179" y="33" font-size="6.8" fill="#b91c1c" font-weight="700">临界点③ 22,367 GJ</text>
+        <text x="179" y="42" font-size="6.3" fill="#7f1d1d">底荷 10.8 → 23.4 MW</text>
+        <!-- OLS line -->
+        <line x1="50.7" y1="183.3" x2="312.9" y2="132.1" stroke="#047857" stroke-width="1.3" stroke-dasharray="3,2"/>
+        <text x="255" y="160" font-size="6.5" fill="#047857" font-weight="700">斜率 +0.74 MW/千GJ</text>
+        <!-- Data points BH -->
+        <circle cx="65.6" cy="165.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="61.1" cy="164.7" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="57.9" cy="168.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="53.9" cy="170.1" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="50.2" cy="174.0" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="88.3" cy="122.7" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="119.9" cy="147.1" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="117.7" cy="135.1" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="59.0" cy="162.0" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="57.1" cy="176.2" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="52.6" cy="178.1" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="55.0" cy="172.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="66.5" cy="161.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="140.1" cy="122.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="133.5" cy="119.7" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="140.6" cy="130.7" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="145.1" cy="145.2" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="136.1" cy="137.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="139.7" cy="138.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="145.0" cy="133.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="143.5" cy="137.4" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="144.6" cy="131.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="162.0" cy="137.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="228.9" cy="132.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="223.4" cy="135.4" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="154.7" cy="136.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="131.0" cy="125.1" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="123.7" cy="144.4" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="136.4" cy="113.7" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="131.9" cy="107.2" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="155.1" cy="123.2" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="229.3" cy="120.0" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="169.1" cy="110.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="183.5" cy="83.0" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="229.2" cy="135.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="222.8" cy="120.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="236.9" cy="125.7" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="231.1" cy="129.4" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="234.9" cy="126.7" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="233.2" cy="95.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="278.7" cy="54.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="304.5" cy="54.1" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="315.0" cy="67.7" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="315.1" cy="62.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="260.3" cy="56.4" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="224.1" cy="96.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="225.8" cy="125.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="229.5" cy="122.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="234.8" cy="109.7" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/>
+        <circle cx="65.6" cy="173.3" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="61.1" cy="171.3" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="57.9" cy="173.2" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="53.9" cy="177.8" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="50.2" cy="191.9" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="88.3" cy="187.9" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="119.9" cy="156.1" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="117.7" cy="170.9" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="59.0" cy="182.3" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="57.1" cy="184.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="52.6" cy="182.4" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="55.0" cy="183.5" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="66.5" cy="179.0" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="140.1" cy="176.4" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="133.5" cy="144.7" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="140.6" cy="145.9" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="145.1" cy="171.6" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="136.1" cy="168.9" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="139.7" cy="171.0" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="145.0" cy="142.2" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="143.5" cy="166.3" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="144.6" cy="164.2" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="162.0" cy="170.8" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="228.9" cy="172.6" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="223.4" cy="160.6" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="154.7" cy="172.3" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="131.0" cy="169.9" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="123.7" cy="162.6" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="136.4" cy="157.4" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="131.9" cy="178.3" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="155.1" cy="165.9" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="229.3" cy="164.8" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="169.1" cy="162.8" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="183.5" cy="140.0" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="229.2" cy="148.3" r="2.7" fill="#047857" fill-opacity="0.82"/><circle cx="222.8" cy="149.5" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="236.9" cy="137.6" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="231.1" cy="136.8" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="234.9" cy="141.1" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="233.2" cy="139.6" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="278.7" cy="144.8" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="304.5" cy="140.2" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="315.0" cy="132.3" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="315.1" cy="123.4" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="260.3" cy="113.8" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="224.1" cy="129.2" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="225.8" cy="141.7" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="229.5" cy="131.1" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="234.8" cy="132.1" r="2.7" fill="#b91c1c" fill-opacity="0.82"/>
+
+        <!-- Right Panel: XiangHai LV -->
+        <text x="551" y="13" text-anchor="middle" font-size="8.6" font-weight="700" fill="#9a3412">(b) 香海低真空供热量 vs 功率包络 (49 稳态日)</text>
+        <rect x="406" y="22" width="290" height="173" fill="#fafcff" stroke="#cbd5e1" stroke-width="0.8"/>
+        <line x1="406" y1="148.9" x2="696" y2="148.9" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="402" y="151.9" text-anchor="end" font-size="7.4" fill="#475569">20</text>
+        <line x1="406" y1="102.7" x2="696" y2="102.7" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="402" y="105.7" text-anchor="end" font-size="7.4" fill="#475569">40</text>
+        <line x1="406" y1="56.6" x2="696" y2="56.6" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="402" y="59.6" text-anchor="end" font-size="7.4" fill="#475569">60</text>
+        <text x="402" y="198" text-anchor="end" font-size="7.4" fill="#475569">0</text>
+        <!-- X ticks right: 1500..9800 -->
+        <text x="423" y="206" text-anchor="middle" font-size="7.2" fill="#475569">2k</text>
+        <text x="493" y="206" text-anchor="middle" font-size="7.2" fill="#475569">4k</text>
+        <text x="563" y="206" text-anchor="middle" font-size="7.2" fill="#475569">6k</text>
+        <text x="633" y="206" text-anchor="middle" font-size="7.2" fill="#475569">8k</text>
+        <text x="685" y="206" text-anchor="middle" font-size="7.2" fill="#475569">9.5k</text>
+        <!-- Threshold lines 5341 & 7184 -->
+        <line x1="540.2" y1="22" x2="540.2" y2="195" stroke="#d97706" stroke-width="1.0" stroke-dasharray="3,2"/>
+        <text x="537" y="32" text-anchor="end" font-size="6.4" fill="#b45309" font-weight="700">LV=5,341 GJ</text>
+        <line x1="604.6" y1="22" x2="604.6" y2="195" stroke="#b91c1c" stroke-width="1.1" stroke-dasharray="4,2"/>
+        <text x="608" y="32" font-size="6.4" fill="#b91c1c" font-weight="700">LV=7,184 GJ</text>
+        <text x="608" y="40" font-size="6.0" fill="#7f1d1d">4机满开锁死区</text>
+        <!-- OLS line -->
+        <line x1="423.5" y1="194.5" x2="685.5" y2="108.0" stroke="#b91c1c" stroke-width="1.35" stroke-dasharray="3,2"/>
+        <text x="560" y="182" font-size="6.5" fill="#b91c1c" font-weight="700">陡峭斜率 +5.11 MW/千GJ (6.9×)</text>
+        <!-- Data points XH -->
+        <circle cx="426.1" cy="158.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="488.8" cy="121.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="468.7" cy="143.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="455.9" cy="114.6" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="482.7" cy="114.6" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="501.0" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="540.7" cy="114.6" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="536.6" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="544.6" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="510.7" cy="114.6" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="486.7" cy="121.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="460.7" cy="114.6" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="483.9" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="481.7" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="497.3" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="500.4" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="537.9" cy="121.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="561.5" cy="70.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="580.2" cy="70.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="566.2" cy="56.2" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="587.3" cy="56.2" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="552.6" cy="48.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="548.3" cy="92.7" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="544.5" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="530.6" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="512.1" cy="121.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="522.6" cy="151.2" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="511.3" cy="151.2" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="518.2" cy="158.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="505.4" cy="158.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="513.2" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="527.6" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="539.7" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="533.3" cy="107.3" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="574.5" cy="100.0" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="601.1" cy="63.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="644.4" cy="70.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="651.3" cy="70.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="676.4" cy="63.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="650.6" cy="56.2" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="679.4" cy="26.9" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="662.1" cy="34.2" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="681.7" cy="63.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="672.9" cy="41.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="661.8" cy="41.5" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="619.6" cy="48.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="639.8" cy="78.1" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="608.1" cy="70.8" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/><circle cx="627.1" cy="78.1" r="2.1" fill="none" stroke="#64748b" stroke-width="0.9" opacity="0.65"/>
+        <circle cx="426.1" cy="180.4" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="488.8" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="468.7" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="455.9" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="482.7" cy="158.5" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="501.0" cy="158.5" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="540.7" cy="129.2" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="536.6" cy="136.5" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="544.6" cy="129.2" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="510.7" cy="165.8" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="486.7" cy="165.8" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="460.7" cy="136.5" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="483.9" cy="129.2" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="481.7" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="497.3" cy="129.2" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="500.4" cy="151.2" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="537.9" cy="180.4" r="2.7" fill="#d97706" fill-opacity="0.82"/><circle cx="561.5" cy="165.8" r="2.7" fill="#d97706" fill-opacity="0.82"/><circle cx="580.2" cy="143.8" r="2.7" fill="#d97706" fill-opacity="0.82"/><circle cx="566.2" cy="85.4" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="587.3" cy="129.2" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="552.6" cy="121.9" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="548.3" cy="158.5" r="2.7" fill="#d97706" fill-opacity="0.82"/><circle cx="544.5" cy="151.2" r="2.7" fill="#d97706" fill-opacity="0.82"/><circle cx="530.6" cy="136.5" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="512.1" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="522.6" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="511.3" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="518.2" cy="180.4" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="505.4" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="513.2" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="527.6" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="539.7" cy="173.1" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="533.3" cy="165.8" r="2.7" fill="#1d4ed8" fill-opacity="0.82"/><circle cx="574.5" cy="187.7" r="2.7" fill="#d97706" fill-opacity="0.82"/><circle cx="601.1" cy="151.2" r="2.7" fill="#d97706" fill-opacity="0.82"/><circle cx="644.4" cy="151.2" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="651.3" cy="100.0" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="676.4" cy="100.0" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="650.6" cy="92.7" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="679.4" cy="92.7" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="662.1" cy="114.6" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="681.7" cy="114.6" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="672.9" cy="92.7" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="661.8" cy="78.1" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="619.6" cy="78.1" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="639.8" cy="114.6" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="608.1" cy="100.0" r="2.7" fill="#b91c1c" fill-opacity="0.82"/><circle cx="627.1" cy="114.6" r="2.7" fill="#b91c1c" fill-opacity="0.82"/>
+        <!-- Common Y label & legend -->
+        <text x="14" y="108" transform="rotate(-90 14 108)" text-anchor="middle" font-size="7.6" fill="#334155">上网电功率 (MW)</text>
+        <text x="380" y="108" transform="rotate(-90 380 108)" text-anchor="middle" font-size="7.6" fill="#334155">上网电功率 (MW)</text>
+        <g transform="translate(88, 223)" font-size="7.1" fill="#334155">
+          <circle cx="0" cy="-2.5" r="2.8" fill="#1d4ed8"/><text x="6" y="0">低台数 (BH 1机 / XH 2机)</text>
+          <circle cx="116" cy="-2.5" r="2.8" fill="#047857"/><text x="122" y="0">BH 2机</text>
+          <circle cx="164" cy="-2.5" r="2.8" fill="#d97706"/><text x="170" y="0">XH 3机</text>
+          <circle cx="212" cy="-2.5" r="2.8" fill="#b91c1c"/><text x="218" y="0">全开 (BH 3机 / XH 4机)</text>
+          <circle cx="326" cy="-2.5" r="2.2" fill="none" stroke="#64748b" stroke-width="1"/><text x="332" y="0">空心圆：当日最大电功率 P_max</text>
+        </g>
+      </svg>
+      <div class="fig-cap"><strong>图 2：两厂“以热定电”电功率上下边界可行域实测包络图。</strong>实心点为日最小上网电功率 <em>P</em><sub>min</sub>，空心圆为日最大功率 <em>P</em><sub>max</sub>；虚线为 32 个低价激励日最小功率 OLS 回归线。北海在 22,367 GJ 处因 #3 大机并入发生明显阶跃；香海低真空一旦突破 7,184 GJ，全部样本均落入 4 机全开红点锁死区（<em>P</em><sub>min</sub> 均值达 39.72 MW）。</div>
+    </div>
+
+    <h3 class="sub-title">3.3 北海“热水锅炉三阶等负荷缓冲垫”独有解耦机制</h3>
+    <p>与香海纯抽凝+低真空不同，北海配备了 3 台纯供热热水锅炉（合计峰值 <strong>26,950 GJ/日</strong>）。按水炉投运台数分组揭示了极精妙的缓冲机制：<strong>1 台水炉</strong>（16 天，均供 9,398 GJ，全厂 15.5k~37.8k GJ）与 <strong>2 台水炉</strong>（16 天，均供 16,652 GJ，全厂 20.4k~45.2k GJ）期间，水炉承担了全厂新增热负荷的 <strong>46.8%</strong>（Hinge 斜率 +0.4677），将联产车间日均供热死死稳在 <strong>16,034 ~ 16,996 GJ/日</strong>、运行汽机稳在 <strong>1.56 台</strong>，完美隔离了寒潮对机组底荷的冲击！直至全厂总供热突破 <strong>55,586 GJ/日</strong>（<strong>3 台水炉触及满载硬顶</strong>），水炉分担斜率断崖跌至 <strong>5.1%</strong>，新增热负荷几乎 100% 压回汽轮机，调峰弹性瞬间坍塌。</p>
+
+    <div class="fig-card">
+      <svg viewBox="0 0 720 226" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei, sans-serif">
+        <rect x="55" y="18" width="640" height="178" fill="#fafcff" stroke="#cbd5e1" stroke-width="0.8"/>
+        <!-- Y ticks: 0..42000 -> y=198..20 -->
+        <line x1="55" y1="155.6" x2="695" y2="155.6" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="49" y="158.6" text-anchor="end" font-size="7.4" fill="#475569">10k</text>
+        <line x1="55" y1="113.2" x2="695" y2="113.2" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="49" y="116.2" text-anchor="end" font-size="7.4" fill="#475569">20k</text>
+        <line x1="55" y1="70.9" x2="695" y2="70.9" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="49" y="73.9" text-anchor="end" font-size="7.4" fill="#475569">30k</text>
+        <line x1="55" y1="28.5" x2="695" y2="28.5" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="49" y="31.5" text-anchor="end" font-size="7.4" fill="#475569">40k</text>
+        <text x="49" y="199" text-anchor="end" font-size="7.4" fill="#475569">0</text>
+        <!-- X ticks: 14000..67000 -->
+        <text x="127" y="207" text-anchor="middle" font-size="7.4" fill="#475569">20k</text>
+        <text x="248" y="207" text-anchor="middle" font-size="7.4" fill="#475569">30k</text>
+        <text x="369" y="207" text-anchor="middle" font-size="7.4" fill="#475569">40k</text>
+        <text x="490" y="207" text-anchor="middle" font-size="7.4" fill="#475569">50k</text>
+        <text x="610" y="207" text-anchor="middle" font-size="7.4" fill="#475569">60k</text>
+        <!-- Saturation shading -->
+        <rect x="557.2" y="18" width="137.8" height="178" fill="#fee2e2" opacity="0.45"/>
+        <line x1="55" y1="83.8" x2="695" y2="83.8" stroke="#9a3412" stroke-width="0.9" stroke-dasharray="4,2"/>
+        <text x="64" y="79" font-size="6.8" fill="#9a3412" font-weight="700">3台水炉出力天花板：26,950 GJ/日</text>
+        <line x1="512.0" y1="18" x2="512.0" y2="196" stroke="#d97706" stroke-width="0.9" stroke-dasharray="3,2"/>
+        <text x="508" y="31" text-anchor="end" font-size="6.6" fill="#b45309" font-weight="700">溢价坍塌点 51,849 GJ</text>
+        <line x1="557.2" y1="18" x2="557.2" y2="196" stroke="#b91c1c" stroke-width="1.1" stroke-dasharray="4,2"/>
+        <text x="561" y="31" font-size="6.7" fill="#b91c1c" font-weight="700">饱和拐点 55,586 GJ</text>
+        <text x="561" y="40" font-size="6.2" fill="#7f1d1d">斜率 0.468 → 0.051</text>
+        <!-- Hinge line -->
+        <polyline fill="none" stroke="#b91c1c" stroke-width="1.7" points="73.1,167.9 557.2,88.1 670.8,86.2"/>
+        <!-- Cogen dots -->
+        <circle cx="74.5" cy="159.1" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="79.7" cy="156.9" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="73.6" cy="159.1" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="93.8" cy="160.6" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="132.4" cy="162.5" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="176.4" cy="164.4" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="301.0" cy="145.9" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="356.7" cy="130.6" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="331.6" cy="131.6" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="225.7" cy="160.1" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="204.7" cy="161.0" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="170.8" cy="163.2" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="113.6" cy="162.0" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="114.2" cy="156.4" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="225.1" cy="120.7" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="208.0" cy="123.9" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="264.0" cy="120.5" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="338.3" cy="118.3" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="319.1" cy="122.7" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="330.9" cy="120.9" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="333.2" cy="118.4" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="272.6" cy="119.1" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="223.6" cy="118.6" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="258.1" cy="110.2" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="342.6" cy="77.7" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="326.0" cy="80.4" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="252.6" cy="113.7" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="315.7" cy="125.2" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="266.2" cy="128.7" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="211.2" cy="122.6" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="205.9" cy="124.7" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="277.0" cy="113.5" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="432.0" cy="77.5" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="355.4" cy="106.7" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="392.9" cy="99.7" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="525.0" cy="77.5" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="499.1" cy="80.6" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="562.2" cy="73.8" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="557.2" cy="76.6" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="559.2" cy="74.8" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="555.7" cy="75.6" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="616.2" cy="53.5" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="640.1" cy="41.0" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="670.4" cy="35.9" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="669.3" cy="35.9" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="572.4" cy="62.5" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="543.3" cy="80.0" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="545.3" cy="79.2" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="550.2" cy="77.4" r="2.3" fill="#16324f" fill-opacity="0.65"/><circle cx="556.2" cy="74.8" r="2.3" fill="#16324f" fill-opacity="0.65"/>
+        <!-- Water boiler dots -->
+        <circle cx="74.5" cy="170.7" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="79.7" cy="171.1" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="73.6" cy="171.1" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="93.8" cy="162.4" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="132.4" cy="147.0" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="176.4" cy="129.7" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="301.0" cy="104.4" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="356.7" cy="100.2" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="331.6" cy="108.0" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="225.7" cy="116.6" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="204.7" cy="123.1" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="170.8" cy="132.9" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="113.6" cy="154.1" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="114.2" cy="159.5" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="225.1" cy="156.2" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="208.0" cy="159.0" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="264.0" cy="142.8" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="338.3" cy="118.9" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="319.1" cy="121.3" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="330.9" cy="118.9" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="333.2" cy="120.7" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="272.6" cy="141.2" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="223.6" cy="158.9" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="258.1" cy="155.3" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="342.6" cy="158.1" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="326.0" cy="161.2" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="252.6" cy="153.7" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="315.7" cy="120.0" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="266.2" cy="133.8" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="211.2" cy="159.3" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="205.9" cy="159.0" r="2.9" fill="#10b981" fill-opacity="0.88"/><circle cx="277.0" cy="145.2" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="432.0" cy="126.9" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="355.4" cy="124.5" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="392.9" cy="118.4" r="2.9" fill="#0284c7" fill-opacity="0.88"/><circle cx="525.0" cy="94.2" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="499.1" cy="100.2" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="562.2" cy="84.8" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="557.2" cy="83.8" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="559.2" cy="84.9" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="555.7" cy="85.4" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="616.2" cy="86.2" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="640.1" cy="90.3" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="670.4" cy="84.8" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="669.3" cy="85.2" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="572.4" cy="92.6" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="543.3" cy="85.3" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="545.3" cy="85.4" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="550.2" cy="85.5" r="2.9" fill="#9a3412" fill-opacity="0.88"/><circle cx="556.2" cy="85.9" r="2.9" fill="#9a3412" fill-opacity="0.88"/>
+        <text x="15" y="108" transform="rotate(-90 15 108)" text-anchor="middle" font-size="7.7" fill="#334155">分车间供热量 (GJ/日)</text>
+        <g transform="translate(132, 220)" font-size="7.2" fill="#334155">
+          <circle cx="0" cy="-2.5" r="3" fill="#10b981"/><text x="6" y="0">水炉(1台运行)</text>
+          <circle cx="76" cy="-2.5" r="3" fill="#0284c7"/><text x="82" y="0">水炉(2台运行)</text>
+          <circle cx="152" cy="-2.5" r="3" fill="#9a3412"/><text x="158" y="0">水炉(3台运行)</text>
+          <circle cx="228" cy="-2.5" r="2.4" fill="#16324f"/><text x="234" y="0">联产车间供热量</text>
+          <line x1="316" y1="-2.5" x2="334" y2="-2.5" stroke="#b91c1c" stroke-width="1.6"/><text x="339" y="0">水炉分段折线拟合 (R²=0.797)</text>
+        </g>
+      </svg>
+      <div class="fig-cap"><strong>图 3：北海热电厂“水炉三阶等负荷缓冲垫”机理实证。</strong>横轴为全厂总供热量（联产+水炉），红线为 Hansen 分段折线拟合。55,586 GJ/日之前水炉斜率高达 +0.4677；突破饱和点后斜率骤降至 +0.0507，联产车间供热量直线拉升至 38,252 GJ/日。</div>
+    </div>
+
+    <div class="page-foot">
+      <span>Phoenix 凤凰计划 · 供暖期电力现货与“以热定电”研究</span>
+      <span>第 3 页 · 物理可行域、耦合斜率与水炉缓冲垫</span>
+    </div>
+  </section>
+
+  <!-- ==================== 第 4 页：七大临界点精算与运行处方 ==================== -->
+  <section class="a4-sheet" id="sec-5">
+    <div class="running-head">
+      <span>热电联产机组电力现货市场超额溢价机制与“以热定电”多维临界点实证研究</span>
+      <span>第 4 页 · 七大临界点与运行处方</span>
+    </div>
+
+    <h2 class="sec-title">四、“以热定电”七大临界点（Hansen 门槛回归精算）</h2>
+    <p>基于 49 个稳态日（2026-11-02 ~ 12-20）与 32 个低价激励日，本文通过残差平方和（RSS）网格搜索最小化与 Welch <em>t</em> 检验识别出 <strong>7 个统计高度显著（绝大多数 <em>p</em> &lt; 0.005）的物理与经济状态跃迁临界点</strong>：</p>
+
+    <table class="acad-table">
+      <thead>
+        <tr>
+          <th class="ctr" style="width:6%;">编号</th>
+          <th style="width:14%;">归属与维度</th>
+          <th style="width:17%;">阈值指标</th>
+          <th class="ctr" style="width:15%;">实测临界点</th>
+          <th style="width:36%;">跃迁前后对比（均值与经济/物理效应）</th>
+          <th class="ctr" style="width:12%;">显著性 <em>p</em></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="ctr"><span class="cp-tag">①</span></td>
+          <td>主城区全厂<br/>气温临界</td>
+          <td>日均气温 <em>T</em><sub>aver</sub></td>
+          <td class="ctr"><strong>+1.33℃</strong><br/><span style="color:#64748b;font-size:6.5pt;">(XH +2.07℃ / −1.39℃)</span></td>
+          <td>≤1.33℃ 时北海汽机 <strong>1.53→2.82 台</strong>（<em>P</em><sub>min</sub> 11.0→24.5 MW），香海 <strong>2.25→3.82 台</strong>；香海在 <strong>≤+2.07℃</strong> 纯溢价由 +16.75 跌穿零线至 <strong>−1.02 元/MWh</strong>；≤−1.39℃ 时 CV<sub><em>Q</em></sub> 降至 0.11。</td>
+          <td class="ctr">2.4×10<sup>−12</sup><br/>(1.3×10<sup>−14</sup>)</td>
+        </tr>
+        <tr>
+          <td class="ctr"><span class="cp-tag bh">②</span></td>
+          <td>北海联产<br/>黄金带下界</td>
+          <td>联产供热 <em>H</em><sub>cogen</sub></td>
+          <td class="ctr"><strong>11,051 GJ/日</strong><br/><span style="color:#64748b;font-size:6.5pt;">(激励日 16,765 GJ)</span></td>
+          <td>初暖期（&lt;11,051 GJ，<em>T</em> &gt; +9.7℃）单机压基荷平发，溢价仅 <strong>+1.80 元/MWh</strong>；跨过后进入黄金深调带，溢价升至 <strong>+18.11 元/MWh</strong>（激励日 <strong>+23.20</strong>）。</td>
+          <td class="ctr">2.4×10<sup>−4</sup></td>
+        </tr>
+        <tr>
+          <td class="ctr"><span class="cp-tag bh">③</span></td>
+          <td>北海联产<br/>底荷阶跃</td>
+          <td>联产供热 <em>H</em><sub>cogen</sub></td>
+          <td class="ctr"><strong>22,367 GJ/日</strong></td>
+          <td>突破后 #1+#2 小机供热饱和，常态并入 #3 大机（单机底荷 9.7~13.6 MW），全厂 <em>P</em><sub>min</sub> 从 <strong>10.77 MW 翻倍跳升至 23.40 MW</strong>（Step <em>R</em><sup>2</sup> = 0.557）。</td>
+          <td class="ctr">1.2×10<sup>−8</sup></td>
+        </tr>
+        <tr>
+          <td class="ctr"><span class="cp-tag bh">④</span></td>
+          <td>北海全厂<br/>水炉饱和点</td>
+          <td>全厂总供热 <em>H</em><sub>total</sub></td>
+          <td class="ctr"><strong>51,849 GJ/日</strong><br/><span style="color:#64748b;font-size:6.5pt;">(饱和拐点 55,586 GJ)</span></td>
+          <td>3 台水炉触及 <strong>26,950 GJ/日</strong> 硬顶，边际分担率 <strong>46.8%→5.1%</strong>；CV<sub><em>Q</em></sub> 从 0.22 跌至 0.13，纯溢价从 <strong>+18.41 骤降 69% 至 +5.71 元/MWh</strong>。</td>
+          <td class="ctr">0.0137<br/>(2.6×10<sup>−14</sup>)</td>
+        </tr>
+        <tr>
+          <td class="ctr"><span class="cp-tag xh">⑤</span></td>
+          <td>香海全厂<br/>套利悬崖</td>
+          <td>全厂总供热 <em>H</em><sub>total</sub></td>
+          <td class="ctr"><strong>19,599 GJ/日</strong><br/><span style="color:#64748b;font-size:6.5pt;">(锁死 21.97k / 31.48k)</span></td>
+          <td>激励日突破 19,599 GJ 后纯溢价从 <strong>+37.39 暴跌 90% 至 +3.62 元/MWh</strong>；过 21,971 GJ 底荷 14.8→32.7 MW；过 31,479 GJ 后 CV<sub><em>Q</em></sub> 锁死 <strong>0.09</strong>。</td>
+          <td class="ctr">0.0038<br/>(2.9×10<sup>−6</sup>)</td>
+        </tr>
+        <tr>
+          <td class="ctr"><span class="cp-tag xh">⑥</span></td>
+          <td>香海低真空<br/>双重锁死</td>
+          <td>低真空供热 <em>H</em><sub>LV</sub></td>
+          <td class="ctr"><strong>5,341 / 7,184 GJ</strong><br/><span style="color:#64748b;font-size:6.5pt;">(折线拐点 4,710 GJ)</span></td>
+          <td>&lt;5,341 GJ 纯溢价 <strong>+18.37</strong>（激励日 <strong>+26.48</strong>）；5,341~7,184 跌至 <strong>+1.73</strong>；&gt;7,184 GJ 双低真空满载 + 100% 四机全开，<em>P</em><sub>min</sub> 跃升至 <strong>39.72 MW</strong>，CV<sub><em>Q</em></sub> 跌至 0.10。</td>
+          <td class="ctr">0.0060<br/>(1.9×10<sup>−8</sup>)</td>
+        </tr>
+        <tr>
+          <td class="ctr"><span class="cp-tag mkt">⑦</span></td>
+          <td>汽量约束 &amp;<br/>市场激活点</td>
+          <td>供汽量 <em>S</em><sub>XH</sub><br/>负电价 <em>N</em><sub>neg</sub></td>
+          <td class="ctr"><strong>2,252 吨/日</strong><br/><strong>26 点 (6.5 h)</strong></td>
+          <td>香海供汽量突破 2,252 吨/日后 CV<sub><em>Q</em></sub> 从 0.25 跌至 <strong>0.10</strong>；省网负电价 ≥26 点时两厂波形相关 <em>r<sub>Q,RT</sub></em> 从 &lt;0.10 跳升至 <strong>0.30 ~ 0.55</strong>。</td>
+          <td class="ctr">9.9×10<sup>−6</sup><br/>(0.003)</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="fig-card">
+      <svg viewBox="0 0 720 226" xmlns="http://www.w3.org/2000/svg" font-family="Microsoft YaHei, sans-serif">
+        <!-- Left Panel: BeiHai inverted-U -->
+        <text x="187" y="13" text-anchor="middle" font-size="8.6" font-weight="700" fill="#047857">(a) 北海：倒 U 型黄金深调带 (总供热 vs 纯调峰溢价)</text>
+        <rect x="46" y="22" width="282" height="173" fill="#fafcff" stroke="#cbd5e1" stroke-width="0.8"/>
+        <rect x="99.2" y="22" width="148.2" height="173" fill="#ecfdf5" opacity="0.6"/>
+        <line x1="46" y1="169.1" x2="328" y2="169.1" stroke="#334155" stroke-width="0.9"/>
+        <text x="41" y="172" text-anchor="end" font-size="7.2" fill="#334155">0</text>
+        <line x1="46" y1="134.5" x2="328" y2="134.5" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="41" y="137.5" text-anchor="end" font-size="7.2" fill="#475569">+20</text>
+        <line x1="46" y1="99.9" x2="328" y2="99.9" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="41" y="102.9" text-anchor="end" font-size="7.2" fill="#475569">+40</text>
+        <line x1="46" y1="65.3" x2="328" y2="65.3" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="41" y="68.3" text-anchor="end" font-size="7.2" fill="#475569">+60</text>
+        <line x1="46" y1="30.7" x2="328" y2="30.7" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="41" y="33.7" text-anchor="end" font-size="7.2" fill="#475569">+80</text>
+        <!-- X ticks -->
+        <text x="77.9" y="206" text-anchor="middle" font-size="7.2" fill="#475569">20k</text>
+        <text x="131.1" y="206" text-anchor="middle" font-size="7.2" fill="#475569">30k</text>
+        <text x="184.3" y="206" text-anchor="middle" font-size="7.2" fill="#475569">40k</text>
+        <text x="237.6" y="206" text-anchor="middle" font-size="7.2" fill="#475569">50k</text>
+        <text x="290.8" y="206" text-anchor="middle" font-size="7.2" fill="#475569">60k</text>
+        <line x1="99.2" y1="22" x2="99.2" y2="195" stroke="#047857" stroke-width="0.9" stroke-dasharray="3,2"/>
+        <line x1="247.4" y1="22" x2="247.4" y2="195" stroke="#b91c1c" stroke-width="1.0" stroke-dasharray="3,2"/>
+        <text x="173" y="33" text-anchor="middle" font-size="6.7" fill="#065f46" font-weight="700">黄金深调带 (激励日均 +27.4)</text>
+        <text x="72" y="33" text-anchor="middle" font-size="6.1" fill="#475569">初暖 +0.5</text>
+        <text x="288" y="33" text-anchor="middle" font-size="6.2" fill="#b91c1c" font-weight="700">饱和区 +6.7</text>
+        <text x="251" y="186" font-size="6.1" fill="#b91c1c">51,849 GJ</text>
+        <!-- BH scatter points -->
+        <circle cx="56.9" cy="160.6" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="54.2" cy="164.1" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="63.1" cy="171.7" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="80.1" cy="165.0" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="99.5" cy="148.9" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="154.4" cy="70.9" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="179.0" cy="168.5" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="167.9" cy="157.4" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="121.2" cy="186.7" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="111.9" cy="161.9" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="97.0" cy="167.8" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="71.8" cy="154.2" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="72.1" cy="178.5" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="120.9" cy="115.7" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="113.4" cy="167.6" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="138.1" cy="167.5" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="170.8" cy="121.8" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="162.4" cy="163.8" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="167.6" cy="96.6" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="168.6" cy="159.4" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="141.9" cy="154.4" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="120.3" cy="126.6" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="135.5" cy="147.6" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="172.7" cy="115.5" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="165.4" cy="165.1" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="133.0" cy="103.6" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="160.9" cy="76.1" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="139.1" cy="152.7" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="114.8" cy="161.9" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="112.5" cy="39.4" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="143.8" cy="85.7" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="212.1" cy="40.8" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="178.4" cy="94.1" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="194.9" cy="178.1" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="253.1" cy="169.4" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="241.7" cy="111.7" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="269.5" cy="175.8" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="267.3" cy="170.2" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="268.2" cy="180.8" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="266.6" cy="168.9" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="293.3" cy="162.4" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="303.8" cy="99.1" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="317.2" cy="139.9" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="316.7" cy="159.9" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="274.0" cy="155.5" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="261.2" cy="158.1" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="262.0" cy="158.8" r="3.1" fill="#047857" fill-opacity="0.86"/><circle cx="264.2" cy="164.3" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="266.9" cy="165.2" r="3.1" fill="#047857" fill-opacity="0.86"/>
+
+        <!-- Right Panel: XiangHai cliff -->
+        <text x="550" y="13" text-anchor="middle" font-size="8.6" font-weight="700" fill="#9a3412">(b) 香海：突破 19,599 GJ 后的悬崖式坍塌</text>
+        <rect x="406" y="22" width="288" height="173" fill="#fafcff" stroke="#cbd5e1" stroke-width="0.8"/>
+        <rect x="406" y="22" width="113.4" height="173" fill="#fff6f1" opacity="0.65"/>
+        <rect x="626.3" y="22" width="67.7" height="173" fill="#fee2e2" opacity="0.45"/>
+        <line x1="406" y1="144.5" x2="694" y2="144.5" stroke="#334155" stroke-width="0.9"/>
+        <text x="401" y="147.5" text-anchor="end" font-size="7.2" fill="#334155">0</text>
+        <line x1="406" y1="173.4" x2="694" y2="173.4" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="401" y="176.4" text-anchor="end" font-size="7.2" fill="#475569">-20</text>
+        <line x1="406" y1="115.7" x2="694" y2="115.7" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="401" y="118.7" text-anchor="end" font-size="7.2" fill="#475569">+20</text>
+        <line x1="406" y1="86.9" x2="694" y2="86.9" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="401" y="89.9" text-anchor="end" font-size="7.2" fill="#475569">+40</text>
+        <line x1="406" y1="58.0" x2="694" y2="58.0" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="401" y="61.0" text-anchor="end" font-size="7.2" fill="#475569">+60</text>
+        <line x1="406" y1="29.2" x2="694" y2="29.2" stroke="#e2e8f0" stroke-width="0.6" stroke-dasharray="2,2"/><text x="401" y="32.2" text-anchor="end" font-size="7.2" fill="#475569">+80</text>
+        <!-- X ticks -->
+        <text x="433" y="206" text-anchor="middle" font-size="7.2" fill="#475569">10k</text>
+        <text x="523" y="206" text-anchor="middle" font-size="7.2" fill="#475569">20k</text>
+        <text x="613" y="206" text-anchor="middle" font-size="7.2" fill="#475569">30k</text>
+        <text x="685" y="206" text-anchor="middle" font-size="7.2" fill="#475569">38k</text>
+        <line x1="519.4" y1="22" x2="519.4" y2="195" stroke="#9a3412" stroke-width="1.1" stroke-dasharray="4,2"/>
+        <line x1="626.3" y1="22" x2="626.3" y2="195" stroke="#b91c1c" stroke-width="0.9" stroke-dasharray="3,2"/>
+        <text x="462" y="33" text-anchor="middle" font-size="6.4" fill="#9a3412" font-weight="700">灵活区 (激励日均 +37.4)</text>
+        <text x="572" y="33" text-anchor="middle" font-size="6.3" fill="#475569">衰减过渡 +4.0</text>
+        <text x="660" y="33" text-anchor="middle" font-size="6.1" fill="#b91c1c" font-weight="700">锁死 +2.0</text>
+        <text x="515" y="187" text-anchor="end" font-size="6.1" fill="#9a3412">19,599 GJ</text>
+        <text x="630" y="187" font-size="6.0" fill="#b91c1c">31,479</text>
+        <!-- XH scatter points -->
+        <circle cx="415.7" cy="156.2" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="447.9" cy="130.1" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="499.7" cy="141.0" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="487.6" cy="123.4" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="528.4" cy="93.4" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="524.9" cy="97.7" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="509.2" cy="144.5" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="500.8" cy="147.2" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="501.6" cy="144.5" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="498.6" cy="116.9" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="501.8" cy="67.2" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="490.1" cy="143.5" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="498.8" cy="144.4" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="504.9" cy="104.7" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="504.2" cy="144.7" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="505.7" cy="140.6" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="584.4" cy="108.6" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="597.7" cy="135.7" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="620.3" cy="101.6" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="553.1" cy="134.8" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="578.9" cy="129.4" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="565.8" cy="139.9" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="619.2" cy="185.4" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="576.6" cy="130.0" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="505.2" cy="145.1" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="518.7" cy="76.7" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="527.1" cy="159.7" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="520.1" cy="144.0" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="525.0" cy="144.7" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="524.3" cy="145.0" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="490.8" cy="41.0" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="499.3" cy="57.4" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="507.8" cy="36.7" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="500.0" cy="141.5" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="523.1" cy="184.5" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="591.7" cy="165.3" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="604.8" cy="117.4" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="667.8" cy="143.4" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="678.4" cy="146.4" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="663.1" cy="145.5" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="649.6" cy="145.6" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="647.2" cy="132.0" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="669.1" cy="144.8" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="661.5" cy="130.4" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="632.3" cy="137.7" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="559.7" cy="143.7" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="583.3" cy="135.7" r="3.1" fill="#9a3412" fill-opacity="0.86"/><circle cx="576.9" cy="147.6" r="2.3" fill="#94a3b8" fill-opacity="0.86"/><circle cx="579.4" cy="143.1" r="3.1" fill="#9a3412" fill-opacity="0.86"/>
+        <text x="14" y="108" transform="rotate(-90 14 108)" text-anchor="middle" font-size="7.5" fill="#334155">纯调峰溢价 ΔP_pure (元/MWh)</text>
+        <g transform="translate(152, 220)" font-size="7.2" fill="#334155">
+          <circle cx="0" cy="-2.5" r="3.1" fill="#047857"/><text x="6" y="0">北海低价激励日 (rt&lt;200 ≥16点)</text>
+          <circle cx="152" cy="-2.5" r="3.1" fill="#9a3412"/><text x="158" y="0">香海低价激励日</text>
+          <circle cx="240" cy="-2.5" r="2.4" fill="#94a3b8"/><text x="246" y="0">常规平价/高价日 (激励较弱)</text>
+        </g>
+      </svg>
+      <div class="fig-cap"><strong>图 4：供热量—纯调峰溢价非线性结构突变对比图（49 个稳态日）。</strong>北海因水炉缓冲呈现典型的“倒 U 型”分布（24k~52k GJ 为黄金带，激励日均溢价 +27.4 元/MWh）；香海则在 19,599 GJ 处发生断崖式下跌（+37.4 → +4.0 → +2.0 元/MWh）。</div>
+    </div>
+
+    <h2 class="sec-title" id="sec-6">五、策略建议与临界点精准运行处方</h2>
+    <ul class="compact-list">
+      <li><strong>处方一（核心考核抓手——盯紧低价时段压出力减发率）：</strong>在供暖期现货指标考核（对标省实时均价×1.05）中，优先监控全天 <code>&lt;200 元/MWh</code>（特别是午间 10:15~15:00 与凌晨）的压负荷减发率，每提升 10 个百分点，预期可分别拉高香海与北海当日加权均价约 <strong>16 ~ 22 元/MWh</strong>。</li>
+      <li><strong>处方二（北海水炉临界前置错峰）：</strong>当预测全厂总供热处于 <strong>4.8 ~ 5.5 万GJ/日</strong>（临近饱和拐点 55,586 GJ）且日前负电价 ≥26 点时，应于午间低谷优先拉满水炉替联产 #3 大机腾出 <strong>8 ~ 10 MW</strong> 下调空间，同时利用热网蓄热在晚高峰适度回压，避免联产过早锁死。</li>
+      <li><strong>处方三（香海严禁非最优时点启停 + 推迟双低真空锁死）：</strong>香海凡总供热处于 <strong>1.96 ~ 2.50 万GJ/日</strong>、低真空 <strong>5,341 ~ 7,184 GJ/日</strong> 临界过渡区时，应严禁“凌晨在网、上午解列”（如 11-24 模式）；计划性开停操作统一安排在<strong>午间负电价前解列、晚高峰 16:00 前并列</strong>，并审慎推迟 #2 机与双低真空硬锁死投运时点。</li>
+      <li><strong>处方四（建立分气温区间动态考核与折算日豁免机制）：</strong>鉴于 <strong>+1.33℃ / +2.07℃</strong> 后热电约束导致物理调峰空间腰斩，建议内部复盘按“深寒全开区 / 黄金深调区”分档对标；对于如 <strong>2026-12-16</strong> 触发电网账单二级限价折算（−119.99 元/MWh）的极端日，应剥离折算基差、同步考核同口径量价匹配溢价 <strong>Δ<em>P</em><sub>pure</sub></strong>。</li>
+    </ul>
+
+    <div class="callout info" style="margin-top:8px;">
+      <strong>后部数据附表说明：</strong>本文后附 4 张完整实盘核查表，供深度复核与二次建模使用——<strong>附表 C</strong>（7 台单机 4,800 时点包络与两厂临界点速查）、<strong>附表 A-1</strong>（北海 50 天全量逐日数据）、<strong>附表 A-2</strong>（香海 50 天全量逐日数据及关键启停记录）、<strong>附表 B</strong>（2026-12-21 ~ 12-26 待出账省网电价最新走势）。
+    </div>
+
+    <div class="page-foot">
+      <span>Phoenix 凤凰计划 · 供暖期电力现货与“以热定电”研究</span>
+      <span>第 4 页 · 七大临界点与运行处方</span>
+    </div>
+  </section>
+
+  <!-- ==================== 附表 C：单机包络与参数速查页 ==================== -->
+  <section class="a4-sheet" id="app-c">
+    <div class="running-head">
+      <span>热电联产机组电力现货市场超额溢价机制与“以热定电”多维临界点实证研究 · 数据附表</span>
+      <span>附表 C · 7 台机组包络与临界点参数总表</span>
+    </div>
+
+    <h2 class="sec-title">附表 C：两厂 7 台汽轮机组 4,800 时点出力包络与调峰角色定位</h2>
+    <p style="font-size:7.8pt;color:#475569;">功率换算口径：<code>MW = 15min 结算电量 (MWh) × 4</code>。全样本窗口为 <code>2026-11-01 ~ 2026-12-20</code>（合计 4,800 个 15 分钟点位）；满天运行定义为单位当日 96 个点位全部 &gt; 0.5 MW。</p>
+
+    <table class="acad-table">
+      <thead>
+        <tr>
+          <th style="width:12%;">机组名称</th>
+          <th class="ctr" style="width:12%;">在线时点数<br/>(在线率)</th>
+          <th class="num" style="width:12%;">最小功率<br/>p1 / min (MW)</th>
+          <th class="num" style="width:9%;">均值<br/>(MW)</th>
+          <th class="num" style="width:12%;">最大功率<br/>p99 / max (MW)</th>
+          <th class="ctr" style="width:9%;">满天运行<br/>天数</th>
+          <th class="num" style="width:9%;">满天日均<br/>CV<sub><em>Q</em></sub></th>
+          <th class="num" style="width:9%;">满天日均<br/><em>r<sub>Q,RT</sub></em></th>
+          <th style="width:16%;">运行角色定位</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>北海 #1 机</strong></td>
+          <td class="ctr">4,255 (88.6%)</td>
+          <td class="num">3.3 / 0.9</td>
+          <td class="num">10.0</td>
+          <td class="num">18.9 / 21.5</td>
+          <td class="ctr">43 天</td>
+          <td class="num">0.190</td>
+          <td class="num pos">+0.202</td>
+          <td>中小型常驻主力机</td>
+        </tr>
+        <tr class="row-note">
+          <td><strong>北海 #2 机</strong></td>
+          <td class="ctr">3,011 (62.7%)</td>
+          <td class="num"><strong>1.5 / 0.5</strong></td>
+          <td class="num">7.0</td>
+          <td class="num">14.6 / 16.1</td>
+          <td class="ctr">27 天</td>
+          <td class="num pos-hi"><strong>0.246</strong></td>
+          <td class="num pos-hi"><strong>+0.226</strong></td>
+          <td><strong>高弹性深度调峰先锋</strong></td>
+        </tr>
+        <tr class="row-lock">
+          <td><strong>北海 #3 机</strong></td>
+          <td class="ctr">2,147 (44.7%)</td>
+          <td class="num neg"><strong>9.7 / 4.1</strong></td>
+          <td class="num">18.2</td>
+          <td class="num">33.0 / 38.0</td>
+          <td class="ctr">22 天</td>
+          <td class="num">0.186</td>
+          <td class="num">+0.137</td>
+          <td>寒潮大负荷供热主力</td>
+        </tr>
+        <tr>
+          <td><strong>香海 #1 机</strong></td>
+          <td class="ctr">2,060 (42.9%)</td>
+          <td class="num">3.2 / 3.2</td>
+          <td class="num">12.0</td>
+          <td class="num">19.0 / 19.0</td>
+          <td class="ctr">18 天</td>
+          <td class="num">0.201</td>
+          <td class="num">+0.098</td>
+          <td>降温次级补位机</td>
+        </tr>
+        <tr class="row-warn">
+          <td><strong>香海 #2 机</strong></td>
+          <td class="ctr">1,471 (30.6%)</td>
+          <td class="num neg"><strong>6.3 / 3.2</strong></td>
+          <td class="num">10.9</td>
+          <td class="num">15.8 / 19.0</td>
+          <td class="ctr">14 天</td>
+          <td class="num neg"><strong>0.148</strong></td>
+          <td class="num neg-hi"><strong>−0.022</strong></td>
+          <td><strong>严寒刚性锁死机</strong></td>
+        </tr>
+        <tr>
+          <td><strong>香海 #3 机</strong></td>
+          <td class="ctr">4,581 (95.4%)</td>
+          <td class="num">3.2 / 3.2</td>
+          <td class="num">10.9</td>
+          <td class="num">19.0 / 22.2</td>
+          <td class="ctr">43 天</td>
+          <td class="num">0.196</td>
+          <td class="num">+0.151</td>
+          <td>常驻均衡基荷/调峰</td>
+        </tr>
+        <tr class="row-note">
+          <td><strong>香海 #4 机</strong></td>
+          <td class="ctr">4,733 (98.6%)</td>
+          <td class="num">3.2 / 3.2</td>
+          <td class="num">13.0</td>
+          <td class="num">22.2 / 22.2</td>
+          <td class="ctr">49 天</td>
+          <td class="num pos-hi"><strong>0.244</strong></td>
+          <td class="num pos"><strong>+0.174</strong></td>
+          <td><strong>全厂主力弹性调峰机</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3 class="sub-title">附表 C-2：北海水炉三阶缓冲与香海低真空循环水流量工况对照</h3>
+    <table class="acad-table">
+      <thead>
+        <tr>
+          <th style="width:20%;">工况分档</th>
+          <th class="ctr" style="width:7%;">天数</th>
+          <th class="num" style="width:14%;">分车间/LV 供热<br/>均值 (min ~ max)</th>
+          <th class="num" style="width:15%;">联产/全厂总供热<br/>均值 (min ~ max)</th>
+          <th class="num" style="width:11%;">运行汽机<br/>均值台数</th>
+          <th style="width:33%;">核心运行特征 / 调度表流量印证</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>北海水炉 · 1 台运行</td><td class="ctr">16</td><td class="num">9,398 (6.3k~15.1k)</td><td class="num">16,034 (8.5k~28.4k)</td><td class="num">1.56</td><td>总热 15.5k~37.8k，灵活单/双机切换</td></tr>
+        <tr><td>北海水炉 · 2 台运行</td><td class="ctr">16</td><td class="num">16,652 (10.5k~21.2k)</td><td class="num">16,996 (8.2k~28.4k)</td><td class="num">1.56</td><td><strong>等负荷隔离垫</strong>：联产稳在 1.6~1.7 万GJ</td></tr>
+        <tr class="row-lock"><td><strong>北海水炉 · 3 台运行</strong></td><td class="ctr"><strong>18</strong></td><td class="num"><strong>25,107 (16.1k~27.0k)</strong></td><td class="num"><strong>27,842 (7.9k~38.3k)</strong></td><td class="num"><strong>2.67</strong></td><td>触及 26,950 GJ 硬顶，总热&gt;55.6k 后失弹</td></tr>
+        <tr><td>香海低真空 · &lt;5,341 GJ</td><td class="ctr">26</td><td class="num">4,136 (1.8k~5.3k)</td><td class="num">17,657 (8.1k~26.8k)</td><td class="num">2.00</td><td>LV1=3,304 / LV3=3,447 t/h，双机高弹</td></tr>
+        <tr><td>香海低真空 · 5,341~7,184</td><td class="ctr">11</td><td class="num">6,016 (5.4k~7.1k)</td><td class="num">24,891 (17.6k~30.8k)</td><td class="num">3.09</td><td>LV1=3,296 / LV3=3,471 t/h，3机过渡区</td></tr>
+        <tr class="row-lock"><td><strong>香海低真空 · &gt;7,184 GJ</strong></td><td class="ctr"><strong>13</strong></td><td class="num"><strong>8,539 (7.3k~9.4k)</strong></td><td class="num"><strong>31,745 (24.1k~37.3k)</strong></td><td class="num"><strong>4.00</strong></td><td>LV1=3,488 / LV3=3,489 t/h，<strong>100% 四机锁死</strong></td></tr>
+      </tbody>
+    </table>
+
+    <h3 class="sub-title">附表 C-3：数据字典与研究指标计算口径速查</h3>
+    <table class="acad-table">
+      <thead>
+        <tr>
+          <th style="width:20%;">表名 / 字段</th>
+          <th style="width:80%;">定义、单位及计算公式说明</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code>IQR_RT</code> (元/MWh)</td><td>当日 96 点辽宁省统一结算点实时电价四分位距（<em>P</em><sub>75</sub> − <em>P</em><sub>25</sub>），稳健刻画日内电价峰谷裂口宽度。</td></tr>
+        <tr><td><code>ΔP_sys</code> (元/MWh)</td><td>系统口径总差距 = 账单实时电量加权均价（科目 <code>100600</code>）− 发改委统一结算点实时电价 96 点算术均值。</td></tr>
+        <tr><td><code>ΔP_pure</code> (元/MWh)</td><td>纯调峰协同溢价 = 按统一结算点实时电价加权的均价 − 统一结算点实时算术均值（彻底剥离账单折算基差）。</td></tr>
+        <tr><td><code>CV_Q</code> / <code>r_{Q,RT}</code></td><td>CV<sub><em>Q</em></sub> = <em>σ<sub>Q</sub></em> / <em>Q̄</em>（全天 96 点出力变异系数，越大调峰越深）；<em>r<sub>Q,RT</sub></em> = Corr(<em>Q</em>, <em>P</em><sub>RT</sub>)（日内波形相关系数）。</td></tr>
+        <tr><td><code>低价减发率</code> (%)</td><td>当日存在 <code>RT &lt; 200 元/MWh</code> 时点时，<code>(1 − 低价时段平均出力 / 全天平均出力) × 100%</code>；正值越大压出力越深。</td></tr>
+        <tr><td>颜色底纹标记规则</td><td><span style="background:#fef2f2;padding:1px 4px;border:0.5px solid #fecaca;">浅红行</span>：<code>2026-12-16</code> 二级限价折算日；<span style="background:#fffbeb;padding:1px 4px;border:0.5px solid #fcd34d;">浅黄行</span>：<code>2026-11-01</code> 香海首日并网；<span style="background:#f8fafc;padding:1px 4px;border:0.5px solid #cbd5e1;">浅灰行</span>：过临界点满负荷锁死日（北海总热 &gt; 51,849 GJ；香海 LV &gt; 7,184 GJ）。</td></tr>
+      </tbody>
+    </table>
+
+    <div class="page-foot">
+      <span>Phoenix 凤凰计划 · 供暖期电力现货与“以热定电”研究</span>
+      <span>附表 C · 机组包络与指标口径说明</span>
+    </div>
+  </section>
+
+  <!-- ==================== 附表 A-1：北海热电厂 50 天全量逐日实盘数据 ==================== -->
+  <section class="a4-sheet flow-sheet" id="app-a1">
+    <div class="running-head">
+      <span>热电联产机组电力现货市场超额溢价机制与“以热定电”多维临界点实证研究 · 完整实盘数据附表</span>
+      <span>附表 A-1 · 辽宁现货市场与北海热电厂（50 天全量）</span>
+    </div>
+
+    <h2 class="sec-title">附表 A-1：2026-11-01 ~ 2026-12-20 辽宁现货行情与北海热电厂逐日全量实盘数据（N = 50 天）</h2>
+    <p style="font-size:7.2pt;color:#475569;margin-bottom:4px;">单位说明：气温 ℃；电价与价差 元/MWh；售电量 MWh；<em>P</em><sub>min</sub>/<em>P</em><sub>max</sub> MW；供热量 GJ/日；台数为 <code>汽轮机/热水锅炉</code>。</p>
+
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>交易日期</th>
+          <th>日均温<br/>(℃)</th>
+          <th>省实时<br/>均价</th>
+          <th>账单RT<br/>均价</th>
+          <th>电价<br/>IQR</th>
+          <th>负价<br/>点数</th>
+          <th>北海售电<br/>(MWh)</th>
+          <th>账单<br/>VWAP</th>
+          <th>系统价差<br/>ΔP_sys</th>
+          <th>纯调峰<br/>ΔP_pure</th>
+          <th>Pmin/Pmax<br/>(MW)</th>
+          <th>CV_Q</th>
+          <th>波形r</th>
+          <th>低价<br/>减发率</th>
+          <th>汽/水炉<br/>(台)</th>
+          <th>联产供热<br/>(GJ)</th>
+          <th>水炉供热<br/>(GJ)</th>
+          <th>总供热<br/>(GJ)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>2026-11-01</td><td class="num">+13.2</td><td class="num">268.45</td><td class="num">268.81</td><td class="num">113.1</td><td class="num">21</td><td class="num">248.6</td><td class="num">266.47</td><td class="num neg">-1.98</td><td class="num neg">-2.34</td><td class="num">8.9/11.5</td><td class="num">0.058</td><td class="num">-0.19</td><td class="num">-4.4%</td><td class="ctr">1/1</td><td class="num">9,175</td><td class="num">6,444</td><td class="num">15,619</td></tr>
+        <tr><td>2026-11-02</td><td class="num">+10.5</td><td class="num">486.24</td><td class="num">486.43</td><td class="num">413.5</td><td class="num">8</td><td class="num">274.7</td><td class="num">491.31</td><td class="num pos">+5.07</td><td class="num pos">+4.88</td><td class="num">9.4/12.7</td><td class="num">0.060</td><td class="num">+0.29</td><td class="num">+2.8%</td><td class="ctr">1/1</td><td class="num">9,705</td><td class="num">6,345</td><td class="num">16,050</td></tr>
+        <tr><td>2026-11-03</td><td class="num">+14.0</td><td class="num">286.63</td><td class="num">287.36</td><td class="num">70.6</td><td class="num">11</td><td class="num">282.8</td><td class="num">290.22</td><td class="num pos">+3.59</td><td class="num pos">+2.85</td><td class="num">10.3/13.1</td><td class="num">0.066</td><td class="num">+0.26</td><td class="num">+6.9%</td><td class="ctr">1/1</td><td class="num">9,182</td><td class="num">6,357</td><td class="num">15,539</td></tr>
+        <tr><td>2026-11-04</td><td class="num">+16.0</td><td class="num">-74.89</td><td class="num">-73.90</td><td class="num">8.9</td><td class="num">88</td><td class="num">252.4</td><td class="num">-75.47</td><td class="num neg">-0.58</td><td class="num neg">-1.52</td><td class="num">9.4/11.6</td><td class="num">0.057</td><td class="num">-0.35</td><td class="num">-0.2%</td><td class="ctr">1/1</td><td class="num">8,814</td><td class="num">8,401</td><td class="num">17,215</td></tr>
+        <tr><td>2026-11-05</td><td class="num">+12.9</td><td class="num">105.55</td><td class="num">106.40</td><td class="num">382.3</td><td class="num">48</td><td class="num">219.5</td><td class="num">108.70</td><td class="num pos">+3.15</td><td class="num pos">+2.36</td><td class="num">7.5/10.8</td><td class="num">0.077</td><td class="num">+0.16</td><td class="num">+0.7%</td><td class="ctr">1/2</td><td class="num">8,366</td><td class="num">12,045</td><td class="num">20,411</td></tr>
+        <tr><td>2026-11-06</td><td class="num">+6.1</td><td class="num">159.84</td><td class="num">160.63</td><td class="num">389.0</td><td class="num">32</td><td class="num">173.4</td><td class="num">172.30</td><td class="num pos">+12.46</td><td class="num pos">+11.66</td><td class="num">1.3/9.1</td><td class="num">0.208</td><td class="num">+0.31</td><td class="num">+7.6%</td><td class="ctr">1/3</td><td class="num">7,933</td><td class="num">16,120</td><td class="num">24,053</td></tr>
+        <tr><td>2026-11-07</td><td class="num">+5.1</td><td class="num">428.89</td><td class="num">428.85</td><td class="num">200.0</td><td class="num">0</td><td class="num">268.1</td><td class="num">485.58</td><td class="num pos-hi">+56.68</td><td class="num pos-hi">+56.73</td><td class="num">3.1/31.3</td><td class="num">0.765</td><td class="num">+0.46</td><td class="num">—</td><td class="ctr">1/3</td><td class="num">12,296</td><td class="num">22,080</td><td class="num">34,376</td></tr>
+        <tr><td>2026-11-08</td><td class="num">+1.6</td><td class="num">257.97</td><td class="num">257.87</td><td class="num">30.1</td><td class="num">9</td><td class="num">449.5</td><td class="num">258.19</td><td class="num pos">+0.22</td><td class="num pos">+0.32</td><td class="num">16.9/20.8</td><td class="num">0.045</td><td class="num">+0.06</td><td class="num">+0.3%</td><td class="ctr">2/3</td><td class="num">15,913</td><td class="num">23,075</td><td class="num">38,988</td></tr>
+        <tr><td>2026-11-09</td><td class="num">+3.1</td><td class="num">288.33</td><td class="num">288.76</td><td class="num">102.5</td><td class="num">3</td><td class="num">473.7</td><td class="num">295.49</td><td class="num pos">+7.16</td><td class="num pos">+6.74</td><td class="num">10.5/25.9</td><td class="num">0.125</td><td class="num">+0.39</td><td class="num">+5.2%</td><td class="ctr">1/2</td><td class="num">15,664</td><td class="num">21,239</td><td class="num">36,903</td></tr>
+        <tr><td>2026-11-10</td><td class="num">+9.9</td><td class="num">389.30</td><td class="num">389.42</td><td class="num">250.1</td><td class="num">4</td><td class="num">177.3</td><td class="num">379.24</td><td class="num neg">-10.06</td><td class="num neg">-10.18</td><td class="num">5.5/14.3</td><td class="num">0.245</td><td class="num">-0.22</td><td class="num">-36.8%</td><td class="ctr">1/2</td><td class="num">8,942</td><td class="num">19,196</td><td class="num">28,138</td></tr>
+        <tr><td>2026-11-11</td><td class="num">+11.5</td><td class="num">28.88</td><td class="num">31.34</td><td class="num">312.5</td><td class="num">55</td><td class="num">151.8</td><td class="num">35.49</td><td class="num pos">+6.62</td><td class="num pos">+4.11</td><td class="num">4.7/8.1</td><td class="num">0.144</td><td class="num">+0.18</td><td class="num">+1.4%</td><td class="ctr">1/2</td><td class="num">8,725</td><td class="num">17,668</td><td class="num">26,393</td></tr>
+        <tr><td>2026-11-12</td><td class="num">+12.2</td><td class="num">56.25</td><td class="num">56.82</td><td class="num">412.3</td><td class="num">63</td><td class="num">151.0</td><td class="num">57.50</td><td class="num pos">+1.25</td><td class="num pos">+0.72</td><td class="num">5.4/7.3</td><td class="num">0.072</td><td class="num">+0.05</td><td class="num">+0.3%</td><td class="ctr">1/2</td><td class="num">8,214</td><td class="num">15,372</td><td class="num">23,586</td></tr>
+        <tr><td>2026-11-13</td><td class="num">+12.0</td><td class="num">420.88</td><td class="num">420.88</td><td class="num">150.0</td><td class="num">0</td><td class="num">179.9</td><td class="num">429.48</td><td class="num pos">+8.60</td><td class="num pos">+8.60</td><td class="num">5.0/9.6</td><td class="num">0.184</td><td class="num">+0.56</td><td class="num">—</td><td class="ctr">1/1</td><td class="num">8,490</td><td class="num">10,362</td><td class="num">18,852</td></tr>
+        <tr><td>2026-11-14</td><td class="num">+10.8</td><td class="num">370.52</td><td class="num">370.65</td><td class="num">50.0</td><td class="num">0</td><td class="num">223.3</td><td class="num">365.16</td><td class="num neg">-5.36</td><td class="num neg">-5.49</td><td class="num">6.9/14.5</td><td class="num">0.231</td><td class="num">-0.38</td><td class="num">—</td><td class="ctr">1/1</td><td class="num">9,807</td><td class="num">9,094</td><td class="num">18,901</td></tr>
+        <tr><td>2026-11-15</td><td class="num">+7.7</td><td class="num">213.49</td><td class="num">214.20</td><td class="num">86.5</td><td class="num">19</td><td class="num">391.0</td><td class="num">245.45</td><td class="num pos-hi">+31.97</td><td class="num pos-hi">+30.85</td><td class="num">8.1/31.5</td><td class="num">0.431</td><td class="num">+0.43</td><td class="num">+33.3%</td><td class="ctr">2/1</td><td class="num">18,232</td><td class="num">9,854</td><td class="num">28,086</td></tr>
+        <tr><td>2026-11-16</td><td class="num">+5.9</td><td class="num">309.03</td><td class="num">309.61</td><td class="num">53.3</td><td class="num">1</td><td class="num">642.5</td><td class="num">310.43</td><td class="num pos">+1.39</td><td class="num pos">+0.83</td><td class="num">21.8/32.7</td><td class="num">0.057</td><td class="num">+0.23</td><td class="num">+1.0%</td><td class="ctr">2/1</td><td class="num">17,476</td><td class="num">9,192</td><td class="num">26,668</td></tr>
+        <tr><td>2026-11-17</td><td class="num">+4.6</td><td class="num">405.14</td><td class="num">405.30</td><td class="num">162.5</td><td class="num">0</td><td class="num">631.6</td><td class="num">406.19</td><td class="num pos">+1.05</td><td class="num pos">+0.88</td><td class="num">21.3/27.9</td><td class="num">0.051</td><td class="num">+0.14</td><td class="num">—</td><td class="ctr">2/2</td><td class="num">18,288</td><td class="num">13,020</td><td class="num">31,308</td></tr>
+        <tr><td>2026-11-18</td><td class="num">+4.4</td><td class="num">31.83</td><td class="num">34.08</td><td class="num">293.5</td><td class="num">57</td><td class="num">376.9</td><td class="num">61.00</td><td class="num pos-hi">+29.17</td><td class="num pos-hi">+27.30</td><td class="num">10.1/21.6</td><td class="num">0.247</td><td class="num">+0.73</td><td class="num">+10.7%</td><td class="ctr">2/2</td><td class="num">18,802</td><td class="num">18,660</td><td class="num">37,462</td></tr>
+        <tr><td>2026-11-19</td><td class="num">+3.2</td><td class="num">-58.08</td><td class="num">-56.05</td><td class="num">26.4</td><td class="num">87</td><td class="num">400.9</td><td class="num">-53.35</td><td class="num pos">+4.73</td><td class="num pos">+3.01</td><td class="num">11.3/24.9</td><td class="num">0.276</td><td class="num">+0.12</td><td class="num">+0.6%</td><td class="ctr">2/2</td><td class="num">17,766</td><td class="num">18,103</td><td class="num">35,869</td></tr>
+        <tr><td>2026-11-20</td><td class="num">+2.6</td><td class="num">174.95</td><td class="num">177.51</td><td class="num">411.2</td><td class="num">29</td><td class="num">434.2</td><td class="num">219.49</td><td class="num pos-hi">+44.54</td><td class="num pos-hi">+41.90</td><td class="num">10.4/24.3</td><td class="num">0.276</td><td class="num">+0.78</td><td class="num">+24.5%</td><td class="ctr">2/2</td><td class="num">18,185</td><td class="num">18,665</td><td class="num">36,850</td></tr>
+        <tr><td>2026-11-21</td><td class="num">-0.1</td><td class="num">202.78</td><td class="num">202.85</td><td class="num">339.3</td><td class="num">27</td><td class="num">595.4</td><td class="num">208.42</td><td class="num pos">+5.63</td><td class="num pos">+5.57</td><td class="num">22.9/26.5</td><td class="num">0.042</td><td class="num">+0.53</td><td class="num">+2.8%</td><td class="ctr">2/2</td><td class="num">18,790</td><td class="num">18,250</td><td class="num">37,040</td></tr>
+        <tr><td>2026-11-22</td><td class="num">+4.3</td><td class="num">-54.73</td><td class="num">-54.12</td><td class="num">3.9</td><td class="num">84</td><td class="num">426.2</td><td class="num">-45.65</td><td class="num pos">+9.08</td><td class="num pos">+8.48</td><td class="num">12.4/25.0</td><td class="num">0.224</td><td class="num">+0.34</td><td class="num">+2.5%</td><td class="ctr">2/1</td><td class="num">18,614</td><td class="num">13,409</td><td class="num">32,023</td></tr>
+        <tr><td>2026-11-23</td><td class="num">+6.9</td><td class="num">-31.67</td><td class="num">-29.16</td><td class="num">29.9</td><td class="num">75</td><td class="num">453.2</td><td class="num">-4.78</td><td class="num pos-hi">+26.88</td><td class="num pos-hi">+24.56</td><td class="num">13.3/27.5</td><td class="num">0.309</td><td class="num">+0.67</td><td class="num">+5.6%</td><td class="ctr">2/1</td><td class="num">18,745</td><td class="num">9,216</td><td class="num">27,961</td></tr>
+        <tr><td>2026-11-24</td><td class="num">+0.6</td><td class="num">-0.77</td><td class="num">1.49</td><td class="num">37.5</td><td class="num">75</td><td class="num">356.8</td><td class="num">13.73</td><td class="num pos">+14.50</td><td class="num pos">+12.39</td><td class="num">10.5/24.9</td><td class="num">0.205</td><td class="num">+0.37</td><td class="num">+3.8%</td><td class="ctr">2/1</td><td class="num">20,728</td><td class="num">10,087</td><td class="num">30,815</td></tr>
+        <tr><td>2026-11-25</td><td class="num">+7.8</td><td class="num">-24.91</td><td class="num">-21.90</td><td class="num">77.6</td><td class="num">74</td><td class="num">356.9</td><td class="num">9.51</td><td class="num pos-hi">+34.41</td><td class="num pos-hi">+30.96</td><td class="num">9.7/27.0</td><td class="num">0.340</td><td class="num">+0.80</td><td class="num">+6.2%</td><td class="ctr">2/1</td><td class="num">28,394</td><td class="num">9,426</td><td class="num">37,820</td></tr>
+        <tr><td>2026-11-26</td><td class="num">+10.7</td><td class="num">410.32</td><td class="num">410.45</td><td class="num">81.0</td><td class="num">0</td><td class="num">558.8</td><td class="num">412.71</td><td class="num pos">+2.39</td><td class="num pos">+2.27</td><td class="num">14.9/25.8</td><td class="num">0.107</td><td class="num">+0.19</td><td class="num">—</td><td class="ctr">2/1</td><td class="num">27,757</td><td class="num">8,686</td><td class="num">36,443</td></tr>
+        <tr><td>2026-11-27</td><td class="num">+9.0</td><td class="num">91.83</td><td class="num">93.90</td><td class="num">422.0</td><td class="num">59</td><td class="num">402.5</td><td class="num">131.67</td><td class="num pos-hi">+39.84</td><td class="num pos-hi">+37.85</td><td class="num">9.9/25.2</td><td class="num">0.231</td><td class="num">+0.72</td><td class="num">+11.9%</td><td class="ctr">2/2</td><td class="num">19,897</td><td class="num">10,463</td><td class="num">30,360</td></tr>
+        <tr><td>2026-11-28</td><td class="num">+4.1</td><td class="num">89.86</td><td class="num">91.24</td><td class="num">411.6</td><td class="num">53</td><td class="num">376.6</td><td class="num">145.17</td><td class="num pos-hi">+55.32</td><td class="num pos-hi">+53.75</td><td class="num">10.9/30.3</td><td class="num">0.339</td><td class="num">+0.78</td><td class="num">+20.3%</td><td class="ctr">2/2</td><td class="num">17,186</td><td class="num">18,403</td><td class="num">35,589</td></tr>
+        <tr><td>2026-11-29</td><td class="num">+7.1</td><td class="num">90.34</td><td class="num">91.08</td><td class="num">432.5</td><td class="num">56</td><td class="num">433.5</td><td class="num">100.51</td><td class="num pos">+10.18</td><td class="num pos">+9.46</td><td class="num">14.0/21.9</td><td class="num">0.091</td><td class="num">+0.49</td><td class="num">+3.5%</td><td class="ctr">2/1</td><td class="num">16,344</td><td class="num">15,149</td><td class="num">31,493</td></tr>
+        <tr><td>2026-11-30</td><td class="num">+11.0</td><td class="num">-71.55</td><td class="num">-70.42</td><td class="num">26.3</td><td class="num">90</td><td class="num">451.4</td><td class="num">-66.32</td><td class="num pos">+5.23</td><td class="num pos">+4.16</td><td class="num">16.3/35.3</td><td class="num">0.234</td><td class="num">+0.22</td><td class="num">+0.5%</td><td class="ctr">2/1</td><td class="num">17,799</td><td class="num">9,136</td><td class="num">26,935</td></tr>
+        <tr><td>2026-12-01</td><td class="num">+6.8</td><td class="num">166.74</td><td class="num">167.75</td><td class="num">438.3</td><td class="num">39</td><td class="num">476.1</td><td class="num">242.27</td><td class="num pos-hi">+75.53</td><td class="num pos-hi">+74.96</td><td class="num">7.3/38.0</td><td class="num">0.457</td><td class="num">+0.70</td><td class="num">+27.4%</td><td class="ctr">1/1</td><td class="num">17,288</td><td class="num">9,206</td><td class="num">26,494</td></tr>
+        <tr><td>2026-12-02</td><td class="num">+9.5</td><td class="num">197.17</td><td class="num">197.71</td><td class="num">490.0</td><td class="num">32</td><td class="num">495.9</td><td class="num">245.84</td><td class="num pos-hi">+48.68</td><td class="num pos-hi">+48.18</td><td class="num">12.6/31.1</td><td class="num">0.352</td><td class="num">+0.60</td><td class="num">+24.8%</td><td class="ctr">1/2</td><td class="num">19,938</td><td class="num">12,450</td><td class="num">32,388</td></tr>
+        <tr><td>2026-12-03</td><td class="num">+2.6</td><td class="num">63.48</td><td class="num">65.11</td><td class="num">414.4</td><td class="num">62</td><td class="num">495.0</td><td class="num">139.27</td><td class="num pos-hi">+75.79</td><td class="num pos-hi">+74.11</td><td class="num">13.1/32.5</td><td class="num">0.390</td><td class="num">+0.91</td><td class="num">+25.9%</td><td class="ctr">1/2</td><td class="num">28,438</td><td class="num">16,779</td><td class="num">45,217</td></tr>
+        <tr><td>2026-12-04</td><td class="num">+7.8</td><td class="num">39.12</td><td class="num">41.15</td><td class="num">400.0</td><td class="num">63</td><td class="num">586.1</td><td class="num">84.85</td><td class="num pos-hi">+45.74</td><td class="num pos-hi">+43.32</td><td class="num">14.0/36.5</td><td class="num">0.332</td><td class="num">+0.71</td><td class="num">+13.9%</td><td class="ctr">2/2</td><td class="num">21,540</td><td class="num">17,340</td><td class="num">38,880</td></tr>
+        <tr><td>2026-12-05</td><td class="num">+7.0</td><td class="num">266.37</td><td class="num">266.96</td><td class="num">53.9</td><td class="num">7</td><td class="num">902.3</td><td class="num">261.77</td><td class="num neg">-4.60</td><td class="num neg">-5.22</td><td class="num">23.9/48.6</td><td class="num">0.189</td><td class="num">-0.21</td><td class="num">-2.2%</td><td class="ctr">2/2</td><td class="num">23,194</td><td class="num">18,785</td><td class="num">41,979</td></tr>
+        <tr class="row-lock"><td>2026-12-06</td><td class="num">-0.1</td><td class="num">211.38</td><td class="num">219.86</td><td class="num">124.6</td><td class="num">15</td><td class="num">555.9</td><td class="num">219.56</td><td class="num pos">+8.18</td><td class="num neg">-0.20</td><td class="num">20.2/25.8</td><td class="num">0.056</td><td class="num">-0.03</td><td class="num">-1.8%</td><td class="ctr">2/3</td><td class="num">28,426</td><td class="num">24,495</td><td class="num">52,921</td></tr>
+        <tr><td>2026-12-07</td><td class="num">-3.1</td><td class="num">131.23</td><td class="num">135.00</td><td class="num">403.2</td><td class="num">40</td><td class="num">620.4</td><td class="num">168.70</td><td class="num pos-hi">+37.46</td><td class="num pos-hi">+33.15</td><td class="num">19.7/32.1</td><td class="num">0.183</td><td class="num">+0.91</td><td class="num">+18.8%</td><td class="ctr">3/3</td><td class="num">27,690</td><td class="num">23,088</td><td class="num">50,778</td></tr>
+        <tr class="row-lock"><td>2026-12-08</td><td class="num">-4.8</td><td class="num">257.65</td><td class="num">264.76</td><td class="num">199.4</td><td class="num">14</td><td class="num">662.1</td><td class="num">260.99</td><td class="num pos">+3.33</td><td class="num neg">-3.93</td><td class="num">24.9/30.0</td><td class="num">0.050</td><td class="num">-0.37</td><td class="num">-4.1%</td><td class="ctr">3/3</td><td class="num">29,298</td><td class="num">26,702</td><td class="num">56,000</td></tr>
+        <tr class="row-lock"><td>2026-12-09</td><td class="num">-5.1</td><td class="num">303.15</td><td class="num">308.40</td><td class="num">165.4</td><td class="num">1</td><td class="num">641.5</td><td class="num">307.81</td><td class="num pos">+4.66</td><td class="num neg">-0.66</td><td class="num">25.3/28.4</td><td class="num">0.026</td><td class="num">-0.20</td><td class="num">-0.8%</td><td class="ctr">3/3</td><td class="num">28,636</td><td class="num">26,950</td><td class="num">55,586</td></tr>
+        <tr class="row-lock"><td>2026-12-10</td><td class="num">-4.1</td><td class="num">365.10</td><td class="num">367.17</td><td class="num">99.4</td><td class="num">9</td><td class="num">662.9</td><td class="num">360.47</td><td class="num neg">-4.63</td><td class="num neg">-6.80</td><td class="num">23.4/29.6</td><td class="num">0.065</td><td class="num">-0.49</td><td class="num">-3.7%</td><td class="ctr">3/3</td><td class="num">29,080</td><td class="num">26,677</td><td class="num">55,757</td></tr>
+        <tr class="row-lock"><td>2026-12-11</td><td class="num">-6.2</td><td class="num">410.75</td><td class="num">410.81</td><td class="num">142.8</td><td class="num">1</td><td class="num">679.1</td><td class="num">410.90</td><td class="num pos">+0.16</td><td class="num pos">+0.09</td><td class="num">24.0/43.0</td><td class="num">0.089</td><td class="num">+0.01</td><td class="num">+3.7%</td><td class="ctr">3/3</td><td class="num">28,883</td><td class="num">26,579</td><td class="num">55,462</td></tr>
+        <tr class="row-lock"><td>2026-12-12</td><td class="num">-3.7</td><td class="num">505.00</td><td class="num">505.70</td><td class="num">69.7</td><td class="num">0</td><td class="num">1072.6</td><td class="num">509.64</td><td class="num pos">+4.64</td><td class="num pos">+3.82</td><td class="num">21.8/61.0</td><td class="num">0.357</td><td class="num">+0.08</td><td class="num">—</td><td class="ctr">3/3</td><td class="num">34,091</td><td class="num">26,381</td><td class="num">60,472</td></tr>
+        <tr class="row-lock"><td>2026-12-13</td><td class="num">-4.2</td><td class="num">197.91</td><td class="num">198.66</td><td class="num">436.1</td><td class="num">35</td><td class="num">1007.3</td><td class="num">239.13</td><td class="num pos-hi">+41.23</td><td class="num pos-hi">+40.46</td><td class="num">23.8/61.1</td><td class="num">0.367</td><td class="num">+0.47</td><td class="num">+16.3%</td><td class="ctr">3/3</td><td class="num">37,044</td><td class="num">25,410</td><td class="num">62,454</td></tr>
+        <tr class="row-lock"><td>2026-12-14</td><td class="num">-8.0</td><td class="num">250.16</td><td class="num">251.25</td><td class="num">420.9</td><td class="num">25</td><td class="num">819.5</td><td class="num">268.01</td><td class="num pos">+17.85</td><td class="num pos">+16.85</td><td class="num">27.2/55.2</td><td class="num">0.246</td><td class="num">+0.28</td><td class="num">+9.9%</td><td class="ctr">3/3</td><td class="num">38,247</td><td class="num">26,720</td><td class="num">64,967</td></tr>
+        <tr class="row-lock"><td>2026-12-15</td><td class="num">-7.0</td><td class="num">469.14</td><td class="num">469.78</td><td class="num">385.0</td><td class="num">2</td><td class="num">970.6</td><td class="num">475.03</td><td class="num pos">+5.89</td><td class="num pos">+5.31</td><td class="num">31.0/57.4</td><td class="num">0.192</td><td class="num">+0.14</td><td class="num">+6.5%</td><td class="ctr">3/3</td><td class="num">38,252</td><td class="num">26,617</td><td class="num">64,869</td></tr>
+        <tr class="row-warn"><td>2026-12-16</td><td class="num">-3.9</td><td class="num">677.33</td><td class="num">557.34</td><td class="num">370.0</td><td class="num">0</td><td class="num">1184.3</td><td class="num">563.76</td><td class="num neg-hi">-113.57</td><td class="num pos">+7.81</td><td class="num">35.2/60.1</td><td class="num">0.162</td><td class="num">+0.21</td><td class="num">—</td><td class="ctr">3/3</td><td class="num">31,976</td><td class="num">24,871</td><td class="num">56,847</td></tr>
+        <tr class="row-lock"><td>2026-12-17</td><td class="num">+1.1</td><td class="num">325.16</td><td class="num">327.05</td><td class="num">82.3</td><td class="num">9</td><td class="num">947.4</td><td class="num">333.36</td><td class="num pos">+8.20</td><td class="num pos">+6.31</td><td class="num">28.5/42.5</td><td class="num">0.061</td><td class="num">+0.59</td><td class="num">+9.5%</td><td class="ctr">3/3</td><td class="num">27,843</td><td class="num">26,595</td><td class="num">54,438</td></tr>
+        <tr class="row-lock"><td>2026-12-18</td><td class="num">-2.6</td><td class="num">109.09</td><td class="num">110.18</td><td class="num">408.9</td><td class="num">49</td><td class="num">671.1</td><td class="num">116.11</td><td class="num pos">+7.02</td><td class="num pos">+5.92</td><td class="num">23.1/30.1</td><td class="num">0.057</td><td class="num">+0.47</td><td class="num">+2.2%</td><td class="ctr">3/3</td><td class="num">28,031</td><td class="num">26,572</td><td class="num">54,603</td></tr>
+        <tr class="row-lock"><td>2026-12-19</td><td class="num">-2.9</td><td class="num">371.48</td><td class="num">371.81</td><td class="num">145.0</td><td class="num">15</td><td class="num">710.0</td><td class="num">374.54</td><td class="num pos">+3.06</td><td class="num pos">+2.72</td><td class="num">27.7/31.2</td><td class="num">0.031</td><td class="num">+0.32</td><td class="num">+2.3%</td><td class="ctr">3/3</td><td class="num">28,455</td><td class="num">26,550</td><td class="num">55,005</td></tr>
+        <tr class="row-lock"><td>2026-12-20</td><td class="num">-2.6</td><td class="num">236.36</td><td class="num">238.35</td><td class="num">380.2</td><td class="num">24</td><td class="num">698.8</td><td class="num">240.52</td><td class="num pos">+4.16</td><td class="num pos">+2.20</td><td class="num">27.3/37.0</td><td class="num">0.061</td><td class="num">+0.18</td><td class="num">+2.1%</td><td class="ctr">3/3</td><td class="num">29,067</td><td class="num">26,442</td><td class="num">55,509</td></tr>
+        <tr class="sum-row">
+          <td class="ctr">50日均值/合计</td>
+          <td class="num">+4.11</td>
+          <td class="num">216.09</td>
+          <td class="num">215.10</td>
+          <td class="num">228.2</td>
+          <td class="num">1,570点</td>
+          <td class="num">25,673.3</td>
+          <td class="num">262.01*</td>
+          <td class="num pos">+13.44</td>
+          <td class="num pos">+14.44</td>
+          <td class="num">15.5/28.9</td>
+          <td class="num">0.190</td>
+          <td class="num">+0.29</td>
+          <td class="num">+6.1%</td>
+          <td class="ctr">1.96/2.04</td>
+          <td class="num">20,593</td>
+          <td class="num">17,375</td>
+          <td class="num">37,967</td>
+        </tr>
+      </tbody>
+    </table>
+    <p style="font-size:6.8pt;color:#64748b;margin-top:-3px;">*合计行中北海售电量为 50 天累计总售电量（25,673.3 MWh），负价点数为累计（1,570 点，日均 31.4 点），账单 VWAP 262.01 元/MWh 为 50 天电量加权综合均价；浅灰底行标示全厂总供热量突破 51,849 GJ/日的水炉饱和受限区，浅红行标示 2026-12-16 限价折算日。</p>
+
+    <div class="page-foot">
+      <span>Phoenix 凤凰计划 · 供暖期电力现货与“以热定电”研究</span>
+      <span>附表 A-1 · 北海热电厂 50 天全量逐日实盘数据</span>
+    </div>
+  </section>
+
+  <!-- ==================== 附表 A-2：香海热电厂 50 天全量逐日实盘数据 ==================== -->
+  <section class="a4-sheet flow-sheet" id="app-a2">
+    <div class="running-head">
+      <span>热电联产机组电力现货市场超额溢价机制与“以热定电”多维临界点实证研究 · 完整实盘数据附表</span>
+      <span>附表 A-2 · 香海热电厂（50 天全量）</span>
+    </div>
+
+    <h2 class="sec-title">附表 A-2：2026-11-01 ~ 2026-12-20 香海热电厂逐日结算与热电耦合全量实盘数据（N = 50 天）</h2>
+    <p style="font-size:7.2pt;color:#475569;margin-bottom:4px;">单位说明：气温 ℃；电价与价差 元/MWh；售电量 MWh；<em>P</em><sub>min</sub>/<em>P</em><sub>max</sub> MW；供热量 GJ/日；供汽量 吨/日。浅灰底行标示低真空供热 &gt; 7,184 GJ/日（100% 四机全开锁死区）。</p>
+
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>交易日期</th>
+          <th>日均温<br/>(℃)</th>
+          <th>省实时<br/>均价</th>
+          <th>香海售电<br/>(MWh)</th>
+          <th>账单<br/>VWAP</th>
+          <th>系统价差<br/>ΔP_sys</th>
+          <th>纯调峰<br/>ΔP_pure</th>
+          <th>Pmin/Pmax<br/>(MW)</th>
+          <th>CV_Q</th>
+          <th>波形r</th>
+          <th>低价<br/>减发率</th>
+          <th>汽机<br/>(台)</th>
+          <th>总供热<br/>(GJ)</th>
+          <th>低真空<br/>(GJ)</th>
+          <th>首站供热<br/>(GJ)</th>
+          <th>供汽量<br/>(吨)</th>
+          <th style="width:94px;">关键启停 / 备注</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="row-note"><td>2026-11-01</td><td class="num">+13.2</td><td class="num">268.45</td><td class="num">53.9</td><td class="num">469.24</td><td class="num pos-hi">+200.79</td><td class="num pos-hi">+200.27</td><td class="num">0.0/12.7</td><td class="num">1.667</td><td class="num">+0.56</td><td class="num">+93.3%</td><td class="ctr">1</td><td class="num">10,547</td><td class="num">1,826</td><td class="num">4,547</td><td class="num">1,414</td><td class="note-col">16:28 #4机并列</td></tr>
+        <tr><td>2026-11-02</td><td class="num">+10.5</td><td class="num">486.24</td><td class="num">226.5</td><td class="num">478.41</td><td class="num neg">-7.83</td><td class="num neg">-8.05</td><td class="num">6.3/15.8</td><td class="num">0.318</td><td class="num">-0.09</td><td class="num">-0.7%</td><td class="ctr">2</td><td class="num">8,078</td><td class="num">2,074</td><td class="num">1,904</td><td class="num">1,389</td><td class="note-col">18:28 #3机并列</td></tr>
+        <tr><td>2026-11-03</td><td class="num">+14.0</td><td class="num">286.63</td><td class="num">415.0</td><td class="num">297.62</td><td class="num pos">+10.99</td><td class="num pos">+10.00</td><td class="num">9.5/31.7</td><td class="num">0.419</td><td class="num">+0.15</td><td class="num">+3.8%</td><td class="ctr">2</td><td class="num">11,654</td><td class="num">3,871</td><td class="num">3,586</td><td class="num">1,422</td><td class="note-col">16:05 #3炉并汽</td></tr>
+        <tr><td>2026-11-04</td><td class="num">+16.0</td><td class="num">-74.89</td><td class="num">377.0</td><td class="num">-71.36</td><td class="num pos">+3.53</td><td class="num pos">+2.45</td><td class="num">9.5/22.2</td><td class="num">0.139</td><td class="num">+0.23</td><td class="num">+0.2%</td><td class="ctr">2</td><td class="num">17,416</td><td class="num">3,295</td><td class="num">11,258</td><td class="num">970</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-05</td><td class="num">+12.9</td><td class="num">105.55</td><td class="num">533.8</td><td class="num">121.28</td><td class="num pos">+15.73</td><td class="num pos">+14.67</td><td class="num">9.5/34.8</td><td class="num">0.377</td><td class="num">+0.20</td><td class="num">+6.7%</td><td class="ctr">2</td><td class="num">16,071</td><td class="num">2,927</td><td class="num">9,277</td><td class="num">1,310</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-06</td><td class="num">+6.1</td><td class="num">159.84</td><td class="num">563.9</td><td class="num">195.98</td><td class="num pos-hi">+36.14</td><td class="num pos-hi">+35.48</td><td class="num">15.8/34.8</td><td class="num">0.321</td><td class="num">+0.62</td><td class="num">+23.3%</td><td class="ctr">2</td><td class="num">20,599</td><td class="num">3,696</td><td class="num">10,265</td><td class="num">2,249</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-07</td><td class="num">+5.1</td><td class="num">428.89</td><td class="num">586.1</td><td class="num">461.31</td><td class="num pos-hi">+32.41</td><td class="num pos-hi">+32.48</td><td class="num">15.8/38.0</td><td class="num">0.280</td><td class="num">+0.73</td><td class="num">—</td><td class="ctr">2</td><td class="num">20,212</td><td class="num">4,218</td><td class="num">9,701</td><td class="num">2,132</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-08</td><td class="num">+1.6</td><td class="num">257.97</td><td class="num">760.3</td><td class="num">257.87</td><td class="num neg">-0.10</td><td class="num neg">-0.00</td><td class="num">28.5/34.8</td><td class="num">0.050</td><td class="num">-0.00</td><td class="num">+0.9%</td><td class="ctr">2</td><td class="num">18,464</td><td class="num">5,356</td><td class="num">6,086</td><td class="num">2,379</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-09</td><td class="num">+3.1</td><td class="num">288.33</td><td class="num">743.7</td><td class="num">286.92</td><td class="num neg">-1.41</td><td class="num neg">-1.85</td><td class="num">25.3/38.0</td><td class="num">0.073</td><td class="num">-0.19</td><td class="num">-2.9%</td><td class="ctr">2</td><td class="num">17,528</td><td class="num">5,239</td><td class="num">6,008</td><td class="num">2,128</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-10</td><td class="num">+9.9</td><td class="num">389.30</td><td class="num">788.0</td><td class="num">389.42</td><td class="num pos">+0.12</td><td class="num neg">-0.00</td><td class="num">28.5/38.0</td><td class="num">0.062</td><td class="num">-0.00</td><td class="num">-3.2%</td><td class="ctr">2</td><td class="num">17,626</td><td class="num">5,467</td><td class="num">6,861</td><td class="num">1,795</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-11</td><td class="num">+11.5</td><td class="num">28.88</td><td class="num">645.5</td><td class="num">50.74</td><td class="num pos-hi">+21.86</td><td class="num pos">+19.14</td><td class="num">12.7/34.8</td><td class="num">0.258</td><td class="num">+0.47</td><td class="num">+6.9%</td><td class="ctr">2</td><td class="num">17,293</td><td class="num">4,498</td><td class="num">8,105</td><td class="num">1,589</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-12</td><td class="num">+12.2</td><td class="num">56.25</td><td class="num">502.9</td><td class="num">110.49</td><td class="num pos-hi">+54.24</td><td class="num pos-hi">+53.68</td><td class="num">12.7/31.7</td><td class="num">0.300</td><td class="num">+0.86</td><td class="num">+18.7%</td><td class="ctr">2</td><td class="num">17,641</td><td class="num">3,810</td><td class="num">8,784</td><td class="num">1,710</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-13</td><td class="num">+12.0</td><td class="num">420.88</td><td class="num">688.2</td><td class="num">421.60</td><td class="num pos">+0.72</td><td class="num pos">+0.72</td><td class="num">25.3/34.8</td><td class="num">0.080</td><td class="num">+0.11</td><td class="num">—</td><td class="ctr">2</td><td class="num">16,349</td><td class="num">3,066</td><td class="num">8,608</td><td class="num">1,584</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-14</td><td class="num">+10.8</td><td class="num">370.52</td><td class="num">750.0</td><td class="num">370.74</td><td class="num pos">+0.23</td><td class="num pos">+0.09</td><td class="num">28.5/38.0</td><td class="num">0.068</td><td class="num">+0.02</td><td class="num">—</td><td class="ctr">2</td><td class="num">17,309</td><td class="num">3,730</td><td class="num">8,715</td><td class="num">1,648</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-15</td><td class="num">+7.7</td><td class="num">213.49</td><td class="num">595.6</td><td class="num">242.05</td><td class="num pos-hi">+28.56</td><td class="num pos-hi">+27.61</td><td class="num">9.5/38.0</td><td class="num">0.332</td><td class="num">+0.49</td><td class="num">+26.9%</td><td class="ctr">2</td><td class="num">17,985</td><td class="num">3,668</td><td class="num">9,606</td><td class="num">1,596</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-16</td><td class="num">+5.9</td><td class="num">309.03</td><td class="num">785.7</td><td class="num">309.53</td><td class="num pos">+0.50</td><td class="num neg">-0.08</td><td class="num">28.5/38.0</td><td class="num">0.059</td><td class="num">-0.02</td><td class="num">-1.6%</td><td class="ctr">2</td><td class="num">17,915</td><td class="num">4,113</td><td class="num">8,474</td><td class="num">1,805</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-17</td><td class="num">+4.6</td><td class="num">405.14</td><td class="num">776.2</td><td class="num">408.04</td><td class="num pos">+2.89</td><td class="num pos">+2.73</td><td class="num">19.0/38.0</td><td class="num">0.114</td><td class="num">+0.19</td><td class="num">—</td><td class="ctr">2</td><td class="num">18,079</td><td class="num">4,201</td><td class="num">8,314</td><td class="num">1,885</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-18</td><td class="num">+4.4</td><td class="num">31.83</td><td class="num">391.2</td><td class="num">58.52</td><td class="num pos-hi">+26.69</td><td class="num pos-hi">+24.90</td><td class="num">6.3/31.7</td><td class="num">0.322</td><td class="num">+0.51</td><td class="num">+9.6%</td><td class="ctr">3</td><td class="num">26,817</td><td class="num">5,275</td><td class="num">15,459</td><td class="num">2,061</td><td class="note-col">6：35 #1炉并汽 21:59 #1机并列</td></tr>
+        <tr><td>2026-11-19</td><td class="num">+3.2</td><td class="num">-58.08</td><td class="num">708.8</td><td class="num">-50.20</td><td class="num pos">+7.88</td><td class="num pos">+6.17</td><td class="num">12.7/53.9</td><td class="num">0.498</td><td class="num">+0.14</td><td class="num">+1.2%</td><td class="ctr">3</td><td class="num">28,300</td><td class="num">5,951</td><td class="num">16,150</td><td class="num">2,100</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-20</td><td class="num">+2.6</td><td class="num">174.95</td><td class="num">952.8</td><td class="num">207.26</td><td class="num pos-hi">+32.31</td><td class="num pos-hi">+29.78</td><td class="num">22.2/53.9</td><td class="num">0.231</td><td class="num">+0.66</td><td class="num">+17.7%</td><td class="ctr">3</td><td class="num">30,810</td><td class="num">6,486</td><td class="num">17,889</td><td class="num">2,180</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-21</td><td class="num">-0.1</td><td class="num">202.78</td><td class="num">1257.7</td><td class="num">209.61</td><td class="num pos">+6.83</td><td class="num pos">+6.77</td><td class="num">47.5/60.2</td><td class="num">0.065</td><td class="num">+0.41</td><td class="num">+3.3%</td><td class="ctr">4</td><td class="num">23,343</td><td class="num">6,084</td><td class="num">10,331</td><td class="num">2,347</td><td class="note-col">14:45 #2机并列</td></tr>
+        <tr><td>2026-11-22</td><td class="num">+4.3</td><td class="num">-54.73</td><td class="num">886.2</td><td class="num">-43.56</td><td class="num pos">+11.17</td><td class="num pos">+10.51</td><td class="num">28.5/60.2</td><td class="num">0.164</td><td class="num">+0.58</td><td class="num">+3.4%</td><td class="ctr">4</td><td class="num">26,215</td><td class="num">6,690</td><td class="num">13,046</td><td class="num">2,195</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-23</td><td class="num">+6.9</td><td class="num">-31.67</td><td class="num">1023.3</td><td class="num">-25.84</td><td class="num pos">+5.82</td><td class="num pos">+3.25</td><td class="num">31.7/63.4</td><td class="num">0.208</td><td class="num">+0.13</td><td class="num">-0.8%</td><td class="ctr">4</td><td class="num">24,751</td><td class="num">5,697</td><td class="num">13,041</td><td class="num">2,037</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-24</td><td class="num">+0.6</td><td class="num">-0.77</td><td class="num">665.3</td><td class="num">-27.49</td><td class="num neg-hi">-26.72</td><td class="num neg-hi">-28.37</td><td class="num">15.8/44.4</td><td class="num">0.361</td><td class="num">-0.49</td><td class="num">-7.6%</td><td class="ctr">3</td><td class="num">30,693</td><td class="num">5,574</td><td class="num">18,847</td><td class="num">2,125</td><td class="note-col">9：50 #2机解列</td></tr>
+        <tr><td>2026-11-25</td><td class="num">+7.8</td><td class="num">-24.91</td><td class="num">646.3</td><td class="num">-11.66</td><td class="num pos">+13.25</td><td class="num pos">+10.06</td><td class="num">19.0/38.0</td><td class="num">0.167</td><td class="num">+0.53</td><td class="num">+1.4%</td><td class="ctr">3</td><td class="num">25,957</td><td class="num">5,464</td><td class="num">14,032</td><td class="num">2,189</td><td class="note-col">15:49 #1炉解汽</td></tr>
+        <tr><td>2026-11-26</td><td class="num">+10.7</td><td class="num">410.32</td><td class="num">749.2</td><td class="num">410.09</td><td class="num neg">-0.23</td><td class="num neg">-0.36</td><td class="num">25.3/38.0</td><td class="num">0.062</td><td class="num">-0.05</td><td class="num">—</td><td class="ctr">2</td><td class="num">18,026</td><td class="num">5,067</td><td class="num">7,295</td><td class="num">1,919</td><td class="note-col">9：45 #1机解列</td></tr>
+        <tr><td>2026-11-27</td><td class="num">+9.0</td><td class="num">91.83</td><td class="num">407.1</td><td class="num">140.67</td><td class="num pos-hi">+48.84</td><td class="num pos-hi">+47.05</td><td class="num">9.5/31.7</td><td class="num">0.373</td><td class="num">+0.56</td><td class="num">+13.6%</td><td class="ctr">2</td><td class="num">19,518</td><td class="num">4,538</td><td class="num">9,493</td><td class="num">1,859</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-28</td><td class="num">+4.1</td><td class="num">89.86</td><td class="num">330.3</td><td class="num">80.70</td><td class="num neg">-9.16</td><td class="num neg">-10.48</td><td class="num">9.5/19.0</td><td class="num">0.128</td><td class="num">-0.40</td><td class="num">-4.2%</td><td class="ctr">2</td><td class="num">20,453</td><td class="num">4,838</td><td class="num">9,644</td><td class="num">2,023</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-29</td><td class="num">+7.1</td><td class="num">90.34</td><td class="num">316.0</td><td class="num">91.44</td><td class="num pos">+1.10</td><td class="num pos">+0.36</td><td class="num">9.5/19.0</td><td class="num">0.117</td><td class="num">+0.01</td><td class="num">+0.3%</td><td class="ctr">2</td><td class="num">19,679</td><td class="num">4,515</td><td class="num">9,299</td><td class="num">1,987</td><td class="note-col">—</td></tr>
+        <tr><td>2026-11-30</td><td class="num">+11.0</td><td class="num">-71.55</td><td class="num">297.0</td><td class="num">-70.55</td><td class="num pos">+1.00</td><td class="num neg">-0.09</td><td class="num">6.3/15.8</td><td class="num">0.098</td><td class="num">-0.01</td><td class="num">+0.1%</td><td class="ctr">2</td><td class="num">20,226</td><td class="num">4,710</td><td class="num">10,569</td><td class="num">1,676</td><td class="note-col">—</td></tr>
+        <tr><td>2026-12-01</td><td class="num">+6.8</td><td class="num">166.74</td><td class="num">324.7</td><td class="num">167.43</td><td class="num pos">+0.70</td><td class="num neg">-0.35</td><td class="num">9.5/15.8</td><td class="num">0.137</td><td class="num">-0.01</td><td class="num">-0.4%</td><td class="ctr">2</td><td class="num">20,142</td><td class="num">4,344</td><td class="num">11,152</td><td class="num">1,574</td><td class="note-col">—</td></tr>
+        <tr><td>2026-12-02</td><td class="num">+9.5</td><td class="num">197.17</td><td class="num">500.5</td><td class="num">269.50</td><td class="num pos-hi">+72.33</td><td class="num pos-hi">+71.85</td><td class="num">9.5/38.0</td><td class="num">0.465</td><td class="num">+0.68</td><td class="num">+36.8%</td><td class="ctr">2</td><td class="num">16,420</td><td class="num">4,567</td><td class="num">7,331</td><td class="num">1,532</td><td class="note-col">17:00 #3炉解列 22:50 #3炉并汽</td></tr>
+        <tr><td>2026-12-03</td><td class="num">+2.6</td><td class="num">63.48</td><td class="num">541.7</td><td class="num">125.77</td><td class="num pos-hi">+62.29</td><td class="num pos-hi">+60.48</td><td class="num">9.5/38.0</td><td class="num">0.436</td><td class="num">+0.66</td><td class="num">+20.5%</td><td class="ctr">2</td><td class="num">17,364</td><td class="num">4,981</td><td class="num">7,164</td><td class="num">1,768</td><td class="note-col">—</td></tr>
+        <tr><td>2026-12-04</td><td class="num">+7.8</td><td class="num">39.12</td><td class="num">497.4</td><td class="num">116.39</td><td class="num pos-hi">+77.28</td><td class="num pos-hi">+74.80</td><td class="num">9.5/38.0</td><td class="num">0.490</td><td class="num">+0.83</td><td class="num">+24.7%</td><td class="ctr">2</td><td class="num">18,306</td><td class="num">5,326</td><td class="num">8,169</td><td class="num">1,630</td><td class="note-col">—</td></tr>
+        <tr><td>2026-12-05</td><td class="num">+7.0</td><td class="num">266.37</td><td class="num">783.3</td><td class="num">269.01</td><td class="num pos">+2.64</td><td class="num pos">+2.14</td><td class="num">12.7/38.0</td><td class="num">0.125</td><td class="num">+0.13</td><td class="num">+5.4%</td><td class="ctr">2</td><td class="num">17,450</td><td class="num">5,144</td><td class="num">6,609</td><td class="num">1,930</td><td class="note-col">—</td></tr>
+        <tr><td>2026-12-06</td><td class="num">-0.1</td><td class="num">211.38</td><td class="num">333.4</td><td class="num">191.12</td><td class="num neg-hi">-20.26</td><td class="num neg-hi">-27.74</td><td class="num">3.2/41.2</td><td class="num">0.558</td><td class="num">-0.34</td><td class="num">-18.1%</td><td class="ctr">3</td><td class="num">20,009</td><td class="num">6,324</td><td class="num">7,360</td><td class="num">2,143</td><td class="note-col">19:46 #1机并列 22:35 #1炉并汽</td></tr>
+        <tr><td>2026-12-07</td><td class="num">-3.1</td><td class="num">131.23</td><td class="num">1028.0</td><td class="num">120.46</td><td class="num neg">-10.77</td><td class="num neg">-14.37</td><td class="num">19.0/57.0</td><td class="num">0.179</td><td class="num">-0.40</td><td class="num">-7.9%</td><td class="ctr">3</td><td class="num">27,636</td><td class="num">7,085</td><td class="num">13,219</td><td class="num">2,484</td><td class="note-col">—</td></tr>
+        <tr class="row-lock"><td>2026-12-08</td><td class="num">-4.8</td><td class="num">257.65</td><td class="num">899.7</td><td class="num">283.28</td><td class="num pos-hi">+25.63</td><td class="num pos">+18.80</td><td class="num">19.0/53.9</td><td class="num">0.249</td><td class="num">+0.36</td><td class="num">+8.4%</td><td class="ctr">4</td><td class="num">29,087</td><td class="num">8,323</td><td class="num">13,093</td><td class="num">2,599</td><td class="note-col">11:35 #2机并列 14:20 #2炉并汽</td></tr>
+        <tr class="row-lock"><td>2026-12-09</td><td class="num">-5.1</td><td class="num">303.15</td><td class="num">1107.2</td><td class="num">309.13</td><td class="num pos">+5.99</td><td class="num pos">+0.78</td><td class="num">41.2/53.9</td><td class="num">0.053</td><td class="num">+0.11</td><td class="num">+0.6%</td><td class="ctr">4</td><td class="num">36,091</td><td class="num">8,521</td><td class="num">19,795</td><td class="num">2,634</td><td class="note-col">—</td></tr>
+        <tr class="row-lock"><td>2026-12-10</td><td class="num">-4.1</td><td class="num">365.10</td><td class="num">1203.0</td><td class="num">365.96</td><td class="num pos">+0.86</td><td class="num neg">-1.31</td><td class="num">41.2/57.0</td><td class="num">0.074</td><td class="num">-0.08</td><td class="num">+1.3%</td><td class="ctr">4</td><td class="num">37,271</td><td class="num">9,240</td><td class="num">20,321</td><td class="num">2,612</td><td class="note-col">—</td></tr>
+        <tr class="row-lock"><td>2026-12-11</td><td class="num">-6.2</td><td class="num">410.75</td><td class="num">1205.4</td><td class="num">410.10</td><td class="num neg">-0.64</td><td class="num neg">-0.70</td><td class="num">44.4/60.2</td><td class="num">0.068</td><td class="num">-0.11</td><td class="num">+2.2%</td><td class="ctr">4</td><td class="num">35,570</td><td class="num">8,500</td><td class="num">20,414</td><td class="num">2,255</td><td class="note-col">—</td></tr>
+        <tr class="row-lock"><td>2026-12-12</td><td class="num">-3.7</td><td class="num">505.00</td><td class="num">1407.4</td><td class="num">504.98</td><td class="num neg">-0.02</td><td class="num neg">-0.75</td><td class="num">44.4/72.9</td><td class="num">0.132</td><td class="num">-0.04</td><td class="num">—</td><td class="ctr">4</td><td class="num">34,067</td><td class="num">9,324</td><td class="num">17,314</td><td class="num">2,517</td><td class="note-col">—</td></tr>
+        <tr class="row-lock"><td>2026-12-13</td><td class="num">-4.2</td><td class="num">197.91</td><td class="num">1424.0</td><td class="num">207.35</td><td class="num pos">+9.44</td><td class="num pos">+8.71</td><td class="num">34.8/69.7</td><td class="num">0.166</td><td class="num">+0.22</td><td class="num">+4.2%</td><td class="ctr">4</td><td class="num">33,796</td><td class="num">8,829</td><td class="num">16,953</td><td class="num">2,715</td><td class="note-col">—</td></tr>
+        <tr class="row-lock"><td>2026-12-14</td><td class="num">-8.0</td><td class="num">250.16</td><td class="num">1138.9</td><td class="num">251.07</td><td class="num pos">+0.90</td><td class="num neg">-0.20</td><td class="num">34.8/57.0</td><td class="num">0.095</td><td class="num">-0.01</td><td class="num">-0.5%</td><td class="ctr">4</td><td class="num">36,234</td><td class="num">9,390</td><td class="num">18,172</td><td class="num">2,938</td><td class="note-col">—</td></tr>
+        <tr class="row-lock"><td>2026-12-15</td><td class="num">-7.0</td><td class="num">469.14</td><td class="num">1345.6</td><td class="num">479.56</td><td class="num pos">+10.43</td><td class="num pos">+9.78</td><td class="num">44.4/66.5</td><td class="num">0.102</td><td class="num">+0.48</td><td class="num">+1.1%</td><td class="ctr">4</td><td class="num">35,386</td><td class="num">9,139</td><td class="num">17,652</td><td class="num">2,912</td><td class="note-col">—</td></tr>
+        <tr class="row-warn"><td>2026-12-16</td><td class="num">-3.9</td><td class="num">677.33</td><td class="num">1438.3</td><td class="num">561.26</td><td class="num neg-hi">-116.07</td><td class="num pos">+4.75</td><td class="num">50.7/66.5</td><td class="num">0.059</td><td class="num">+0.36</td><td class="num">—</td><td class="ctr">4</td><td class="num">32,148</td><td class="num">8,821</td><td class="num">15,142</td><td class="num">2,773</td><td class="note-col">18:58 #3炉解列；账单×0.82264折算</td></tr>
+        <tr class="row-lock"><td>2026-12-17</td><td class="num">+1.1</td><td class="num">325.16</td><td class="num">1336.9</td><td class="num">327.64</td><td class="num pos">+2.48</td><td class="num pos">+0.62</td><td class="num">50.7/63.4</td><td class="num">0.051</td><td class="num">+0.07</td><td class="num">+0.7%</td><td class="ctr">4</td><td class="num">24,074</td><td class="num">7,613</td><td class="num">9,102</td><td class="num">2,493</td><td class="note-col">—</td></tr>
+        <tr class="row-lock"><td>2026-12-18</td><td class="num">-2.6</td><td class="num">109.09</td><td class="num">1031.2</td><td class="num">116.31</td><td class="num pos">+7.21</td><td class="num pos">+6.10</td><td class="num">34.8/50.7</td><td class="num">0.096</td><td class="num">+0.29</td><td class="num">+1.8%</td><td class="ctr">4</td><td class="num">26,703</td><td class="num">8,192</td><td class="num">10,701</td><td class="num">2,646</td><td class="note-col">—</td></tr>
+        <tr class="row-lock"><td>2026-12-19</td><td class="num">-2.9</td><td class="num">371.48</td><td class="num">1102.5</td><td class="num">369.66</td><td class="num neg">-1.82</td><td class="num neg">-2.15</td><td class="num">41.2/53.9</td><td class="num">0.065</td><td class="num">-0.12</td><td class="num">-2.1%</td><td class="ctr">4</td><td class="num">25,994</td><td class="num">7,283</td><td class="num">11,087</td><td class="num">2,583</td><td class="note-col">—</td></tr>
+        <tr class="row-lock"><td>2026-12-20</td><td class="num">-2.6</td><td class="num">236.36</td><td class="num">1026.4</td><td class="num">239.25</td><td class="num pos">+2.89</td><td class="num pos">+0.98</td><td class="num">34.8/50.7</td><td class="num">0.081</td><td class="num">+0.06</td><td class="num">+3.1%</td><td class="ctr">4</td><td class="num">26,265</td><td class="num">7,827</td><td class="num">10,710</td><td class="num">2,618</td><td class="note-col">—</td></tr>
+        <tr class="sum-row">
+          <td class="ctr">50日均值/合计</td>
+          <td class="num">+4.11</td>
+          <td class="num">216.09</td>
+          <td class="num">38,099.2</td>
+          <td class="num">254.87*</td>
+          <td class="num pos">+12.99</td>
+          <td class="num pos">+14.02</td>
+          <td class="num">22.4/42.5</td>
+          <td class="num">0.228</td>
+          <td class="num">+0.20</td>
+          <td class="num">+6.8%</td>
+          <td class="ctr">2.76</td>
+          <td class="num">22,911</td>
+          <td class="num">5,694</td>
+          <td class="num">11,133</td>
+          <td class="num">2,061</td>
+          <td class="note-col">共13日&gt;7,184 GJ</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2 class="sec-title" id="app-b" style="margin-top:16px;">附表 B：2026-12-21 ~ 2026-12-26 辽宁省电力现货市场最新走势（日结算账单待导入）</h2>
+    <p style="font-size:7.4pt;color:#475569;margin-bottom:4px;">以下 6 天已完成省网电价入库，但两厂原始日结算账单尚未上传，故暂不纳入前述 50 日价差相关性与临界点回归样本；<code>2026-12-26</code> 为盘中准实时数据（<code>real</code>，截至 44/96 时点）。</p>
+
+    <table class="acad-table">
+      <thead>
+        <tr>
+          <th class="ctr">交易日期</th>
+          <th class="ctr">点位完整性</th>
+          <th class="num">日前均价<br/>(元/MWh)</th>
+          <th class="num">实时均价<br/>(元/MWh)</th>
+          <th class="num">实时最低<br/>(元/MWh)</th>
+          <th class="num">实时最高<br/>(元/MWh)</th>
+          <th class="num">日前负价<br/>(点)</th>
+          <th class="num">实时负价<br/>(点)</th>
+          <th class="ctr">来源类型</th>
+          <th>账单状态</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td class="ctr">2026-12-21</td><td class="ctr">96/96</td><td class="num">295.22</td><td class="num">213.76</td><td class="num">-100.00</td><td class="num">800.00</td><td class="num">30</td><td class="num">36</td><td class="ctr">history</td><td>待导入日结算账单</td></tr>
+        <tr><td class="ctr">2026-12-22</td><td class="ctr">96/96</td><td class="num">367.43</td><td class="num">398.97</td><td class="num">-100.00</td><td class="num">826.23</td><td class="num">1</td><td class="num">1</td><td class="ctr">history</td><td>待导入日结算账单</td></tr>
+        <tr><td class="ctr">2026-12-23</td><td class="ctr">96/96</td><td class="num">417.03</td><td class="num">417.00</td><td class="num">-100.00</td><td class="num">806.15</td><td class="num">0</td><td class="num">2</td><td class="ctr">history</td><td>待导入日结算账单</td></tr>
+        <tr><td class="ctr">2026-12-24</td><td class="ctr">96/96</td><td class="num">502.78</td><td class="num">478.29</td><td class="num">-100.00</td><td class="num">1052.14</td><td class="num">6</td><td class="num">5</td><td class="ctr">history</td><td>待导入日结算账单</td></tr>
+        <tr class="row-note"><td class="ctr">2026-12-25</td><td class="ctr">96/96</td><td class="num">105.66</td><td class="num">77.82</td><td class="num">-100.00</td><td class="num">438.50</td><td class="num">51</td><td class="num">63</td><td class="ctr">history</td><td>待导入日结算账单（<strong>重度负电价</strong>）</td></tr>
+        <tr><td class="ctr">2026-12-26</td><td class="ctr">44/96</td><td class="num">317.59</td><td class="num">313.68</td><td class="num">-48.15</td><td class="num">374.42</td><td class="num">6</td><td class="num">4</td><td class="ctr">real</td><td>待导入日结算账单（盘中 LIVE）</td></tr>
+      </tbody>
+    </table>
+
+    <div class="callout info" style="margin-top:10px;">
+      <strong>后续滚动验证提示：</strong>注意 <code>2026-12-21</code>（负电价 36 点）与 <code>2026-12-25</code>（重度负电价 <strong>63 点</strong>）已再次触发本文识别的市场激活阈值（<strong>≥26 点</strong>）。待两厂日结算账单导入后，可重点检验处于深寒全开临界区（北海总热 &gt; 5.5 万GJ / 香海低真空 &gt; 7,184 GJ）时，重度负电价窗口的实际压负荷减发率与超额溢价表现，以进一步验证本文临界点模型的样本外稳健性。
+    </div>
+
+    <div class="page-foot">
+      <span>Phoenix 凤凰计划 · 供暖期电力现货与“以热定电”研究 · 全文完（生成时间：2026-12-26）</span>
+      <span>附表 A-2 &amp; 附表 B · 全量实盘数据收尾</span>
+    </div>
+  </section>
+
+</body>
+</html>

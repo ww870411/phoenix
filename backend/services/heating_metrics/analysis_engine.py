@@ -53,6 +53,11 @@ NETWORK_LOSS_RATE_ITEMS = (
     "rate_low_temp_water_network_loss",
 )
 
+BEIHAI_SUB_SHEET_LABELS = {
+    "BeiHai_co_generation_Sheet": "北海热电联产",
+    "BeiHai_water_boiler_Sheet": "北海水炉",
+}
+
 
 def _to_float(val: Any) -> Optional[float]:
     if val is None:
@@ -79,6 +84,8 @@ class HeatingAnalysisEngine:
         self._network_loss_denom_cache: Dict[Tuple[date, date, date, date], Dict[str, Tuple[float, float]]] = {}
         self._preloaded_daily: Dict[Tuple[date, str, str], float] = {}
         self._preloaded_meta: Dict[Tuple[str, str], Tuple[str, str, str]] = {}
+        self._preloaded_beihai_sub_daily: Dict[Tuple[date, str, str], float] = {}
+        self._preloaded_beihai_sub_meta: Dict[Tuple[str, str], Tuple[str, str, str]] = {}
         self._preloaded_ranges: List[Tuple[date, date]] = []
         self._skip_complaint_counters: bool = False
 
@@ -130,6 +137,33 @@ class HeatingAnalysisEngine:
             val = float(r[6] or 0.0)
             self._preloaded_daily[(d_val, c, item)] = val
             self._preloaded_meta[(c, item)] = (c_cn, item_cn, unit)
+
+        sub_sql = text(f"""
+            SELECT
+                d.date,
+                d.sheet_name,
+                MAX(d.company_cn) AS company_cn,
+                d.item,
+                MAX(d.item_cn) AS item_cn,
+                MAX(d.unit) AS unit,
+                COALESCE(SUM(d.value), 0) AS val
+            FROM daily_basic_data d
+            WHERE d.company = 'BeiHai'
+              AND d.sheet_name IN ('BeiHai_co_generation_Sheet', 'BeiHai_water_boiler_Sheet')
+              AND ({' OR '.join(where_parts)})
+            GROUP BY d.date, d.sheet_name, d.item
+        """)
+        sub_rows = self.session.execute(sub_sql, params).fetchall()
+        for r in sub_rows:
+            d_val = parse_date(r[0])
+            sh = str(r[1])
+            c_cn = str(r[2] or "北海热电厂")
+            item = str(r[3])
+            item_cn = str(r[4] or item)
+            unit = str(r[5] or "")
+            val = float(r[6] or 0.0)
+            self._preloaded_beihai_sub_daily[(d_val, sh, item)] = val
+            self._preloaded_beihai_sub_meta[(sh, item)] = (c_cn, item_cn, unit)
         self._preloaded_ranges.extend(valid_ranges)
 
     def _is_range_preloaded(self, d_start: date, d_end: date) -> bool:
@@ -398,6 +432,42 @@ class HeatingAnalysisEngine:
         拉取北海分表 (BeiHai_co_generation_Sheet / BeiHai_water_boiler_Sheet) 的区间合计。
         键为 (sheet_name, item)。
         """
+        if self._is_range_preloaded(biz_start, biz_end) and self._is_range_preloaded(peer_start, peer_end):
+            allowed_sheets = (sheet_name,) if sheet_name else ("BeiHai_co_generation_Sheet", "BeiHai_water_boiler_Sheet")
+            allowed_set = set(allowed_sheets)
+            sub_dict: Dict[Tuple[str, str], Dict[str, Any]] = {}
+            for (sh, item), (c_cn, item_cn, unit) in self._preloaded_beihai_sub_meta.items():
+                if sh not in allowed_set:
+                    continue
+                v_biz = 0.0
+                v_peer = 0.0
+                hit = False
+                cur = biz_start
+                while cur <= biz_end:
+                    key = (cur, sh, item)
+                    if key in self._preloaded_beihai_sub_daily:
+                        v_biz += self._preloaded_beihai_sub_daily[key]
+                        hit = True
+                    cur += timedelta(days=1)
+                cur = peer_start
+                while cur <= peer_end:
+                    key = (cur, sh, item)
+                    if key in self._preloaded_beihai_sub_daily:
+                        v_peer += self._preloaded_beihai_sub_daily[key]
+                        hit = True
+                    cur += timedelta(days=1)
+                if hit:
+                    sub_dict[(sh, item)] = {
+                        "sheet_name": sh,
+                        "company": "BeiHai",
+                        "company_cn": c_cn,
+                        "item_cn": item_cn,
+                        "unit": unit,
+                        "biz": v_biz,
+                        "peer": v_peer,
+                    }
+            return sub_dict
+
         params: Dict[str, Any] = {
             "biz_start": biz_start,
             "biz_end": biz_end,
@@ -1278,6 +1348,7 @@ class HeatingAnalysisEngine:
         end_date_in: Any,
         sheet_name: Optional[str] = None,
         aggregate: bool = False,
+        clip_to_season: bool = True,
     ) -> List[Dict[str, Any]]:
         """
         计算等价于 `analysis_beihai_sub_daily` 或 `analysis_beihai_sub_sum` 的北海子表指标。
@@ -1291,7 +1362,7 @@ class HeatingAnalysisEngine:
         peer_start = get_peer_date(biz_start)
         peer_end = get_peer_date(biz_end)
 
-        if biz_start != biz_end or aggregate:
+        if clip_to_season and (biz_start != biz_end or aggregate):
             from .season_utils import clip_statistical_range
             biz_start, biz_end = clip_statistical_range(biz_start, biz_end, get_season_period(requested_end))
             peer_start, peer_end = clip_statistical_range(peer_start, peer_end, get_season_period(get_peer_date(requested_end)))
@@ -1311,10 +1382,11 @@ class HeatingAnalysisEngine:
 
         # 1. 输出原生底表项
         for (sh, item), data in sub_dict.items():
+            sub_label = BEIHAI_SUB_SHEET_LABELS.get(sh, data["company_cn"])
             results.append({
                 "sheet_name": sh,
                 "company": "BeiHai",
-                "company_cn": data["company_cn"],
+                "company_cn": sub_label,
                 "item": item,
                 "item_cn": data["item_cn"],
                 "unit": data["unit"],
@@ -1326,22 +1398,25 @@ class HeatingAnalysisEngine:
 
         # 2. 逐分表计算衍生指标 (对齐 calc_selected)
         for sh in sheet_names:
+            sub_label = BEIHAI_SUB_SHEET_LABELS.get(sh, "北海热电厂")
+
             def _get_sub(it: str) -> Tuple[float, float]:
                 d = sub_dict.get((sh, it))
                 return (d["biz"], d["peer"]) if d else (0.0, 0.0)
 
-            # 售电收入
+            # 售电收入（水炉无售电业务时按 0 参与直接收入/边际利润计算，但不单独产出该指标行）
             ps_b, ps_p = _get_sub("amount_power_sales")
             p_price_b = cb.get("price_power_sales", 0.0)
             p_price_p = cp.get("price_power_sales", 0.0)
             inc_p_b = ps_b * p_price_b
             inc_p_p = ps_p * p_price_p
-            results.append({
-                "sheet_name": sh, "company": "BeiHai", "company_cn": "北海热电厂",
-                "item": "eco_power_supply_income", "item_cn": "其中：售电收入", "unit": "万元",
-                "biz_date": biz_end, "peer_date": peer_end,
-                "value_biz_date": inc_p_b, "value_peer_date": inc_p_p,
-            })
+            if sh == "BeiHai_co_generation_Sheet" or (sh, "amount_power_sales") in sub_dict:
+                results.append({
+                    "sheet_name": sh, "company": "BeiHai", "company_cn": sub_label,
+                    "item": "eco_power_supply_income", "item_cn": "其中：售电收入", "unit": "万元",
+                    "biz_date": biz_end, "peer_date": peer_end,
+                    "value_biz_date": inc_p_b, "value_peer_date": inc_p_p,
+                })
 
             # 内售热收入 = amount_heat_supply * price_inner_heat_sales / 10000
             hs_b, hs_p = _get_sub("amount_heat_supply")
@@ -1350,7 +1425,7 @@ class HeatingAnalysisEngine:
             inc_hi_b = hs_b * hin_pr_b / 10000.0
             inc_hi_p = hs_p * hin_pr_p / 10000.0
             results.append({
-                "sheet_name": sh, "company": "BeiHai", "company_cn": "北海热电厂",
+                "sheet_name": sh, "company": "BeiHai", "company_cn": sub_label,
                 "item": "eco_inner_heat_supply_income", "item_cn": "其中：内售热收入", "unit": "万元",
                 "biz_date": biz_end, "peer_date": peer_end,
                 "value_biz_date": inc_hi_b, "value_peer_date": inc_hi_p,
@@ -1363,7 +1438,7 @@ class HeatingAnalysisEngine:
             cost_coal_b = sc_b * coal_pr_b / 10000.0
             cost_coal_p = sc_p * coal_pr_p / 10000.0
             results.append({
-                "sheet_name": sh, "company": "BeiHai", "company_cn": "北海热电厂",
+                "sheet_name": sh, "company": "BeiHai", "company_cn": sub_label,
                 "item": "eco_coal_cost", "item_cn": "煤成本", "unit": "万元",
                 "biz_date": biz_end, "peer_date": peer_end,
                 "value_biz_date": cost_coal_b, "value_peer_date": cost_coal_p,
@@ -1376,7 +1451,7 @@ class HeatingAnalysisEngine:
             cost_pp_b = pp_b * pp_pr_b
             cost_pp_p = pp_p * pp_pr_p
             results.append({
-                "sheet_name": sh, "company": "BeiHai", "company_cn": "北海热电厂",
+                "sheet_name": sh, "company": "BeiHai", "company_cn": sub_label,
                 "item": "eco_purchased_power_cost", "item_cn": "外购电成本", "unit": "万元",
                 "biz_date": biz_end, "peer_date": peer_end,
                 "value_biz_date": cost_pp_b, "value_peer_date": cost_pp_p,
@@ -1389,7 +1464,7 @@ class HeatingAnalysisEngine:
             cost_water_b = w_b * pw_pr_b / 10000.0
             cost_water_p = w_p * pw_pr_p / 10000.0
             results.append({
-                "sheet_name": sh, "company": "BeiHai", "company_cn": "北海热电厂",
+                "sheet_name": sh, "company": "BeiHai", "company_cn": sub_label,
                 "item": "eco_purchased_water_cost", "item_cn": "购水成本", "unit": "万元",
                 "biz_date": biz_end, "peer_date": peer_end,
                 "value_biz_date": cost_water_b, "value_peer_date": cost_water_p,
@@ -1415,15 +1490,15 @@ class HeatingAnalysisEngine:
             cost_aux_b /= 10000.0
             cost_aux_p /= 10000.0
             results.append({
-                "sheet_name": sh, "company": "BeiHai", "company_cn": "北海热电厂",
+                "sheet_name": sh, "company": "BeiHai", "company_cn": sub_label,
                 "item": "eco_measurable_auxiliary_materials", "item_cn": "可计量辅材成本", "unit": "万元",
                 "biz_date": biz_end, "peer_date": peer_end,
                 "value_biz_date": cost_aux_b, "value_peer_date": cost_aux_p,
             })
 
-            # 暖收入、高温水、售汽
-            inc_heat_b = cb.get("eco_season_heating_income", 0.0) * heating_fraction_biz
-            inc_heat_p = cp.get("eco_season_heating_income", 0.0) * heating_fraction_peer
+            # 子口径无直供居民暖收入，固定为 0.0，避免误乘全厂 eco_season_heating_income
+            inc_heat_b = 0.0
+            inc_heat_p = 0.0
 
             hw_b, hw_p = _get_sub("amount_hot_water_sales")
             inc_hw_b = hw_b * cb.get("price_hot_water_sales", 0.0) / 10000.0
@@ -1450,7 +1525,7 @@ class HeatingAnalysisEngine:
             inc_dir_b = inc_p_b + inc_hi_b + inc_heat_b + inc_hw_b + inc_st_b
             inc_dir_p = inc_p_p + inc_hi_p + inc_heat_p + inc_hw_p + inc_st_p
             results.append({
-                "sheet_name": sh, "company": "BeiHai", "company_cn": "北海热电厂",
+                "sheet_name": sh, "company": "BeiHai", "company_cn": sub_label,
                 "item": "eco_direct_income", "item_cn": "直接收入", "unit": "万元",
                 "biz_date": biz_end, "peer_date": peer_end,
                 "value_biz_date": inc_dir_b, "value_peer_date": inc_dir_p,
@@ -1462,7 +1537,7 @@ class HeatingAnalysisEngine:
             prof_m_b = inc_dir_b - cost_total_b
             prof_m_p = inc_dir_p - cost_total_p
             results.append({
-                "sheet_name": sh, "company": "BeiHai", "company_cn": "北海热电厂",
+                "sheet_name": sh, "company": "BeiHai", "company_cn": sub_label,
                 "item": "eco_marginal_profit", "item_cn": "边际利润", "unit": "万元",
                 "biz_date": biz_end, "peer_date": peer_end,
                 "value_biz_date": prof_m_b, "value_peer_date": prof_m_p,
@@ -1476,7 +1551,7 @@ class HeatingAnalysisEngine:
             prof_comp_b = inc_dir_b - cost_non_coal_b - (sc_b * coal_comp_pr_b / 10000.0)
             prof_comp_p = inc_dir_p - cost_non_coal_p - (sc_p * coal_comp_pr_p / 10000.0)
             results.append({
-                "sheet_name": sh, "company": "BeiHai", "company_cn": "北海热电厂",
+                "sheet_name": sh, "company": "BeiHai", "company_cn": sub_label,
                 "item": "eco_comparable_marginal_profit", "item_cn": "可比煤价边际利润", "unit": "万元",
                 "biz_date": biz_end, "peer_date": peer_end,
                 "value_biz_date": prof_comp_b, "value_peer_date": prof_comp_p,
@@ -1493,7 +1568,7 @@ class HeatingAnalysisEngine:
             eff_p = round(eff_num_p / eff_den_p, 4) if eff_den_p else 0.0
 
             results.append({
-                "sheet_name": sh, "company": "BeiHai", "company_cn": "北海热电厂",
+                "sheet_name": sh, "company": "BeiHai", "company_cn": sub_label,
                 "item": "rate_overall_efficiency", "item_cn": "全厂热效率", "unit": "%",
                 "biz_date": biz_end, "peer_date": peer_end,
                 "value_biz_date": eff_b, "value_peer_date": eff_p,
@@ -1520,9 +1595,12 @@ class HeatingAnalysisEngine:
             return {}
 
         req_items = set(metric_keys)
+        effective_sheet_name = sheet_name or (unit_key if unit_key in BEIHAI_SUB_SHEET_LABELS else None)
 
-        if sheet_name in ("BeiHai_co_generation_Sheet", "BeiHai_water_boiler_Sheet") or (unit_key == "BeiHai" and sheet_name):
-            all_rows = self.compute_beihai_sub_analysis(start_date, end_date, sheet_name, aggregate=aggregate)
+        if effective_sheet_name in BEIHAI_SUB_SHEET_LABELS or (unit_key == "BeiHai" and effective_sheet_name):
+            all_rows = self.compute_beihai_sub_analysis(
+                start_date, end_date, effective_sheet_name, aggregate=aggregate, clip_to_season=clip_to_season
+            )
         elif unit_key in ("ZhuChengQu", "Group"):
             all_rows = self.compute_groups_analysis(start_date, end_date, unit_key, aggregate=aggregate, clip_to_season=clip_to_season)
         else:
@@ -1550,11 +1628,12 @@ class HeatingAnalysisEngine:
         if not metric_keys or start_date > end_date:
             return {}
 
+        effective_sheet_name = sheet_name or (unit_key if unit_key in BEIHAI_SUB_SHEET_LABELS else None)
         d_cur = start_date
         timeline: Dict[str, List[Dict[str, Any]]] = {m: [] for m in metric_keys}
 
         while d_cur <= end_date:
-            day_map = self.compute_analysis_rows(unit_key, metric_keys, d_cur, d_cur, sheet_name)
+            day_map = self.compute_analysis_rows(unit_key, metric_keys, d_cur, d_cur, effective_sheet_name)
             p_date = get_peer_date(d_cur)
             for m in metric_keys:
                 r = day_map.get(m)

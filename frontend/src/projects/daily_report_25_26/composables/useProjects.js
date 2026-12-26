@@ -66,6 +66,7 @@ const KNOWN_PROJECT_NAMES = {
   monthly_data_show: '月报导入与查询',
   insulation_pipe_supply_2026: '2026年度保温管、管件物流链管理系统',
   page_showcase: '页面展示',
+  smart_heating_platform: '智慧供热管理平台数智分析与辅助决策系统',
   meeting_assistant: '会议助手',
   meeting_seating: '会议排座助手',
 };

@@ -1,3 +1,15 @@
+## 2026-12-26 周期运行导出新增「拆分北海口径」及历周供热量/全厂热效率 (`period_report_export.py`, `period_report.py`, `analysis_engine.py`)
+
+- `GET /period-report/export-xlsx` 新增查询参数 `split_beihai: bool = False`（默认 `False` 兼容历史调用方），透传至 `generate_period_report_xlsx()` / `save_period_report_xlsx()`。
+- `split_beihai=True` 时，Sheet 1/6/7/8 在 `BeiHai` 后紧跟输出 `BeiHai_co_generation_Sheet`（`北海热电联产`）与 `BeiHai_water_boiler_Sheet`（`北海水炉`），不改变 `Group` 与 `ZhuChengQu` 汇总。子口径计划列及非本表拥有的生产/单耗/投诉指标留空（`None`）；全部 16 项经营科目与 `rate_overall_efficiency`（全厂热效率）在无值或无对应业务时统一置 `0.0`，保障损益与热效率闭合。
+- Sheet 7《历周精选指标趋势》的 `WEEKLY_BUSINESS_METRICS` 由 30 项扩充至 32 项，新增 `amount_heat_supply`（供热量）与 `rate_overall_efficiency`（全厂热效率）。`HeatingAnalysisEngine.preload_daily_range()` 同步预加载北海子表按日数据，`compute_beihai_sub_analysis()` 支持 `clip_to_season`。
+
+## 2026-12-26 数据分析引擎与接口支持北海子口径拆分 (`analysis_engine.py`, `data_analysis.py`, `legacy_full.py`)
+
+- `backend_data/projects/daily_report_25_26/config/数据结构_数据分析表.json` 在 `单位字典` 与 `视图映射` 新增 `BeiHai_co_generation_Sheet`（`北海热电联产`）和 `BeiHai_water_boiler_Sheet`（`北海水炉`）及 `analysis_beihai_sub_daily` / `analysis_beihai_sub_sum`；`显示单位` 保持 10 家主单位不变。
+- `services/heating_metrics/analysis_engine.py` 校准 `compute_beihai_sub_analysis()`：水炉不单独产出 `eco_power_supply_income`（按缺失标 `—`，但计算直接收入/边际利润时按 `0` 处理），子口径暖收入固定为 `0.0` 防误分摊；`compute_analysis_rows()` / `compute_analysis_timeline()` 支持直接传子口径 `unit_key`。
+- `services/data_analysis.py` 与 `projects/daily_report_25_26/api/legacy_full.py` 新增 `resolve_beihai_sub_scope()`、`filter_constant_metrics_for_sub_scope()`（联产排除 `price_natural_gas`，水炉排除 `price_power_sales` 与 `price_natural_gas`）及 `BEIHAI_SUB_PLAN_NOTE`；子口径查询与批量并发均归并至 `BeiHai` + `sheet_name` 过滤，跳过全厂月度计划对比并返回说明，响应体保留原 `unit_key`；修复 `legacy_full.py` 环比 `prev_rows_map` 字段读取并同步 `data_analysis.py` 对 `unsupported_metrics` 的软降级处理。`ZhuChengQu` 与 `Group` 汇总仍只认 `BeiHai`。
+
 ## 2026-12-24 日报数据分析只读读取接口 (`data_reader.py`)
 
 - 新增 `/api/v1/projects/daily_report_25_26/data-reader` 三个只读端点（复用 `数据结构_数据分析表.json` 与 `legacy_full` 查询口径，强制 `request_ai_report=False`）：

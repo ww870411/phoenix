@@ -1813,14 +1813,25 @@
               <span class="export-section-title">⚙️ 导出选项与命名</span>
             </div>
 
-            <div class="export-opt-box">
-              <label class="checkbox-label">
-                <input v-model="exportIncludePrev" type="checkbox" class="checkbox-input" :disabled="isExporting" />
-                <span class="checkbox-title">包含上期值 (环比对标数据)</span>
-              </label>
-              <p class="opt-desc">
-                若所选区间为完整自然月（如 3.1~3.31），上期自动对齐上个自然月（2.1~2.28）；非整月则向前等长追溯相同天数。
-              </p>
+            <div class="export-opt-grid">
+              <div class="export-opt-box">
+                <label class="checkbox-label">
+                  <input v-model="exportIncludePrev" type="checkbox" class="checkbox-input" :disabled="isExporting" />
+                  <span class="checkbox-title">包含上期值 (环比对标数据)</span>
+                </label>
+                <p class="opt-desc">
+                  若所选区间为完整自然月（如 3.1~3.31），上期自动对齐上个自然月（2.1~2.28）；非整月则向前等长追溯相同天数。
+                </p>
+              </div>
+              <div class="export-opt-box">
+                <label class="checkbox-label">
+                  <input v-model="exportSplitBeihai" type="checkbox" class="checkbox-input" :disabled="isExporting" />
+                  <span class="checkbox-title">拆分北海口径 (热电联产 / 水炉)</span>
+                </label>
+                <p class="opt-desc">
+                  在北海热电厂下并列输出北海热电联产与北海水炉子口径，便于负荷分配与能效对比分析。
+                </p>
+              </div>
             </div>
 
             <div class="form-field">
@@ -2572,6 +2583,7 @@ const showExportSheetsDetail = ref(false)
 const exportStart = ref('')
 const exportEnd = ref('')
 const exportIncludePrev = ref(true)
+const exportSplitBeihai = ref(true)
 const exportFilename = ref('')
 const exportingDownload = ref(false)
 const exportingSpace = ref(false)
@@ -2586,20 +2598,23 @@ const exportScopeDirty = ref(false)
 const exportScopeLoading = ref(false)
 let exportAbortController = null
 
-const exportNorthThreeScopeOptions = [
-  {
-    value: 'include',
-    label: '含北部三家单位',
-    tag: '10 家主体',
-    desc: '对应全局正常/停报模式：始终保留金州、北方、金普三家（停报模式自 T 日起本期数据及暖收入记为 0，累计保留 T 前历史，按期末面积计算）。'
-  },
-  {
-    value: 'exclude',
-    label: '不含北部三家单位',
-    tag: '7 家主体',
-    desc: '对应可比模式：本期/同期/上期、集团汇总、调度与开停机记录均剔除北部三家；集团总量与 4 项单耗计划按留存 5 家重算（缺分子留空）。'
-  }
-]
+const exportNorthThreeScopeOptions = computed(() => {
+  const split = exportSplitBeihai.value
+  return [
+    {
+      value: 'include',
+      label: '含北部三家单位',
+      tag: split ? '12 家主体 (10+2)' : '10 家主体',
+      desc: '对应全局正常/停报模式：始终保留金州、北方、金普三家（停报模式自 T 日起本期数据及暖收入记为 0，累计保留 T 前历史，按期末面积计算）。'
+    },
+    {
+      value: 'exclude',
+      label: '不含北部三家单位',
+      tag: split ? '9 家主体 (7+2)' : '7 家主体',
+      desc: '对应可比模式：本期/同期/上期、集团汇总、调度与开停机记录均剔除北部三家；集团总量与 4 项单耗计划按留存 5 家重算（缺分子留空）。'
+    }
+  ]
+})
 
 const exportHasGlobalCutoffDate = computed(() => Boolean(String(exportGlobalUnitCutoffDate.value || '').trim()))
 const normalizeExportGlobalMode = (val) => {
@@ -2621,7 +2636,9 @@ const exportNorthThreeScopeLabel = computed(() => {
   if (!exportNorthThreeScope.value) return '读取口径中…'
   return exportNorthThreeScope.value === 'exclude' ? '不含北部三家单位' : '含北部三家单位'
 })
-const exportSubjectCount = computed(() => (exportNorthThreeScope.value === 'exclude' ? 7 : 10))
+const exportSubjectCount = computed(() => (
+  (exportNorthThreeScope.value === 'exclude' ? 7 : 10) + (exportSplitBeihai.value ? 2 : 0)
+))
 
 function handleExportScopeChange(scope) {
   exportScopeDirty.value = true
@@ -2669,7 +2686,7 @@ const exportSheetsMeta = computed(() => {
     {
       badge: 'Sheet 7',
       title: '历周精选指标趋势',
-      desc: `自 11 月 1 日起按周切片（并附本期对照）的 ${cnt} 家主体 30 项业务指标与平均气温、累计/日均 HDD20 及同期周数据。`
+      desc: `自 11 月 1 日起按周切片（并附本期对照）的 ${cnt} 家主体 32 项业务指标（含供热量与全厂热效率）与平均气温、累计/日均 HDD20 及同期周数据。`
     },
     {
       badge: 'Sheet 8',
@@ -3113,6 +3130,7 @@ async function loadFiles() {
 function openExportXlsxModal() {
   applyExportSevenDayWindow(resolveDefaultExportBizEnd())
   exportIncludePrev.value = includePrev.value
+  exportSplitBeihai.value = true
   exportFilename.value = ''
   exportStatus.value = { type: '', text: '' }
   showExportSheetsDetail.value = false
@@ -3187,7 +3205,8 @@ async function handleExportXlsxDownload() {
         include_prev: exportIncludePrev.value,
         save_to_space: false,
         filename: customName,
-        north_three_scope: exportNorthThreeScope.value || undefined
+        north_three_scope: exportNorthThreeScope.value || undefined,
+        split_beihai: exportSplitBeihai.value
       },
       { signal: exportAbortController.signal }
     )
@@ -3227,7 +3246,8 @@ async function handleExportXlsxSaveToSpace() {
         include_prev: exportIncludePrev.value,
         save_to_space: true,
         filename: customName,
-        north_three_scope: exportNorthThreeScope.value || undefined
+        north_three_scope: exportNorthThreeScope.value || undefined,
+        split_beihai: exportSplitBeihai.value
       },
       { signal: exportAbortController.signal }
     )
@@ -5791,6 +5811,12 @@ kbd {
   box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.12);
 }
 
+.export-opt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .export-opt-box {
   background: var(--bg-card);
   border: 1px solid var(--border-color);
@@ -6190,7 +6216,8 @@ kbd {
     max-height: 92vh;
   }
   .export-date-grid,
-  .export-scope-grid {
+  .export-scope-grid,
+  .export-opt-grid {
     grid-template-columns: 1fr;
   }
   .sheets-chips-grid {

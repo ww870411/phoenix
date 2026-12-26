@@ -24,22 +24,37 @@
                   <h3>单位选择（多选）</h3>
                   <span class="panel-hint">已选 {{ selectedUnits.length }} / {{ unitOptions.length }}</span>
                 </div>
-                <div v-if="showNorthThreeScopeSwitch" class="scope-switch-bar">
+                <div class="scope-switch-bar">
                   <span class="scope-switch-label">集团全口径与单位范围：</span>
-                  <div class="query-mode-options">
+                  <div class="scope-switch-controls">
+                    <div v-if="showNorthThreeScopeSwitch" class="query-mode-options">
+                      <label
+                        v-for="opt in northThreeScopeOptions"
+                        :key="opt.value"
+                        class="chip radio"
+                        :class="{ 'is-selected': northThreeScope === opt.value }"
+                      >
+                        <input
+                          type="radio"
+                          name="northThreeScope"
+                          :value="opt.value"
+                          v-model="northThreeScope"
+                        />
+                        <span>{{ opt.label }}</span>
+                      </label>
+                    </div>
+                    <span
+                      v-if="showNorthThreeScopeSwitch"
+                      class="scope-switch-divider"
+                      aria-hidden="true"
+                    ></span>
                     <label
-                      v-for="opt in northThreeScopeOptions"
-                      :key="opt.value"
-                      class="chip radio"
-                      :class="{ 'is-selected': northThreeScope === opt.value }"
+                      class="chip checkbox scope-split-chip"
+                      :class="{ 'is-selected': splitBeihaiScope }"
+                      title="选中后在“北海热电厂”右侧展开“北海热电联产”与“北海水炉”两个子口径（保留全厂口径）"
                     >
-                      <input
-                        type="radio"
-                        name="northThreeScope"
-                        :value="opt.value"
-                        v-model="northThreeScope"
-                      />
-                      <span>{{ opt.label }}</span>
+                      <input type="checkbox" v-model="splitBeihaiScope" />
+                      <span>拆分北海口径</span>
                     </label>
                   </div>
                 </div>
@@ -48,7 +63,10 @@
                     v-for="unit in unitOptions"
                     :key="unit.value"
                     class="chip checkbox"
-                    :class="{ 'is-selected': selectedUnits.includes(unit.value) }"
+                    :class="{
+                      'is-selected': selectedUnits.includes(unit.value),
+                      'chip--sub-scope': unit.isSubScope,
+                    }"
                   >
                     <input
                       type="checkbox"
@@ -869,6 +887,13 @@ const northThreeScopeOptions = [
   { value: 'exclude', label: '不含北部三家单位' },
 ]
 const northThreeScope = ref('include')
+const splitBeihaiScope = ref(false)
+const BEIHAI_SUB_UNIT_KEYS = ['BeiHai_co_generation_Sheet', 'BeiHai_water_boiler_Sheet']
+const BEIHAI_SUB_UNIT_SET = new Set(BEIHAI_SUB_UNIT_KEYS)
+const BEIHAI_SUB_DEFAULT_LABELS = {
+  BeiHai_co_generation_Sheet: '北海热电联产',
+  BeiHai_water_boiler_Sheet: '北海水炉',
+}
 const NORTH_THREE_UNIT_KEYS = new Set(['JinZhou', 'BeiFang', 'JinPu', 'JinZhou_co_generation_sheet', 'BeiFang_Sheet', 'JinPu_Sheet'])
 const isNorthThreeUnit = (unit) => {
   const val = String(unit?.value || '').trim()
@@ -876,10 +901,28 @@ const isNorthThreeUnit = (unit) => {
   return NORTH_THREE_UNIT_KEYS.has(val) || ['金州热电', '北方热电', '金普热电', '金州', '北方', '金普'].includes(label)
 }
 const unitOptions = computed(() => {
+  let baseUnits = unitOptionsRaw.value.filter((unit) => !BEIHAI_SUB_UNIT_SET.has(unit?.value))
   if (showNorthThreeScopeSwitch.value && northThreeScope.value === 'exclude') {
-    return unitOptionsRaw.value.filter((unit) => !isNorthThreeUnit(unit))
+    baseUnits = baseUnits.filter((unit) => !isNorthThreeUnit(unit))
   }
-  return unitOptionsRaw.value
+  if (!splitBeihaiScope.value) {
+    return baseUnits
+  }
+  const dict = unitDict.value || {}
+  const subUnits = BEIHAI_SUB_UNIT_KEYS.map((key) => ({
+    value: key,
+    label: dict[key] || BEIHAI_SUB_DEFAULT_LABELS[key] || key,
+    isSubScope: true,
+  }))
+  const beihaiIdx = baseUnits.findIndex((unit) => unit?.value === 'BeiHai')
+  if (beihaiIdx >= 0) {
+    return [
+      ...baseUnits.slice(0, beihaiIdx + 1),
+      ...subUnits,
+      ...baseUnits.slice(beihaiIdx + 1),
+    ]
+  }
+  return [...baseUnits, ...subUnits]
 })
 const metricGroups = computed(() => resolveMetricGroups(schema.value))
 const unitDict = computed(() => schema.value?.unit_dict || {})
@@ -2008,6 +2051,7 @@ async function loadSchema() {
     }
     schema.value = payload
     northThreeScope.value = payload.unit_scope?.mode === 'comparable' ? 'exclude' : 'include'
+    splitBeihaiScope.value = false
     selectedUnits.value = []
     activeUnit.value = ''
     const defaultTempKey = temperatureMetricKey.value
@@ -2088,6 +2132,7 @@ function clearPreviewState() {
 }
 
 function resetSelections() {
+  splitBeihaiScope.value = false
   selectedUnits.value = []
   activeUnit.value = ''
   const defaultTempKey = temperatureMetricKey.value
@@ -2515,6 +2560,16 @@ watch(northThreeScope, (nextVal) => {
   }
 })
 
+watch(splitBeihaiScope, (enabled) => {
+  if (!enabled) {
+    const nextUnits = selectedUnits.value.filter((key) => !BEIHAI_SUB_UNIT_SET.has(key))
+    if (nextUnits.length !== selectedUnits.value.length) {
+      selectedUnits.value = nextUnits
+      ensureActiveUnitFromSelection()
+    }
+  }
+})
+
 function handleUnitSelection(unitKey, checked) {
   const next = [...selectedUnits.value]
   const exists = next.indexOf(unitKey)
@@ -2632,6 +2687,9 @@ function resolveValue(row, field) {
 }
 
 function computeRelativeRate(current, reference) {
+  if (current === null || current === undefined || reference === null || reference === undefined) {
+    return null
+  }
   const curr = Number(current)
   const ref = Number(reference)
   if (!Number.isFinite(curr) || !Number.isFinite(ref) || Math.abs(ref) < 1e-9) {
@@ -3100,6 +3158,12 @@ onBeforeUnmount(() => {
 .query-mode-options { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; background: #f1f5f9; border-radius: 8px; }
 .scope-switch-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; padding: 6px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; }
 .scope-switch-label { font-size: 12px; font-weight: 600; color: #334155; }
+.scope-switch-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.scope-switch-divider { width: 1px; height: 18px; background: #cbd5e1; }
+.scope-split-chip { padding: 4px 10px; border-radius: 6px; font-size: 12px; background: #fff; border-color: #cbd5e1; }
+.scope-split-chip input { margin: 0; }
+.unit-option-grid .chip--sub-scope { border-style: dashed; border-color: #93c5fd; background: #f8fbff; }
+.unit-option-grid .chip--sub-scope.is-selected { border-style: solid; border-color: var(--primary-400, #60a5fa); background: var(--primary-50, #eff6ff); }
 .query-mode-options .chip { padding: 4px 8px; border-radius: 5px; font-size: 12px; }
 .query-mode-options input { margin: 0; }
 .analysis-period-panel .date-subsection { margin: 0; padding: 0; border: 0; gap: 8px; }

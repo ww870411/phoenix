@@ -1639,3 +1639,177 @@ class PeriodReportTests(TestCase):
             else:
                 for col_i in range(tail_start_col, tail_start_col + 9):
                     self.assertIsNone(ws8.cell(excel_r_idx, col_i).value)
+
+    def test_export_xlsx_split_beihai_and_weekly_heat_efficiency_metrics(self):
+        """split_beihai=True 时：四张表紧跟 BeiHai 输出两子口径，计划/非拥有指标留空，经营指标与热效率置 0 并闭合，Sheet 7 新增供热量与全厂热效率。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        start, end = date(2026, 11, 8), date(2026, 11, 14)
+        db = MagicMock()
+        db.execute.return_value.mappings.return_value.all.return_value = []
+
+        def fake_analysis(company, keys, s, e, **kwargs):
+            if company == 'BeiHai':
+                return {
+                    'amount_heat_supply': {'value_biz_date': 45000.0},
+                    'amount_power_generation': {'value_biz_date': 120.0},
+                    'amount_power_sales': {'value_biz_date': 70.0},
+                    'eco_power_supply_income': {'value_biz_date': 23.1},
+                    'eco_inner_heat_supply_income': {'value_biz_date': 225.0},
+                    'eco_direct_income': {'value_biz_date': 248.1},
+                    'eco_marginal_profit': {'value_biz_date': 50.0},
+                    'eco_coal_cost': {'value_biz_date': 180.0},
+                    'eco_purchased_water_cost': {'value_biz_date': 18.1},
+                    'rate_overall_efficiency': {'value_biz_date': 0.85},
+                }
+            if company == 'BeiHai_co_generation_Sheet':
+                return {
+                    'amount_heat_supply': {'value_biz_date': 20000.0},
+                    'amount_power_generation': {'value_biz_date': 120.0},
+                    'amount_power_sales': {'value_biz_date': 70.0},
+                    'eco_power_supply_income': {'value_biz_date': 23.1},
+                    'eco_inner_heat_supply_income': {'value_biz_date': 100.0},
+                    'eco_direct_income': {'value_biz_date': 123.1},
+                    'eco_marginal_profit': {'value_biz_date': 20.0},
+                    'eco_coal_cost': {'value_biz_date': 90.0},
+                    'eco_purchased_water_cost': {'value_biz_date': 13.1},
+                    'rate_overall_efficiency': {'value_biz_date': 0.80},
+                }
+            if company == 'BeiHai_water_boiler_Sheet':
+                # 刻意缺失发电/售电/售电收入/天然气成本/热效率（模拟停炉），验证非拥有项留空、经营与热效率置 0
+                return {
+                    'amount_heat_supply': {'value_biz_date': 25000.0},
+                    'eco_inner_heat_supply_income': {'value_biz_date': 125.0},
+                    'eco_direct_income': {'value_biz_date': 125.0},
+                    'eco_marginal_profit': {'value_biz_date': 30.0},
+                    'eco_coal_cost': {'value_biz_date': 90.0},
+                    'eco_purchased_water_cost': {'value_biz_date': 5.0},
+                }
+            return {'amount_heat_supply': {'value_biz_date': 1000.0}, 'rate_overall_efficiency': {'value_biz_date': 0.82}}
+
+        def fake_plans(_db, s, e, **kwargs):
+            return {('BeiHai', 'amount_heat_supply'): 100000.0}, {('BeiHai', 'amount_heat_supply'): 20000.0}
+
+        from backend.services.heating_metrics.unit_scope import UnitScopePolicy
+        with patch(module + '.resolve_scope_policy', return_value=UnitScopePolicy(
+            global_mode='comparable', effective_mode='comparable',
+            cutoff_date=date(2026, 12, 17), stop_denom_mode='end_period',
+        )), patch(module + '._load_kdocs_gongre_net_complaints', return_value={'ok': False, 'note': ''}), \
+                patch(module + '.HeatingAnalysisEngine') as analysis, \
+                patch(module + '.compute_period_and_month_plans', side_effect=fake_plans), \
+                patch(module + '.compute_period_weather', return_value={}), \
+                patch(module + '.DailyDashboardEngine') as daily:
+            analysis.return_value.compute_analysis_rows.side_effect = fake_analysis
+            daily.return_value.compute_temperature_data.return_value = []
+
+            wb = openpyxl.load_workbook(
+                generate_period_report_xlsx(db, start, end, include_prev=False, north_three_scope='exclude', split_beihai=True)
+            )
+
+        expected_order = [
+            'Group', 'ZhuChengQu', 'BeiHai',
+            'BeiHai_co_generation_Sheet', 'BeiHai_water_boiler_Sheet',
+            'XiangHai', 'GongRe', 'ZhuangHe', 'YanJiuYuan',
+        ]
+
+        # 1. Sheet 1 主体顺序、文案、空值/置0/计划留空
+        ws1 = wb['指标对标全景总表']
+        self.assertIn('不含北部三家单位（可比模式，9家主体·含北海拆分）', ws1['A1'].value)
+        rows1 = list(ws1.iter_rows(min_row=3, values_only=True))
+        s1_codes_ordered = []
+        for r in rows1:
+            if r[0] and r[0] not in s1_codes_ordered:
+                s1_codes_ordered.append(r[0])
+        self.assertEqual(s1_codes_ordered, expected_order)
+
+        def _r1(code, key):
+            return next(r for r in rows1 if r[0] == code and r[3] == key)
+
+        # 计划列留空（has_prev=False 时：10..13 为期间计划/月计划，14 为当月累计实际值，15..16 为月计划完成率/偏差）
+        for sub_code, expected_mtd in (
+            ('BeiHai_co_generation_Sheet', 20000.0),
+            ('BeiHai_water_boiler_Sheet', 25000.0),
+        ):
+            heat_r = _r1(sub_code, 'amount_heat_supply')
+            self.assertEqual(heat_r[10:14], (None, None, None, None))
+            self.assertAlmostEqual(heat_r[14], expected_mtd, places=2)
+            self.assertEqual(heat_r[15:17], (None, None))
+            # 非拥有生产/单耗/投诉指标留空（同比增减与增幅也为空）
+            for blank_key in (
+                'amount_hot_water_sales', 'amount_steam_sales',
+                'amount_industrial_commercial_heat_sales', 'consumption_total_network_fill_water',
+                'rate_heat_per_10k_m2', 'amount_daily_net_complaints',
+            ):
+                br = _r1(sub_code, blank_key)
+                self.assertIsNone(br[6], f'{sub_code}.{blank_key} 本期应为空')
+                self.assertIsNone(br[7], f'{sub_code}.{blank_key} 同期应为空')
+                self.assertIsNone(br[8], f'{sub_code}.{blank_key} 同比增减应为空')
+            # 经营指标与热效率均置 0 或实数（绝不为 None）
+            for zero_or_val_key in (
+                'eco_direct_income', 'eco_total_cost', 'eco_marginal_profit',
+                'eco_power_supply_income', 'eco_heating_supply_income',
+                'eco_natural_gas_cost', 'rate_overall_efficiency',
+            ):
+                zr = _r1(sub_code, zero_or_val_key)
+                self.assertIsNotNone(zr[6], f'{sub_code}.{zero_or_val_key} 不应为空')
+
+        # 水炉发电量、售电量留空；售电收入、热效率（停炉缺值）置 0
+        self.assertIsNone(_r1('BeiHai_water_boiler_Sheet', 'amount_power_generation')[6])
+        self.assertIsNone(_r1('BeiHai_water_boiler_Sheet', 'amount_power_sales')[6])
+        self.assertEqual(_r1('BeiHai_water_boiler_Sheet', 'eco_power_supply_income')[6], 0.0)
+        self.assertEqual(_r1('BeiHai_water_boiler_Sheet', 'rate_overall_efficiency')[6], 0.0)
+        # 财务与供热量闭合校验：热电联产 + 水炉 == 北海热电厂
+        for k in ('amount_heat_supply', 'eco_direct_income', 'eco_total_cost', 'eco_marginal_profit'):
+            self.assertAlmostEqual(
+                _r1('BeiHai_co_generation_Sheet', k)[6] + _r1('BeiHai_water_boiler_Sheet', k)[6],
+                _r1('BeiHai', k)[6],
+                places=4,
+            )
+
+        # 2. Sheet 6 主体数量与计划留空
+        ws6 = wb['当月累计与月计划对标']
+        rows6 = list(ws6.iter_rows(min_row=3, values_only=True))
+        self.assertEqual({r[5] for r in rows6 if r[5]}, set(expected_order))
+        wb_heat6 = next(r for r in rows6 if r[5] == 'BeiHai_water_boiler_Sheet' and r[8] == 'amount_heat_supply')
+        self.assertIsNone(wb_heat6[12])  # 月度计划值留空
+        wb_gen6 = next(r for r in rows6 if r[5] == 'BeiHai_water_boiler_Sheet' and r[8] == 'amount_power_generation')
+        self.assertIsNone(wb_gen6[11])
+
+        # 3. Sheet 7 包含新增的供热量与全厂热效率，并校验百分比格式
+        ws7 = wb['历周精选指标趋势']
+        rows7 = list(ws7.iter_rows(min_row=3, values_only=True))
+        self.assertEqual({r[5] for r in rows7 if r[5]}, set(expected_order))
+        co_heat7 = next(r for r in rows7 if r[0] == '第2周(本期)' and r[5] == 'BeiHai_co_generation_Sheet' and r[8] == 'amount_heat_supply')
+        self.assertAlmostEqual(co_heat7[11], 20000.0, places=2)
+        co_eff7_idx = next(
+            idx for idx in range(3, ws7.max_row + 1)
+            if ws7.cell(idx, 1).value == '第2周(本期)'
+            and ws7.cell(idx, 6).value == 'BeiHai_co_generation_Sheet'
+            and ws7.cell(idx, 9).value == 'rate_overall_efficiency'
+        )
+        self.assertAlmostEqual(ws7.cell(co_eff7_idx, 12).value, 0.80, places=4)
+        self.assertEqual(ws7.cell(co_eff7_idx, 12).number_format, '0.00%')
+        wb_eff7 = next(r for r in rows7 if r[0] == '第2周(本期)' and r[5] == 'BeiHai_water_boiler_Sheet' and r[8] == 'rate_overall_efficiency')
+        self.assertEqual(wb_eff7[11], 0.0)
+
+        # 4. Sheet 8 每日宽表行数 = 14 天 × 9 主体 = 126 行
+        ws8 = wb['每日分主体指标宽表']
+        rows8 = list(ws8.iter_rows(min_row=3, values_only=True))
+        self.assertEqual(len(rows8), 126)
+        headers8 = list(ws8.values)[1]
+        gen_col = headers8.index('发电量(万kWh)')
+        eff_col = headers8.index('全厂热效率(%)')
+        wb_d_row = next(r for r in rows8 if r[0] == '2026-11-08' and r[1] == 'BeiHai_water_boiler_Sheet')
+        self.assertIsNone(wb_d_row[gen_col])
+        self.assertEqual(wb_d_row[eff_col], 0.0)
+
+        # 5. 路由参数 split_beihai 透传校验
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+        app.dependency_overrides[get_current_session] = lambda: SimpleNamespace(group='Global_admin')
+        with patch('backend.projects.daily_report_25_26.api.period_report.SessionLocal'), \
+                patch('backend.projects.daily_report_25_26.api.period_report.generate_period_report_xlsx', return_value=io.BytesIO(b'xlsx')) as mock_gen:
+            res = client.get('/period-report/export-xlsx?start=2026-12-18&end=2026-12-24&split_beihai=true&north_three_scope=exclude')
+            self.assertEqual(res.status_code, 200)
+            self.assertIs(mock_gen.call_args.kwargs.get('split_beihai'), True)
+            self.assertEqual(mock_gen.call_args.kwargs.get('north_three_scope'), 'exclude')

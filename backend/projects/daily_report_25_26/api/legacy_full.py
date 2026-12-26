@@ -4353,22 +4353,20 @@ def _execute_data_analysis_query_legacy(
             content={"ok": False, "message": f"未知单位: {unit_key or '未提供'}"},
         )
     unit_label = unit_dict.get(unit_key, unit_key)
-    is_beihai_sub_scope = scope_key in BEIHAI_SUB_SCOPES
-    sheet_name_filter: Optional[str] = scope_key if is_beihai_sub_scope else None
+    is_beihai_sub_scope, sheet_name_filter, db_unit_key = data_analysis_service.resolve_beihai_sub_scope(unit_key, scope_key)
     if profile_enabled:
         perf["unit_key"] = unit_key
         perf["scope_key"] = scope_key or None
         perf["is_beihai_sub_scope"] = is_beihai_sub_scope
 
     # 如果是北海分表，尝试使用更具体的子表名称作为 unit_label
-    if is_beihai_sub_scope:
-        # 优先尝试从 unit_dict 获取（如果前端已经把子表 key 放进去了）
-        # 或者直接硬编码映射，因为 BEIHAI_SUB_SCOPES 是固定的
-        if scope_key in unit_dict:
-            unit_label = unit_dict[scope_key]
-        elif scope_key == "BeiHai_co_generation_Sheet":
+    if is_beihai_sub_scope and sheet_name_filter:
+        # 优先使用配置字典名称，兼容按 unit_key 或 scope_key 传入子口径
+        if sheet_name_filter in unit_dict:
+            unit_label = unit_dict[sheet_name_filter]
+        elif sheet_name_filter == "BeiHai_co_generation_Sheet":
             unit_label = "北海热电联产"
-        elif scope_key == "BeiHai_water_boiler_Sheet":
+        elif sheet_name_filter == "BeiHai_water_boiler_Sheet":
             unit_label = "北海水炉"
 
     unknown_metrics = [key for key in ordered_metrics if key not in metric_dict]
@@ -4478,7 +4476,7 @@ def _execute_data_analysis_query_legacy(
         stage_started_at = perf_counter()
         analysis_rows = _query_analysis_rows(
             active_view_name,
-            unit_key,
+            db_unit_key,
             analysis_metric_keys,
             start_date,
             end_date,
@@ -4499,7 +4497,11 @@ def _execute_data_analysis_query_legacy(
 
     try:
         stage_started_at = perf_counter()
-        constant_rows = _query_constant_rows(unit_key, constant_metric_keys)
+        effective_constant_keys = data_analysis_service.filter_constant_metrics_for_sub_scope(
+            constant_metric_keys,
+            sheet_name_filter,
+        )
+        constant_rows = _query_constant_rows(db_unit_key, effective_constant_keys)
         if profile_enabled:
             perf["constant_query_ms"] = round((perf_counter() - stage_started_at) * 1000, 2)
             perf["constant_metric_count"] = len(constant_metric_keys)
@@ -4561,7 +4563,7 @@ def _execute_data_analysis_query_legacy(
                     timeline_rows_map.update(
                         _query_analysis_timeline(
                             timeline_view_name,
-                            unit_key,
+                            db_unit_key,
                             analysis_metric_keys,
                             start_date,
                             end_date,
@@ -4617,7 +4619,7 @@ def _execute_data_analysis_query_legacy(
                 if analysis_metric_keys:
                     prev_rows_map = _query_analysis_rows(
                         active_view_name,
-                        unit_key,
+                        db_unit_key,
                         analysis_metric_keys,
                         prev_start,
                         prev_end,
@@ -4743,7 +4745,11 @@ def _execute_data_analysis_query_legacy(
         elif value_type == "constant" and key in const_value_map:
             prev_val = const_value_map[key][0]
         elif prev_rows_map and key in prev_rows_map:
-            prev_val = _decimal_to_float(prev_rows_map[key].get("value"))
+            prev_row_entry = prev_rows_map[key]
+            prev_raw_val = prev_row_entry.get("value_biz_date")
+            if prev_raw_val is None:
+                prev_raw_val = prev_row_entry.get("value")
+            prev_val = _decimal_to_float(prev_raw_val)
 
         if prev_val is not None:
             prev_val = _scale_metric_value(key, prev_val)
@@ -4895,7 +4901,9 @@ def _execute_data_analysis_query_legacy(
 
     plan_comparison_payload: Optional[Dict[str, Any]] = None
     plan_comparison_note: Optional[str] = None
-    if data_analysis_service._is_same_month(start_date, end_date):
+    if is_beihai_sub_scope:
+        plan_comparison_note = data_analysis_service.BEIHAI_SUB_PLAN_NOTE
+    elif data_analysis_service._is_same_month(start_date, end_date):
         stage_started_at = perf_counter()
         (
             plan_comparison_payload,

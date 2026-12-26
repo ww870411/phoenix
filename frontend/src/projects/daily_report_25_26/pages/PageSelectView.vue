@@ -284,6 +284,7 @@ const canApproveUnit = (unit) => auth.canApproveUnit(unit, projectKey)
 const canRevokeUnit = (unit) => auth.canRevokeUnit(unit, projectKey)
 const rawPages = ref([])
 const pages = ref([])
+const remoteProjectName = ref('')
 const loading = ref(false)
 const errorMessage = ref('')
 const workflow = ref(null)
@@ -302,8 +303,9 @@ async function loadPages() {
   loading.value = true
   errorMessage.value = ''
   try {
-    await ensureProjectsLoaded()
+    await ensureProjectsLoaded(true).catch(() => {})
     const response = await listPages(projectKey)
+    remoteProjectName.value = typeof response?.project_name === 'string' ? response.project_name.trim() : ''
     rawPages.value = Array.isArray(response?.pages) ? response.pages : []
     pages.value = withAdminExclusivePages(filterVisiblePages(auth.filterPages(projectKey, rawPages.value)), projectKey, auth.user)
     if (!pages.value.length) {
@@ -447,7 +449,11 @@ const categorizedGroups = computed(() => {
   return result
 })
 
-const projectName = computed(() => getProjectNameById(projectKey) ?? projectKey)
+const projectName = computed(() => {
+  const resolved = getProjectNameById(projectKey)
+  if (resolved && resolved !== projectKey) return resolved
+  return remoteProjectName.value || projectKey
+})
 const isWorkflowExempt = computed(() => {
   const exempt = ['monthly_data_show', 'insulation_pipe_supply_2026', 'smart_heating_platform', 'meeting_assistant']
   return exempt.includes(projectKey)

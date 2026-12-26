@@ -72,6 +72,9 @@ export function buildStyledUnitWorksheet(result, context = {}) {
     return row[field]
   }
   const computeRate = (currRaw, refRaw) => {
+    if (currRaw === null || currRaw === undefined || refRaw === null || refRaw === undefined) {
+      return null
+    }
     const curr = Number(currRaw)
     const ref = Number(refRaw)
     if (!Number.isFinite(curr) || !Number.isFinite(ref) || Math.abs(ref) < 1e-9) return null

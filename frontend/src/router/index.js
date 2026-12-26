@@ -352,7 +352,7 @@ router.beforeEach(async (to) => {
     return true
   }
 
-  // 5.3 智慧供热平台精算模块页面群：严格仅限 Global_admin 访问（直接以角色放行，不因本地旧缓存误拦）
+  // 5.3 智慧供热管理平台数智分析与辅助决策系统页面群：严格仅限 Global_admin 访问（直接以角色放行，不因本地旧缓存误拦）
   if (to.path.startsWith('/projects/smart_heating_platform/pages/')) {
     if (!auth.isGlobalAdmin) {
       return makeForbiddenRedirect(to, 'smart_heating_platform', String(to.path.split('/').pop() || ''))

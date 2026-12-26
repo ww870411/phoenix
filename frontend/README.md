@@ -1,3 +1,12 @@
+## 2026-12-26 周期运行汇报导出弹窗新增「拆分北海口径」选项 (`PeriodReportView.vue`, `api.js`)
+
+- `src/projects/daily_report_25_26/pages/PeriodReportView.vue` 的「📊 生产运行数据导出 (XLSX)」配置弹窗将「包含上期值」与新增的「拆分北海口径 (热电联产 / 水炉)」（默认选中，每次打开弹窗重置为 `true`）以双列网格并列排布，动态联动主体数（`12/9` 或 `10/7` 家）与 Sheet 7 文案（`32 项业务指标`，含供热量与全厂热效率）。
+- `src/projects/daily_report_25_26/services/api.js` 的 `exportPeriodReportXlsx()` 支持向 `/period-report/export-xlsx` 透传布尔参数 `split_beihai`。
+
+## 2026-12-26 数据查询与分析页新增「拆分北海口径」选项 (`DataAnalysisView.vue`, `analysisExcelExport.js`)
+
+- `src/projects/daily_report_25_26/pages/DataAnalysisView.vue` 将「集团全口径与单位范围」控制栏改为常驻渲染，在右侧新增默认不选中的「拆分北海口径」复选框（全局处于停报/可比模式时与含/不含北部三家单选组以竖线分隔并排显示，正常模式单独显示）；勾选后保留「北海热电厂」并在其后紧跟展开虚线样式的「北海热电联产」「北海水炉」两个子口径，取消勾选或重置时自动收起并移除已选子口径；同时加固 `computeRelativeRate()` 与 `src/projects/daily_report_25_26/utils/analysisExcelExport.js` 的 `computeRate()` 在 `null/undefined` 时返回 `null`，避免缺失指标（`—`）的同比/环比误算为 `-100%`。
+
 ## 2026-12-21 R2 云端备份后台新增「恢复数据库」入口 (`AdminConsoleView.vue`, `api.js`)
 
 - `src/projects/daily_report_25_26/pages/AdminConsoleView.vue` 的「☁️ R2 云端备份」Tab 在批次头、批次数据库文件行与平铺列表新增「🔄 恢复数据库 / 恢复」按钮及拉取校验进度卡片；通过新增 API 拉取并校验完整性后，自动刷新本地备份列表并打开既有「高级数据库还原配置控制台」（二次确认后再执行恢复）。

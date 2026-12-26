@@ -1,5 +1,5 @@
 <template>
-  <nav class="shp-subnav card elevated" aria-label="智慧供热平台精算模块功能导航">
+  <nav class="shp-subnav card elevated" aria-label="智慧供热管理平台数智分析与辅助决策系统功能导航">
     <div class="subnav-links">
       <button
         v-for="item in navItems"

@@ -27,6 +27,37 @@ TEMPERATURE_COLUMN_MAP = {
 }
 TEMPERATURE_UNIT = "℃"
 BEIHAI_SUB_SCOPES = {"BeiHai_co_generation_Sheet", "BeiHai_water_boiler_Sheet"}
+BEIHAI_SUB_EXCLUDED_CONSTANTS = {
+    "BeiHai_co_generation_Sheet": {"price_natural_gas"},
+    "BeiHai_water_boiler_Sheet": {"price_power_sales", "price_natural_gas"},
+}
+BEIHAI_SUB_PLAN_NOTE = "月度计划按北海热电厂全厂口径下达，子口径暂不单独计算计划完成率"
+
+
+def resolve_beihai_sub_scope(unit_key: str, scope_key: str = "") -> Tuple[bool, Optional[str], str]:
+    """解析北海子口径：返回 (是否子口径, sheet_name过滤器, 底层查询company键)。"""
+    norm_scope = (scope_key or "").strip()
+    norm_unit = (unit_key or "").strip()
+    if norm_scope in BEIHAI_SUB_SCOPES:
+        return True, norm_scope, "BeiHai"
+    if norm_unit in BEIHAI_SUB_SCOPES:
+        return True, norm_unit, "BeiHai"
+    return False, None, norm_unit
+
+
+def filter_constant_metrics_for_sub_scope(
+    metric_keys: Sequence[str],
+    sheet_name: Optional[str],
+) -> List[str]:
+    """过滤北海子口径不适用的单价常量指标，使其在结果中标记为缺失（—）。"""
+    if not sheet_name:
+        return list(metric_keys)
+    excluded = BEIHAI_SUB_EXCLUDED_CONSTANTS.get(sheet_name)
+    if not excluded:
+        return list(metric_keys)
+    return [key for key in metric_keys if key not in excluded]
+
+
 PERCENTAGE_SCALE_METRICS = {
     "rate_overall_efficiency",
     "rate_steam_network_loss",
@@ -36,11 +67,8 @@ PERCENTAGE_SCALE_METRICS = {
 
 # 映射填报表 Key -> 计划表 Company Key
 # 即使后端已有 fuzzy 匹配逻辑，显式映射能避免潜在的大小写或后缀问题
+# 注意：北海子口径无分项月计划，不映射到全厂 BeiHai，避免完成率失真
 PLAN_UNIT_MAPPING = {
-    "BeiHai_co_generation_Sheet": "BeiHai",
-    "BeiHai_water_boiler_Sheet": "BeiHai",
-    "BeiHai_co_generation_sheet": "BeiHai", # 兼容大小写
-    "BeiHai_water_boiler_sheet": "BeiHai",
     "XiangHai_co_generation_sheet": "XiangHai",
     "JinPu_co_generation_sheet": "JinPu",
     "JinZhou_co_generation_sheet": "JinZhou",
@@ -356,8 +384,7 @@ def execute_data_analysis_query(payload, schema_payload: Dict[str, Any]) -> JSON
             content={"ok": False, "message": f"未知单位: {unit_key or '未提供'}"},
         )
     unit_label = unit_dict.get(unit_key, unit_key)
-    is_beihai_sub_scope = scope_key in BEIHAI_SUB_SCOPES
-    sheet_name_filter: Optional[str] = scope_key if is_beihai_sub_scope else None
+    is_beihai_sub_scope, sheet_name_filter, db_unit_key = resolve_beihai_sub_scope(unit_key, scope_key)
 
     unknown_metrics = [key for key in ordered_metrics if key not in metric_dict]
     if unknown_metrics:
@@ -412,7 +439,7 @@ def execute_data_analysis_query(payload, schema_payload: Dict[str, Any]) -> JSON
             analysis_mode_value,
         )
     # 使用公司口径做常量/指标映射，但查询可按 sheet 过滤
-    unit_key_for_query = unit_key
+    unit_key_for_query = db_unit_key
 
     metric_group_lookup = _build_metric_group_lookup(metric_groups)
     analysis_metric_keys: List[str] = []
@@ -438,12 +465,7 @@ def execute_data_analysis_query(payload, schema_payload: Dict[str, Any]) -> JSON
             continue
         analysis_metric_keys.append(key)
 
-    if unsupported_metrics:
-        labels = [metric_dict.get(key, key) for key in unsupported_metrics]
-        return JSONResponse(
-            status_code=400,
-            content={"ok": False, "message": f"当前视图不支持以下指标: {', '.join(labels)}"},
-        )
+    unsupported_metric_labels = [metric_dict.get(key, key) for key in unsupported_metrics]
 
     try:
         analysis_rows = _query_analysis_rows(
@@ -464,7 +486,11 @@ def execute_data_analysis_query(payload, schema_payload: Dict[str, Any]) -> JSON
         )
 
     try:
-        constant_rows = _query_constant_rows(unit_key, constant_metric_keys)
+        effective_constant_keys = filter_constant_metrics_for_sub_scope(
+            constant_metric_keys,
+            sheet_name_filter,
+        )
+        constant_rows = _query_constant_rows(unit_key_for_query, effective_constant_keys)
     except Exception as exc:  # pylint: disable=broad-except
         return JSONResponse(
             status_code=500,
@@ -680,6 +706,10 @@ def execute_data_analysis_query(payload, schema_payload: Dict[str, Any]) -> JSON
             )
 
     warnings: List[str] = []
+    if unsupported_metric_labels:
+        warnings.append(
+            "当前视图不支持以下指标，已按缺失处理：{}".format(", ".join(unsupported_metric_labels))
+        )
     if missing_metrics:
         warnings.append(
             "以下指标暂无可返回数据：{}".format(", ".join(item["label"] for item in missing_metrics))
@@ -687,7 +717,9 @@ def execute_data_analysis_query(payload, schema_payload: Dict[str, Any]) -> JSON
 
     plan_comparison_payload: Optional[Dict[str, Any]] = None
     plan_comparison_note: Optional[str] = None
-    if _is_same_month(start_date, end_date):
+    if is_beihai_sub_scope:
+        plan_comparison_note = BEIHAI_SUB_PLAN_NOTE
+    elif _is_same_month(start_date, end_date):
         (
             plan_comparison_payload,
             plan_comparison_note,
@@ -764,10 +796,12 @@ def execute_data_analysis_query(payload, schema_payload: Dict[str, Any]) -> JSON
                         # 执行上期查询
                         prev_analysis_rows = _query_analysis_rows(
                             active_view_name,
-                            unit_key,
+                            unit_key_for_query,
                             analysis_metric_keys,
                             prev_start_date,
-                            prev_end_date
+                            prev_end_date,
+                            sheet_name=sheet_name_filter,
+                            north_three_scope=getattr(payload, "north_three_scope", None),
                         )
                         
                         # 将上期数据注入 current rows

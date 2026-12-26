@@ -1,0 +1,2193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>凤凰计划 · 数智经营专刊｜生产日报数据资产深度发掘与新评价体系</title>
+  <style>
+    :root {
+      --navy: #16324f;
+      --navy-mid: #244a72;
+      --navy-soft: #eef3f8;
+      --navy-border: #c5d4e4;
+      --terra: #9a3412;
+      --terra-soft: #fff6f1;
+      --terra-border: #f4c8b4;
+      --emerald: #047857;
+      --emerald-soft: #effaf5;
+      --emerald-border: #a7e0c9;
+      --amber: #b45309;
+      --amber-soft: #fffbeb;
+      --amber-border: #f6d58b;
+      --slate: #1e293b;
+      --muted: #475569;
+      --light: #64748b;
+      --rule: #cbd5e1;
+      --rule-soft: #e2e8f0;
+      --cream: #fffbf5;
+      --paper-tint: #f8fafc;
+      --desk: #e5e8ee;
+      --serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif;
+      --sans: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+      --mono: "Cascadia Mono", "Consolas", "Courier New", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--desk);
+      color: var(--slate);
+      font-family: var(--sans);
+      font-size: 9.05pt;
+      line-height: 1.54;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    /* ==================== 屏幕悬浮工具栏（打印隐藏） ==================== */
+    .screen-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 9px 22px;
+      background: var(--navy);
+      color: #f8fafc;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.24);
+    }
+    .toolbar-left {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .toolbar-brand {
+      font-family: var(--serif);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+    }
+    .toolbar-tip {
+      font-size: 11.5px;
+      color: #cbd5e1;
+    }
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .nav-pill {
+      appearance: none;
+      text-decoration: none;
+      color: #e2e8f0;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .nav-pill:hover {
+      background: rgba(255, 255, 255, 0.18);
+      color: #fff;
+    }
+    .print-btn {
+      appearance: none;
+      margin-left: 6px;
+      background: var(--terra);
+      border: 1px solid #c2410c;
+      color: #ffffff;
+      border-radius: 6px;
+      padding: 6px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .print-btn:hover {
+      background: #7c2d12;
+    }
+
+    /* ==================== A4 纸张框架 ==================== */
+    .magazine-desk {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 0 42px;
+      gap: 20px;
+    }
+    .a4-page {
+      width: 210mm;
+      min-height: 297mm;
+      padding: 11.5mm 13.5mm 11mm 13.5mm;
+      background: #ffffff;
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+    .page-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    /* ==================== 页眉页脚 ==================== */
+    .running-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 4px;
+      margin-bottom: 8px;
+      border-bottom: 1.8px solid var(--navy);
+      font-size: 7.5pt;
+      color: var(--light);
+      letter-spacing: 0.3px;
+    }
+    .running-header .rh-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .running-header .rh-section {
+      font-weight: 700;
+      color: var(--navy);
+      text-transform: uppercase;
+    }
+    .running-header .rh-dot {
+      color: var(--terra);
+      font-weight: 900;
+    }
+    .running-header .rh-issue {
+      font-family: var(--mono);
+      font-size: 7.2pt;
+      color: var(--muted);
+    }
+
+    .running-footer {
+      margin-top: 8px;
+      padding-top: 5px;
+      border-top: 1px solid var(--rule);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 7.4pt;
+      color: var(--light);
+    }
+    .running-footer .rf-page {
+      font-family: var(--mono);
+      font-weight: 700;
+      color: var(--navy);
+      letter-spacing: 0.6px;
+    }
+
+    /* ==================== 封面报头 ==================== */
+    .cover-masthead {
+      background: var(--navy);
+      color: #ffffff;
+      padding: 15px 18px 13px;
+      border-radius: 3px;
+      border-bottom: 5px solid var(--terra);
+      position: relative;
+    }
+    .masthead-top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.24);
+      padding-bottom: 5px;
+      margin-bottom: 9px;
+      font-size: 7.6pt;
+      letter-spacing: 1.4px;
+      color: #dbeafe;
+      font-weight: 600;
+    }
+    .masthead-badge {
+      background: var(--terra);
+      color: #fff;
+      padding: 1.5px 8px;
+      border-radius: 2px;
+      font-size: 7pt;
+      letter-spacing: 0.8px;
+    }
+    .cover-title {
+      font-family: var(--serif);
+      font-size: 20.5pt;
+      font-weight: 800;
+      line-height: 1.24;
+      margin: 0 0 6px 0;
+      letter-spacing: 0.5px;
+    }
+    .cover-subtitle {
+      font-size: 9.6pt;
+      color: #e2e8f0;
+      margin: 0;
+      line-height: 1.45;
+      font-weight: 400;
+    }
+    .cover-meta-strip {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 9px;
+      padding-top: 7px;
+      border-top: 1px dashed rgba(255, 255, 255, 0.25);
+      font-size: 7.6pt;
+      color: #cbd5e1;
+    }
+    .cover-meta-strip strong {
+      color: #ffffff;
+    }
+
+    /* ==================== 卷首导语 ==================== */
+    .editorial-lead {
+      background: var(--cream);
+      border-left: 4px solid var(--terra);
+      border-top: 1px solid var(--terra-border);
+      border-right: 1px solid var(--terra-border);
+      border-bottom: 1px solid var(--terra-border);
+      padding: 9px 13px;
+      border-radius: 0 3px 3px 0;
+    }
+    .editorial-label {
+      display: inline-block;
+      font-size: 7.2pt;
+      font-weight: 800;
+      letter-spacing: 1.1px;
+      color: var(--terra);
+      margin-bottom: 3px;
+    }
+    .editorial-lead p {
+      margin: 0;
+      font-size: 8.95pt;
+      color: var(--slate);
+      line-height: 1.56;
+    }
+    .editorial-lead .lead-stat {
+      font-weight: 700;
+      color: var(--navy);
+    }
+
+    /* ==================== 章节标题 ==================== */
+    .chapter-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 3px;
+      border-bottom: 1.5px solid var(--navy);
+      margin-top: 2px;
+    }
+    .chapter-head.terra {
+      border-bottom-color: var(--terra);
+    }
+    .chapter-head.emerald {
+      border-bottom-color: var(--emerald);
+    }
+    .chapter-head.amber {
+      border-bottom-color: var(--amber);
+    }
+    .chapter-title-group {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .chapter-num {
+      font-family: var(--serif);
+      font-size: 13.5pt;
+      font-weight: 800;
+      color: var(--terra);
+      line-height: 1;
+    }
+    .chapter-head.navy .chapter-num { color: var(--navy); }
+    .chapter-head.emerald .chapter-num { color: var(--emerald); }
+    .chapter-head.amber .chapter-num { color: var(--amber); }
+    .chapter-title {
+      font-family: var(--serif);
+      font-size: 12.6pt;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 0;
+      letter-spacing: 0.2px;
+    }
+    .chapter-kicker {
+      font-size: 7.4pt;
+      color: var(--light);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .sub-heading {
+      font-family: var(--serif);
+      font-size: 9.8pt;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 0 0 4px 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .sub-heading::before {
+      content: "";
+      display: inline-block;
+      width: 3px;
+      height: 11px;
+      background: var(--terra);
+      border-radius: 1px;
+    }
+
+    /* ==================== 网格与卡片 ==================== */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 7px;
+    }
+    .grid-asym-wide {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 9px;
+    }
+    .grid-asym-narrow {
+      display: grid;
+      grid-template-columns: 1fr 1.22fr;
+      gap: 9px;
+    }
+
+    /* 数据底座小卡 */
+    .asset-card {
+      background: var(--paper-tint);
+      border: 1px solid var(--rule);
+      border-top: 3px solid var(--navy);
+      border-radius: 3px;
+      padding: 7.5px 9px;
+    }
+    .asset-card.c-terra { border-top-color: var(--terra); background: #fff9f5; }
+    .asset-card.c-emerald { border-top-color: var(--emerald); background: #f4fbf8; }
+    .asset-card.c-amber { border-top-color: var(--amber); background: #fffdf4; }
+    .asset-card .ac-tag {
+      font-family: var(--mono);
+      font-size: 6.7pt;
+      color: var(--light);
+      display: block;
+      margin-bottom: 2px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .asset-card h4 {
+      font-family: var(--serif);
+      font-size: 9.2pt;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 0 0 3px 0;
+    }
+    .asset-card p {
+      margin: 0;
+      font-size: 7.75pt;
+      color: var(--muted);
+      line-height: 1.44;
+    }
+
+    /* 指标杂志卡片 */
+    .metric-card {
+      border: 1px solid var(--rule);
+      border-left: 3.5px solid var(--navy);
+      border-radius: 3px;
+      background: #ffffff;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4.5px;
+    }
+    .metric-card.tint {
+      background: var(--paper-tint);
+    }
+    .metric-card.accent-terra {
+      border-left-color: var(--terra);
+      background: #fffdfb;
+    }
+    .metric-card.accent-emerald {
+      border-left-color: var(--emerald);
+      background: #f9fefb;
+    }
+    .metric-card.accent-amber {
+      border-left-color: var(--amber);
+      background: #fffdf7;
+    }
+    .mc-head {
+      display: flex;
+      align-items: center;
+      gap: 6.5px;
+    }
+    .mc-no {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 21px;
+      height: 18px;
+      padding: 0 4px;
+      background: var(--navy);
+      color: #ffffff;
+      font-family: var(--mono);
+      font-size: 7.6pt;
+      font-weight: 700;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+    .metric-card.accent-terra .mc-no { background: var(--terra); }
+    .metric-card.accent-emerald .mc-no { background: var(--emerald); }
+    .metric-card.accent-amber .mc-no { background: var(--amber); }
+    .mc-title {
+      font-family: var(--serif);
+      font-size: 9.7pt;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 0;
+      line-height: 1.25;
+      flex: 1;
+    }
+    .mc-pill {
+      font-size: 6.8pt;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--navy-border);
+      background: var(--navy-soft);
+      color: var(--navy);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .mc-pill.p0 {
+      background: var(--emerald-soft);
+      border-color: var(--emerald-border);
+      color: var(--emerald);
+    }
+    .mc-pill.p1 {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: var(--amber);
+    }
+    .mc-pill.p2 {
+      background: var(--terra-soft);
+      border-color: var(--terra-border);
+      color: var(--terra);
+    }
+
+    .formula-box {
+      font-family: var(--mono);
+      font-size: 7.6pt;
+      line-height: 1.46;
+      background: #f1f5f9;
+      border: 1px solid #d5dee8;
+      border-radius: 2.5px;
+      padding: 4.5px 7px;
+      color: #0f172a;
+    }
+    .formula-box strong {
+      color: var(--navy);
+    }
+    .mc-text {
+      margin: 0;
+      font-size: 8.2pt;
+      color: var(--slate);
+      line-height: 1.48;
+    }
+    .mc-text b {
+      color: var(--navy);
+    }
+    .mc-insight {
+      font-size: 7.9pt;
+      line-height: 1.44;
+      color: var(--muted);
+      background: var(--cream);
+      border-left: 2.5px solid var(--amber);
+      padding: 3.5px 7px;
+      margin-top: 1px;
+    }
+    .mc-insight strong {
+      color: var(--terra);
+    }
+    .mc-list {
+      margin: 0;
+      padding-left: 14px;
+      font-size: 8.1pt;
+      color: var(--slate);
+      line-height: 1.46;
+    }
+    .mc-list li {
+      margin-bottom: 2px;
+    }
+    .mc-list li:last-child {
+      margin-bottom: 0;
+    }
+
+    /* ==================== 编者按金句拉引框 ==================== */
+    .pull-quote {
+      border-top: 2px solid var(--terra);
+      border-bottom: 2px solid var(--terra);
+      background: var(--terra-soft);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      border-radius: 2px;
+    }
+    .pq-mark {
+      font-family: Georgia, serif;
+      font-size: 30pt;
+      line-height: 0.7;
+      color: var(--terra);
+      opacity: 0.55;
+      font-weight: 900;
+      flex-shrink: 0;
+      margin-top: 6px;
+    }
+    .pq-body p {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 9.7pt;
+      font-weight: 700;
+      color: #5c1f0c;
+      line-height: 1.46;
+    }
+    .pq-source {
+      font-family: var(--sans);
+      font-size: 7.4pt;
+      font-weight: 600;
+      color: var(--terra);
+      margin-top: 2px;
+      display: block;
+    }
+
+    /* ==================== 图表容器 ==================== */
+    .figure-box {
+      border: 1px solid var(--navy-border);
+      background: #fbfcfe;
+      border-radius: 3px;
+      padding: 7px 10px 6px;
+    }
+    .figure-title {
+      font-size: 7.9pt;
+      font-weight: 700;
+      color: var(--navy);
+      margin: 0 0 4px 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .figure-title span.fig-note {
+      font-weight: 400;
+      font-size: 7pt;
+      color: var(--light);
+    }
+    .figure-box svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .figure-caption {
+      font-size: 7.2pt;
+      color: var(--light);
+      margin-top: 3px;
+      line-height: 1.38;
+    }
+
+    /* ==================== 杂志目录 ==================== */
+    .toc-box {
+      border: 1px solid var(--rule);
+      border-top: 3px solid var(--navy);
+      padding: 8px 11px;
+      background: #ffffff;
+      border-radius: 2px;
+    }
+    .toc-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px 16px;
+      margin-top: 4px;
+    }
+    .toc-item {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 7.9pt;
+      padding: 2.5px 0;
+      border-bottom: 1px dotted #cbd5e1;
+    }
+    .toc-item .ti-page {
+      font-family: var(--mono);
+      font-size: 7.3pt;
+      font-weight: 700;
+      color: var(--terra);
+      flex-shrink: 0;
+    }
+    .toc-item .ti-title {
+      font-weight: 700;
+      color: var(--navy);
+    }
+    .toc-item .ti-sub {
+      color: var(--light);
+      font-size: 7.3pt;
+      margin-left: auto;
+      white-space: nowrap;
+    }
+
+    /* ==================== 表格 ==================== */
+    .mag-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 7.7pt;
+      line-height: 1.4;
+    }
+    .mag-table thead th {
+      background: var(--navy);
+      color: #ffffff;
+      font-weight: 700;
+      text-align: left;
+      padding: 5px 6.5px;
+      border: 1px solid var(--navy);
+      white-space: nowrap;
+    }
+    .mag-table tbody td {
+      padding: 4.5px 6.5px;
+      border: 1px solid var(--rule);
+      vertical-align: top;
+      color: var(--slate);
+    }
+    .mag-table tbody tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+    .mag-table code {
+      font-family: var(--mono);
+      font-size: 6.95pt;
+      background: #eef2f6;
+      padding: 0.5px 3px;
+      border-radius: 2px;
+      color: #0f172a;
+    }
+    .badge-lvl {
+      display: inline-block;
+      font-size: 6.9pt;
+      font-weight: 800;
+      padding: 1px 5.5px;
+      border-radius: 2px;
+      white-space: nowrap;
+    }
+    .badge-lvl.p0 { background: var(--emerald); color: #fff; }
+    .badge-lvl.p1 { background: var(--amber); color: #fff; }
+    .badge-lvl.p2 { background: var(--terra); color: #fff; }
+
+    /* ==================== 勾选卡片 & 批注区 ==================== */
+    .pilot-card {
+      border: 1.5px solid var(--navy-border);
+      border-top: 4px solid var(--emerald);
+      border-radius: 3px;
+      background: #fbfefd;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .pilot-card.pc-2 { border-top-color: var(--terra); background: #fffdfb; }
+    .pilot-card.pc-3 { border-top-color: var(--navy); background: #fafcff; }
+    .pilot-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+    }
+    .print-checkbox {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border: 1.6px solid var(--navy);
+      border-radius: 2px;
+      flex-shrink: 0;
+      margin-top: 2px;
+      background: #fff;
+    }
+    .pilot-head h4 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 9.2pt;
+      font-weight: 800;
+      color: var(--navy);
+      line-height: 1.3;
+    }
+    .pilot-meta {
+      font-size: 7.2pt;
+      color: var(--emerald);
+      font-weight: 700;
+    }
+    .pilot-card.pc-2 .pilot-meta { color: var(--terra); }
+    .pilot-card.pc-3 .pilot-meta { color: var(--navy-mid); }
+    .pilot-card p {
+      margin: 0;
+      font-size: 7.85pt;
+      color: var(--muted);
+      line-height: 1.44;
+    }
+
+    .notes-box {
+      border: 1.2px solid var(--navy-border);
+      border-radius: 3px;
+      background: #ffffff;
+      padding: 9px 12px 10px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .notes-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 1.2px solid var(--navy);
+      padding-bottom: 3px;
+      margin-bottom: 6px;
+    }
+    .notes-header h4 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 9.5pt;
+      font-weight: 800;
+      color: var(--navy);
+    }
+    .notes-header span {
+      font-size: 7.2pt;
+      color: var(--light);
+    }
+    .notes-checks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      font-size: 7.8pt;
+      color: var(--slate);
+      margin-bottom: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px dashed var(--rule);
+    }
+    .notes-checks span {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .notes-checks i {
+      display: inline-block;
+      width: 9.5px;
+      height: 9.5px;
+      border: 1.2px solid var(--muted);
+      border-radius: 1.5px;
+    }
+    .notes-lines {
+      flex: 1;
+      min-height: 62mm;
+      background-image: repeating-linear-gradient(
+        to bottom,
+        transparent 0,
+        transparent 7.2mm,
+        #d8e0e9 7.2mm,
+        #d8e0e9 7.45mm
+      );
+      position: relative;
+    }
+    .notes-sign-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 18px;
+      margin-top: 8px;
+      padding-top: 6px;
+      font-size: 7.8pt;
+      color: var(--muted);
+    }
+    .notes-sign-row div {
+      flex: 1;
+      border-bottom: 1px solid #94a3b8;
+      padding-bottom: 2px;
+    }
+
+    /* 小标签条 */
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 2px;
+    }
+    .mini-tag {
+      font-size: 7pt;
+      color: var(--muted);
+      background: #f1f5f9;
+      border: 1px solid #dce3eb;
+      padding: 1px 6px;
+      border-radius: 2px;
+    }
+    .highlight-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 7px;
+      background: var(--navy-soft);
+      border: 1px solid var(--navy-border);
+      padding: 7px 10px;
+      border-radius: 3px;
+    }
+    .hs-item {
+      border-left: 2.5px solid var(--terra);
+      padding-left: 7px;
+    }
+    .hs-item b {
+      display: block;
+      font-size: 8.1pt;
+      color: var(--navy);
+    }
+    .hs-item span {
+      font-size: 7.4pt;
+      color: var(--muted);
+      line-height: 1.38;
+      display: block;
+    }
+
+    .matrix-quads {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px;
+      margin-top: 3px;
+    }
+    .mq-cell {
+      font-size: 7.3pt;
+      padding: 3.5px 6px;
+      border-radius: 2px;
+      border: 1px solid var(--rule);
+      line-height: 1.36;
+    }
+    .mq-cell b { display: block; font-size: 7.5pt; }
+    .mq-1 { background: #fef2f2; border-color: #f5b7b1; color: #7f1d1d; }
+    .mq-2 { background: #fffbeb; border-color: #f6d58b; color: #78350f; }
+    .mq-3 { background: #f0fdf4; border-color: #a7e0c9; color: #064e3b; }
+    .mq-4 { background: #eff6ff; border-color: #bfdbfe; color: #1e3a8a; }
+
+    /* ==================== 打印专属控制 ==================== */
+    @page {
+      size: A4 portrait;
+      margin: 0;
+    }
+    @media print {
+      html, body {
+        background: #ffffff;
+        margin: 0;
+        padding: 0;
+      }
+      .screen-toolbar {
+        display: none !important;
+      }
+      .magazine-desk {
+        display: block;
+        padding: 0;
+        margin: 0;
+      }
+      .a4-page {
+        width: 210mm;
+        height: 297mm;
+        min-height: 297mm;
+        max-height: 297mm;
+        margin: 0;
+        box-shadow: none;
+        break-after: page;
+        page-break-after: always;
+        overflow: hidden;
+      }
+      .a4-page:last-of-type {
+        break-after: auto;
+        page-break-after: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- 顶部屏幕操作栏（打印自动隐藏） -->
+  <header class="screen-toolbar" role="region" aria-label="打印与页面导航工具栏">
+    <div class="toolbar-left">
+      <span class="toolbar-brand">凤凰计划 · 数智经营专刊（A4 打印版）</span>
+      <span class="toolbar-tip">打印建议：A4 纵向 · 边距选「无」· 缩放 100% · 勾选「背景图形」</span>
+    </div>
+    <div class="toolbar-actions">
+      <a class="nav-pill" href="#page-1">P1 封面</a>
+      <a class="nav-pill" href="#page-2">P2 燃料/现货</a>
+      <a class="nav-pill" href="#page-3">P3 失水/中心</a>
+      <a class="nav-pill" href="#page-4">P4 投诉/能效</a>
+      <a class="nav-pill" href="#page-5">P5 归因/体检</a>
+      <a class="nav-pill" href="#page-6">P6 路线/批注</a>
+      <button type="button" class="print-btn" onclick="window.print()">🖨️ 打印 / 另存为 PDF</button>
+    </div>
+  </header>
+
+  <main class="magazine-desk">
+
+    <!-- ==================== PAGE 1：封面导读与数据资产全景 ==================== -->
+    <section class="a4-page" id="page-1">
+      <div class="running-header">
+        <div class="rh-left">
+          <span class="rh-section">Phoenix Special Issue</span>
+          <span class="rh-dot">●</span>
+          <span>凤凰计划 · 数智经营专刊</span>
+        </div>
+        <span class="rh-issue">ISSUE 2026-12 · DAILY_REPORT_25_26</span>
+      </div>
+
+      <div class="page-body">
+        <!-- 报头 -->
+        <div class="cover-masthead">
+          <div class="masthead-top-row">
+            <span>大连洁净能源集团 · 生产日报数据挖掘研究报告</span>
+            <span class="masthead-badge">专题策展 · 全 6 页 A4 精排版</span>
+          </div>
+          <h1 class="cover-title">从「报表看数」到「决策挖矿」：<br />生产日报数据资产深度发掘与新评价体系</h1>
+          <p class="cover-subtitle">基于现有已入库的 12 张日报底表、常量台账、100+ 列调度大宽表与 15 分钟电力现货数据，提炼 6 大跨表分析视角与 16 组立即可落地的组合指标</p>
+          <div class="cover-meta-strip">
+            <span><strong>分析范围：</strong>daily_report_25_26 子项目</span>
+            <span><strong>数据前提：</strong>100% 复用现有已采字段</span>
+            <span><strong>策划产出：</strong>6 大视角 · 16 组指标 · 4 张矢量图</span>
+            <span><strong>刊印日期：</strong>2026-12-26</span>
+          </div>
+        </div>
+
+        <!-- 卷首导语 -->
+        <div class="editorial-lead">
+          <span class="editorial-label">EDITORIAL LEAD · 卷首导语</span>
+          <p>
+            生产日报子项目现已建成相当扎实的数字化底座：经营看板、量价差异归因简报、气温情景计划分解、双网损近 7 日专题卡，以及主城区 HDD20 × 投诉四象限评价均已成型。但目前大多数分析仍停留在<span class="lead-stat">「单表纵向比同比、单指标横向排座次」</span>的阶段。真正能带来经营增效与管理破局的黄金信息，恰恰藏在<span class="lead-stat">跨表交叉</span>之中——当煤耗与库存、热电比与负电价、漏水量与一次网水温、投诉工单与降温斜率彼此咬合，原先看不见的隐性亏损、低效空转与保供盲区就会瞬间浮出水面。本刊系统梳理 6 个全新分析视角，供研判与立项参考。
+          </p>
+        </div>
+
+        <!-- 四大数据底座全景 -->
+        <div class="chapter-head navy">
+          <div class="chapter-title-group">
+            <span class="chapter-num">00</span>
+            <h2 class="chapter-title">现有数据资产底座全景（无需新增填报即可挖矿）</h2>
+          </div>
+          <span class="chapter-kicker">4 大核心数据源</span>
+        </div>
+
+        <div class="grid-4">
+          <div class="asset-card">
+            <span class="ac-tag">daily_basic_data · 12 张底表</span>
+            <h4>生产日报主底表</h4>
+            <p>涵盖北海（联产/水炉/气炉）、香海（含低真空）、供热公司（含 <strong>10 大服务中心明细</strong>）、金州/北方/金普/庄河/研究院的产量、煤水电气、8 项环保辅材、投诉及 <strong>分煤种库存表</strong>。</p>
+          </div>
+          <div class="asset-card c-amber">
+            <span class="ac-tag">constant_data · 常量基准</span>
+            <h4>经济与面积台账</h4>
+            <p>分供暖期记录各厂售电/售热/标煤/可比标煤/辅材单价，以及供热公司及 10 大服务中心的<strong>挂网面积、供暖收费面积、采暖期供暖收入、分摊比</strong>与内购热单价。</p>
+          </div>
+          <div class="asset-card c-terra">
+            <span class="ac-tag">dispatch_daily_reports · 100+ 列</span>
+            <h4>调度生产大宽表</h4>
+            <p>记录气象要素（<strong>风力、风向、湿度</strong>）、6 大首站 36 项水网参数（泵数/流量/供回温压）、4 大蒸汽网口、日计划与日实绩，以及结构化解析的<strong>启停操作票事件</strong>。</p>
+          </div>
+          <div class="asset-card c-emerald">
+            <span class="ac-tag">spot_electricity_15min_data</span>
+            <h4>电力现货 96 点数据</h4>
+            <p>拥有每 15 分钟日前/实时现货电价、负电价时段、北海（#1~#3 机）与香海（#1~#4 机）分机组上网电量、合约差价及实时账单电费，具备极稀缺的<strong>热电协同分析基础</strong>。</p>
+          </div>
+        </div>
+
+        <!-- 四源数据交叉拓扑图（SVG 1） -->
+        <div class="figure-box">
+          <div class="figure-title">
+            <span>图 1｜四源数据交叉拓扑图：跨表咬合催生 6 大全新评价视角</span>
+            <span class="fig-note">虚线表示跨模块融合路径，实线表示既有主数据流</span>
+          </div>
+          <svg viewBox="0 0 680 205" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="四源数据交叉拓扑图">
+            <defs>
+              <marker id="arrNavy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#16324f" />
+              </marker>
+              <marker id="arrTerra" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#9a3412" />
+              </marker>
+              <marker id="arrEmer" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857" />
+              </marker>
+            </defs>
+            <!-- 背景微分区 -->
+            <rect x="4" y="6" width="166" height="193" rx="4" fill="#f1f5f9" stroke="#cbd5e1" stroke-dasharray="3,2" />
+            <text x="87" y="21" text-anchor="middle" font-size="8.5" font-weight="700" fill="#475569">既有数据底座（4 源）</text>
+
+            <rect x="206" y="6" width="276" height="193" rx="4" fill="#fffbf5" stroke="#ebd7be" />
+            <text x="344" y="21" text-anchor="middle" font-size="8.5" font-weight="700" fill="#9a3412">跨表交叉运算中枢（6 大新视角）</text>
+
+            <rect x="514" y="6" width="162" height="193" rx="4" fill="#effaf5" stroke="#a7e0c9" />
+            <text x="595" y="21" text-anchor="middle" font-size="8.5" font-weight="700" fill="#047857">管理决策闭环产出</text>
+
+            <!-- 左侧 4 数据源节点 -->
+            <rect x="16" y="33" width="142" height="33" rx="3" fill="#16324f" />
+            <text x="87" y="47" text-anchor="middle" font-size="8.8" font-weight="700" fill="#fff">生产日报底表 (12表)</text>
+            <text x="87" y="59" text-anchor="middle" font-size="7" fill="#cbd5e1">量·耗·水·辅材·库存·投诉</text>
+
+            <rect x="16" y="75" width="142" height="33" rx="3" fill="#b45309" />
+            <text x="87" y="89" text-anchor="middle" font-size="8.8" font-weight="700" fill="#fff">常量台账 (单价/面积)</text>
+            <text x="87" y="101" text-anchor="middle" font-size="7" fill="#fef3c7">收费/挂网面积·可比煤价</text>
+
+            <rect x="16" y="117" width="142" height="33" rx="3" fill="#9a3412" />
+            <text x="87" y="131" text-anchor="middle" font-size="8.8" font-weight="700" fill="#fff">调度大宽表 (100+列)</text>
+            <text x="87" y="143" text-anchor="middle" font-size="7" fill="#ffedd5">风寒·首站温压·计划·启停</text>
+
+            <rect x="16" y="159" width="142" height="33" rx="3" fill="#047857" />
+            <text x="87" y="173" text-anchor="middle" font-size="8.8" font-weight="700" fill="#fff">电力现货 96 点数据</text>
+            <text x="87" y="185" text-anchor="middle" font-size="7" fill="#d1fae5">日前/实时价·负电价·机组电量</text>
+
+            <!-- 中间 6 视角胶囊 -->
+            <rect x="220" y="30" width="248" height="23" rx="3" fill="#fff" stroke="#16324f" stroke-width="1.2" />
+            <text x="230" y="45" font-size="8.3" font-weight="700" fill="#16324f">视角一</text>
+            <text x="268" y="45" font-size="8.1" fill="#334155">燃料「质—量—价—库」穿透 · 01~02</text>
+
+            <rect x="220" y="58" width="248" height="23" rx="3" fill="#fff" stroke="#047857" stroke-width="1.2" />
+            <text x="230" y="73" font-size="8.3" font-weight="700" fill="#047857">视角二</text>
+            <text x="268" y="73" font-size="8.1" fill="#334155">热电联产 × 现货电价联动 · 03~05</text>
+
+            <rect x="220" y="86" width="248" height="23" rx="3" fill="#fff" stroke="#9a3412" stroke-width="1.2" />
+            <text x="230" y="101" font-size="8.3" font-weight="700" fill="#9a3412">视角三</text>
+            <text x="268" y="101" font-size="8.1" fill="#334155">失水热损 / 10中心 / 首站水力 · 06~09</text>
+
+            <rect x="220" y="114" width="248" height="23" rx="3" fill="#fff" stroke="#b45309" stroke-width="1.2" />
+            <text x="230" y="129" font-size="8.3" font-weight="700" fill="#b45309">视角四</text>
+            <text x="268" y="129" font-size="8.1" fill="#334155">投诉质量漏斗与工单积压预警 · 10~12</text>
+
+            <rect x="220" y="142" width="248" height="23" rx="3" fill="#fff" stroke="#244a72" stroke-width="1.2" />
+            <text x="230" y="157" font-size="8.3" font-weight="700" fill="#244a72">视角五</text>
+            <text x="268" y="157" font-size="8.1" fill="#334155">跨业态能效与四因子利润剥离 · 13~15</text>
+
+            <rect x="220" y="170" width="248" height="23" rx="3" fill="#fff" stroke="#475569" stroke-width="1.2" />
+            <text x="230" y="185" font-size="8.3" font-weight="700" fill="#475569">视角六</text>
+            <text x="268" y="185" font-size="8.1" fill="#334155">计划—实绩—日报—现货三源体检 · 16</text>
+
+            <!-- 右侧 4 决策产出 -->
+            <rect x="526" y="34" width="138" height="33" rx="3" fill="#fff" stroke="#047857" stroke-width="1.1" />
+            <text x="595" y="48" text-anchor="middle" font-size="8.2" font-weight="700" fill="#065f46">降本增效与保供红线</text>
+            <text x="595" y="60" text-anchor="middle" font-size="6.9" fill="#475569">戳破伪降本 · 寒潮断供预警</text>
+
+            <rect x="526" y="75" width="138" height="33" rx="3" fill="#fff" stroke="#047857" stroke-width="1.1" />
+            <text x="595" y="89" text-anchor="middle" font-size="8.2" font-weight="700" fill="#065f46">热电协同调度套利</text>
+            <text x="595" y="101" text-anchor="middle" font-size="6.9" fill="#475569">避开负电价 · 启停临界决策</text>
+
+            <rect x="526" y="116" width="138" height="33" rx="3" fill="#fff" stroke="#047857" stroke-width="1.1" />
+            <text x="595" y="130" text-anchor="middle" font-size="8.2" font-weight="700" fill="#065f46">网格化精准控损考核</text>
+            <text x="595" y="142" text-anchor="middle" font-size="6.9" fill="#475569">查漏VS保温 · 10中心画像</text>
+
+            <rect x="526" y="157" width="138" height="33" rx="3" fill="#fff" stroke="#047857" stroke-width="1.1" />
+            <text x="595" y="171" text-anchor="middle" font-size="8.2" font-weight="700" fill="#065f46">公平经营考评与稽核</text>
+            <text x="595" y="183" text-anchor="middle" font-size="6.9" fill="#475569">剥离煤价气温 · 表计抓漂移</text>
+
+            <!-- 左 → 中 连线 -->
+            <path d="M 158 46 L 218 42" stroke="#16324f" stroke-width="1.2" fill="none" marker-end="url(#arrNavy)" />
+            <path d="M 158 51 L 218 68" stroke="#16324f" stroke-width="1" stroke-dasharray="3,2" fill="none" marker-end="url(#arrNavy)" />
+            <path d="M 158 55 L 218 96" stroke="#16324f" stroke-width="1" fill="none" marker-end="url(#arrNavy)" />
+            <path d="M 158 58 L 218 124" stroke="#16324f" stroke-width="1" fill="none" marker-end="url(#arrNavy)" />
+
+            <path d="M 158 88 L 218 44" stroke="#b45309" stroke-width="1" stroke-dasharray="3,2" fill="none" />
+            <path d="M 158 92 L 218 98" stroke="#b45309" stroke-width="1.1" fill="none" />
+            <path d="M 158 98 L 218 152" stroke="#b45309" stroke-width="1.1" stroke-dasharray="3,2" fill="none" />
+
+            <path d="M 158 130 L 218 72" stroke="#9a3412" stroke-width="1.1" stroke-dasharray="3,2" fill="none" marker-end="url(#arrTerra)" />
+            <path d="M 158 133 L 218 100" stroke="#9a3412" stroke-width="1.2" fill="none" marker-end="url(#arrTerra)" />
+            <path d="M 158 138 L 218 180" stroke="#9a3412" stroke-width="1.1" stroke-dasharray="3,2" fill="none" marker-end="url(#arrTerra)" />
+
+            <path d="M 158 172 L 218 74" stroke="#047857" stroke-width="1.3" stroke-dasharray="3,2" fill="none" marker-end="url(#arrEmer)" />
+            <path d="M 158 178 L 218 183" stroke="#047857" stroke-width="1.1" stroke-dasharray="3,2" fill="none" marker-end="url(#arrEmer)" />
+
+            <!-- 中 → 右 连线 -->
+            <path d="M 468 42 L 524 49" stroke="#047857" stroke-width="1.2" fill="none" marker-end="url(#arrEmer)" />
+            <path d="M 468 70 L 524 90" stroke="#047857" stroke-width="1.2" fill="none" marker-end="url(#arrEmer)" />
+            <path d="M 468 98 L 524 130" stroke="#047857" stroke-width="1.2" fill="none" marker-end="url(#arrEmer)" />
+            <path d="M 468 126 L 524 136" stroke="#047857" stroke-width="1" stroke-dasharray="3,2" fill="none" marker-end="url(#arrEmer)" />
+            <path d="M 468 154 L 524 170" stroke="#047857" stroke-width="1.2" fill="none" marker-end="url(#arrEmer)" />
+            <path d="M 468 182 L 524 177" stroke="#047857" stroke-width="1.1" fill="none" marker-end="url(#arrEmer)" />
+          </svg>
+          <div class="figure-caption">
+            <strong>阅读提示：</strong>左侧 4 套数据源目前均已通过生产系统稳定入库；本刊提出的 16 组新指标无需改造一线填报模板，仅通过后端跨表联合计算即可释放增量洞察。
+          </div>
+        </div>
+
+        <!-- 本期导读目录 -->
+        <div class="toc-box">
+          <div class="sub-heading">本期导读目录 · CONTENTS</div>
+          <div class="toc-grid">
+            <div class="toc-item">
+              <span class="ti-page">P.02</span>
+              <span class="ti-title">视角一｜燃料「质—量—价—库」穿透</span>
+              <span class="ti-sub">指标 01~02</span>
+            </div>
+            <div class="toc-item">
+              <span class="ti-page">P.02</span>
+              <span class="ti-title">视角二｜热电联产 × 电力现货联动</span>
+              <span class="ti-sub">指标 03~05</span>
+            </div>
+            <div class="toc-item">
+              <span class="ti-page">P.03</span>
+              <span class="ti-title">视角三｜失水三重账 · 10 中心 · 首站水力</span>
+              <span class="ti-sub">指标 06~09 · 图 2</span>
+            </div>
+            <div class="toc-item">
+              <span class="ti-page">P.04</span>
+              <span class="ti-title">视角四｜投诉漏斗与工单积压风控</span>
+              <span class="ti-sub">指标 10~12</span>
+            </div>
+            <div class="toc-item">
+              <span class="ti-page">P.04</span>
+              <span class="ti-title">视角五（上）｜跨业态设备能效甜蜜区</span>
+              <span class="ti-sub">指标 13~14 · 图 3</span>
+            </div>
+            <div class="toc-item">
+              <span class="ti-page">P.05</span>
+              <span class="ti-title">视角五（下）与六｜四因子剥离 & 三源体检</span>
+              <span class="ti-sub">指标 15~16 · 图 4</span>
+            </div>
+            <div class="toc-item" style="grid-column: span 2;">
+              <span class="ti-page">P.06</span>
+              <span class="ti-title">落地路线图｜ROI 优先级矩阵、首批实库试算 Top 3 与打印批注区</span>
+              <span class="ti-sub">P0 / P1 / P2 · 手写决策栏</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 三个核心判断条 -->
+        <div class="highlight-strip">
+          <div class="hs-item">
+            <b>最立竿见影的突破口</b>
+            <span>失水热损拆解与 10 大中心双口径单耗，100% 依赖现成日报字段，一周内可出真数。</span>
+          </div>
+          <div class="hs-item">
+            <b>最稀缺的跨界金矿</b>
+            <span>热电比/水炉/低真空 × 现货 96 点电价与负电价联动，行业内极少有供暖集团同时具备。</span>
+          </div>
+          <div class="hs-item">
+            <b>最直击高层的评价视角</b>
+            <span>边际利润同比「煤价—气温—电价—管理」四因子剥离，公平回答班子真实管理绩效。</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="running-footer">
+        <span>凤凰计划 · 生产日报数据资产深度发掘与新评价体系</span>
+        <span class="rf-page">P.01 / 06</span>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 2：视角一 & 视角二 ==================== -->
+    <section class="a4-page" id="page-2">
+      <div class="running-header">
+        <div class="rh-left">
+          <span class="rh-section">Perspective 01 &amp; 02</span>
+          <span class="rh-dot">●</span>
+          <span>燃料穿透与热电现货协同</span>
+        </div>
+        <span class="rh-issue">PHOENIX SPECIAL · 2026-12</span>
+      </div>
+
+      <div class="page-body">
+        <!-- 视角一 -->
+        <div class="chapter-head terra">
+          <div class="chapter-title-group">
+            <span class="chapter-num">01</span>
+            <h2 class="chapter-title">燃料「质—量—价—库」穿透：戳破伪降本，守住寒潮底线</h2>
+          </div>
+          <span class="chapter-kicker">燃煤发电/供热单位全覆盖</span>
+        </div>
+
+        <p class="mc-text" style="color: var(--muted);">
+          现行报表把「标煤耗量」「煤成本」「环保辅材」「分煤种库存」割裂展示，容易造成两个盲区：一是仅看入厂煤价下降却忽视低热值带来的助燃与环保激增；二是只看总存煤吨数却忽视高卡煤是否已到厂。将其打通，可建立真正意义上的<strong>燃料全生命周期体检</strong>。
+        </p>
+
+        <div class="grid-2">
+          <article class="metric-card accent-terra">
+            <div class="mc-head">
+              <span class="mc-no">01</span>
+              <h3 class="mc-title">入炉煤等效热值（煤质「照妖镜」）</h3>
+              <span class="mc-pill p0">P0 立即可做</span>
+            </div>
+            <div class="formula-box">
+              <strong>折标系数</strong> = 标煤耗量 ÷ 原煤耗量<br />
+              <strong>等效热值(kcal/kg)</strong> = 7000 × 折标系数<br />
+              <strong>全要素燃料环保成本</strong> = (煤 + 油 + 脱硫脱硝辅材) ÷ 折算总能量
+            </div>
+            <p class="mc-text">
+              <b>联合对照维度：</b>将等效热值曲线与<b>全厂热效率</b>、<b>稳燃耗油量</b>、<b>辅材单耗</b>（石灰石粉 + 氧化镁 + 氨水 + 脱硝剂 / 万吨原煤）同图叠画。
+            </p>
+            <div class="mc-insight">
+              <strong>全新结论：</strong>精准识别「低价劣质煤到底省没省钱」。当煤单价下行但热值骤降、助燃油及环保药剂费用飙升时，全要素成本能一键拆穿<strong>「账面省煤钱、综合亏总账」</strong>的假象。
+            </div>
+          </article>
+
+          <article class="metric-card accent-terra">
+            <div class="mc-head">
+              <span class="mc-no">02</span>
+              <h3 class="mc-title">寒潮动态可用天数 & 高卡煤安全垫</h3>
+              <span class="mc-pill p0">P0 立即可做</span>
+            </div>
+            <div class="formula-box">
+              <strong>静态可用天数</strong> = 厂内存煤 ÷ 近 7 日日均原煤耗量<br />
+              <strong>降温动态天数</strong> = 厂内存煤 ÷ 未来 5 日预测日均煤耗<br />
+              <strong>高卡煤安全垫</strong> = 厂内烟煤库存 ÷ 厂内总存煤
+            </div>
+            <p class="mc-text">
+              <b>数据联动方式：</b>复用 <code>Coal_inventory_Sheet</code> 的「烟煤 / 褐煤 / 印尼煤 × 在途 / 港口 / 厂内」矩阵，叠加系统既有未来 5 日气温预测与耗煤斜率。
+            </p>
+            <div class="mc-insight">
+              <strong>全新结论：</strong>总库存高 ≠ 安全！极寒日若厂内尽是低卡褐煤，高卡烟煤仍卡在「港口 / 在途」，锅炉顶峰带负荷将直接受限。三级库存漏斗叠加降温预测，即可给出红黄灯保供预警。
+            </div>
+          </article>
+        </div>
+
+        <!-- 视觉小结条 -->
+        <div class="highlight-strip" style="background: #fff9f5; border-color: var(--terra-border);">
+          <div class="hs-item">
+            <b>库存漏斗结构预警</b>
+            <span>追踪「在途 → 港口 → 厂内」三层周转比例，提前 3~5 天捕捉铁路/海运堵点风险。</span>
+          </div>
+          <div class="hs-item">
+            <b>煤质波动归因辅助</b>
+            <span>热值每下降 200 kcal/kg，自动提示核查原煤掺烧比及炉膛结焦、飞灰含碳量变化。</span>
+          </div>
+          <div class="hs-item">
+            <b>采购—生产联动口径</b>
+            <span>把单一「入厂标煤单价考核」升级为「全要素能量单价考核」，消除部门目标割裂。</span>
+          </div>
+        </div>
+
+        <!-- 编者按金句 -->
+        <div class="pull-quote">
+          <div class="pq-mark">“</div>
+          <div class="pq-body">
+            <p>行业内极少有供暖集团同时握有「热电日报（含水炉/燃气炉/低真空）」与「电力现货 96 点电价及分机组上网电量」。把负电价时段原本亏钱发出的电，及时切换给水炉和低真空供热，是最直接、最可量化的真金白银。</p>
+            <span class="pq-source">核心洞察 · 视角二「热电协同」战略价值判断</span>
+          </div>
+        </div>
+
+        <!-- 视角二 -->
+        <div class="chapter-head emerald">
+          <div class="chapter-title-group">
+            <span class="chapter-num">02</span>
+            <h2 class="chapter-title">热电联产「以热定电」× 电力现货联动：把气象与电价变现</h2>
+          </div>
+          <span class="chapter-kicker">跨模块王牌：日报 + 现货 + 调度</span>
+        </div>
+
+        <article class="metric-card accent-emerald">
+          <div class="mc-head">
+            <span class="mc-no">03</span>
+            <h3 class="mc-title">热电比 × 现货电价 / 负电价错配度 & 避峰套利净收益</h3>
+            <span class="mc-pill p1">P1 跨模块亮点</span>
+          </div>
+          <div class="formula-box">
+            <strong>日热电比</strong> = 供热量(GJ) ÷ [发电量(万kWh) × 36] &nbsp;｜&nbsp; <strong>非发电热源占比</strong> = (北海水炉 + 燃气炉 + 香海低真空) ÷ 主城区总供热量<br />
+            <strong>避峰替代净收益</strong> ≈ 压降亏损发电量 × (机组边际发电煤水成本 − 现货负/低电价) − 水炉/低真空增供边际燃料差
+          </div>
+          <div class="grid-2" style="gap: 8px; margin-top: 2px;">
+            <div class="mc-insight" style="border-left-color: #b91c1c; background: #fef2f2;">
+              <strong>负电价 / 低电价日怎么看：</strong>检视两厂是否果断压低联产机组发电出力，把热负荷让渡给水炉与低真空。若负电价持续 6 小时以上但热电比反而偏低、水炉闲置，说明仍在<strong>「顶着亏钱强行发电」</strong>。
+            </div>
+            <div class="mc-insight" style="border-left-color: var(--emerald); background: var(--emerald-soft);">
+              <strong>高电价日怎么看：</strong>检视水炉是否及时让位，让热电联产机组充分借热多发高价电。长期按日画散点象限，即可量化整个采暖季<strong>调峰协同策略到底多赚了多少钱</strong>。
+            </div>
+          </div>
+        </article>
+
+        <div class="grid-2">
+          <article class="metric-card accent-emerald">
+            <div class="mc-head">
+              <span class="mc-no">04</span>
+              <h3 class="mc-title">综合厂用电率（隐性自耗电雷达）</h3>
+              <span class="mc-pill p0">P0 立即可做</span>
+            </div>
+            <div class="formula-box">
+              <strong>综合厂用电率</strong> = (发电量 − 售电量 + 电厂外购电量)<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;÷ 发电量 × 100%
+            </div>
+            <p class="mc-text">
+              <b>适用单位：</b>北海热电联产、香海、金州、北方四厂字段均齐全，且已剔除供热外网换热站外购电量干扰。
+            </p>
+            <div class="mc-insight">
+              <strong>全新结论：</strong>结合当日机组运行台数与负荷率观察。当负荷下降而综合自用电率陡升时，往往暴露循环泵、引风机、脱硫浆液泵等<strong>辅机未及时降频造成的「隐性电耗黑洞」</strong>。
+            </div>
+          </article>
+
+          <article class="metric-card accent-emerald">
+            <div class="mc-head">
+              <span class="mc-no">05</span>
+              <h3 class="mc-title">主设备单次启停真实经济代价</h3>
+              <span class="mc-pill p2">P2 高阶决策</span>
+            </div>
+            <div class="formula-box">
+              <strong>启停代价(万元/次)</strong> = Σ(事件窗前后2日超额耗油<br />
+              &nbsp;&nbsp;× 油价 + 超额标煤 × 煤价 + 低效谷底折算损失)<br />
+              <strong>经济临界时长</strong> = 单次启停代价 ÷ 低负荷稳燃小时净亏
+            </div>
+            <p class="mc-text">
+              <b>数据来源：</b>直接锚定 <code>dispatch_operations.py</code> 已结构化解析出的每次 <code>点火 / 停炉 / 并网 / 解列</code> 事件时间戳。
+            </p>
+            <div class="mc-insight">
+              <strong>全新结论：</strong>告别「凭经验决定停不停炉」。算出每台炉/机的真实启停成本账单，反推出<strong>「短时停炉再启」vs「压低负荷稳燃」</strong>的盈亏平衡小时数，直接支撑调度指令优化。
+            </div>
+          </article>
+        </div>
+
+        <div class="tag-row">
+          <span class="mini-tag">关联模块：spot_electricity_15min_data</span>
+          <span class="mini-tag">dispatch_operations.py</span>
+          <span class="mini-tag">BeiHai_co_generation / water_boiler / gas_boiler</span>
+          <span class="mini-tag">XiangHai_Sheet（低真空供热量）</span>
+        </div>
+      </div>
+
+      <div class="running-footer">
+        <span>凤凰计划 · 生产日报数据资产深度发掘与新评价体系</span>
+        <span class="rf-page">P.02 / 06</span>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 3：视角三 主城区下沉穿透 ==================== -->
+    <section class="a4-page" id="page-3">
+      <div class="running-header">
+        <div class="rh-left">
+          <span class="rh-section">Perspective 03</span>
+          <span class="rh-dot">●</span>
+          <span>主城区下沉：失水三重账、10 中心与首站水力</span>
+        </div>
+        <span class="rh-issue">PHOENIX SPECIAL · 2026-12</span>
+      </div>
+
+      <div class="page-body">
+        <div class="chapter-head terra">
+          <div class="chapter-title-group">
+            <span class="chapter-num">03</span>
+            <h2 class="chapter-title">主城区下沉穿透：拆穿平均数掩盖，把网损算成明白账</h2>
+          </div>
+          <span class="chapter-kicker">供热公司 10 大服务中心 + 6 大首站</span>
+        </div>
+
+        <p class="mc-text" style="color: var(--muted);">
+          现有 HDD20 四象限模型已为主城区建立优秀总览标尺，但<strong>「东港超供 + 老城区欠供」在总和里会互相抵消</strong>。利用 <code>GongRe_branches_detail_Sheet</code> 与调度表 6 大首站 36 项水网参数，可将诊断颗粒度从「全网总口径」直接下沉到「单吨失水」「单个中心」与「单座首站」。
+        </p>
+
+        <!-- 指标 06 + 图 2 并排 -->
+        <div class="grid-asym-wide">
+          <article class="metric-card accent-terra">
+            <div class="mc-head">
+              <span class="mc-no">06</span>
+              <h3 class="mc-title">「漏水 = 漏水 + 漏热 + 漏电」失水热损占比</h3>
+              <span class="mc-pill p0">P0 立即可做</span>
+            </div>
+            <div class="formula-box">
+              <strong>失水折算热量(GJ)</strong> ≈ 补水量(t) × 4.186 × (T_平均 − T_冷) ÷ 1000<br />
+              <strong>失水热损占网损比</strong> = 失水折算热量 ÷ 网损热量 × 100%<br />
+              <strong>失水综合损失</strong> = 购水费 + 失水热量×内购热价 + 补水电耗
+            </div>
+            <p class="mc-text">
+              <b>取值严谨性：</b><code>T_平均</code> 直接取调度表一次网供回水均温（或二次网典型值）；冷水补水温度按冬季 5~10℃ 标定。
+            </p>
+            <div class="mc-insight">
+              <strong>最具冲击力的管理视角：</strong>目前报表里漏水只体现几块钱/吨的水费，但<strong>漏掉 1 吨高温热水带走的热量价值往往是水费的 5~10 倍！</strong>把总网损一刀拆为「失水热损」vs「保温散热/计量差」，瞬间明确降网损该去<strong>查漏补漏</strong>还是<strong>校表保温</strong>。
+            </div>
+          </article>
+
+          <!-- SVG 2：每吨漏水成本结构示意 -->
+          <div class="figure-box" style="display: flex; flex-direction: column; justify-content: space-between;">
+            <div class="figure-title">
+              <span>图 2｜每吨高温热水泄漏的「冰山成本」结构示意</span>
+              <span class="fig-note">按 90℃ 热水/10℃ 冷水测算</span>
+            </div>
+            <svg viewBox="0 0 280 154" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="每吨漏水成本冰山图">
+              <!-- 水面虚线 -->
+              <line x1="10" y1="54" x2="270" y2="54" stroke="#244a72" stroke-width="1.4" stroke-dasharray="4,3" />
+              <text x="14" y="49" font-size="7.3" font-weight="700" fill="#244a72">账面可见成本（水面之上）</text>
+              <text x="14" y="66" font-size="7.3" font-weight="700" fill="#9a3412">隐性流失成本（水面之下）</text>
+
+              <!-- 左侧：单吨漏水构成柱 -->
+              <text x="72" y="16" text-anchor="middle" font-size="8" font-weight="700" fill="#16324f">单吨泄漏成本倍数示意</text>
+              <!-- 水费（水面之上，小块） -->
+              <rect x="44" y="32" width="56" height="22" rx="2" fill="#3b82f6" />
+              <text x="72" y="46" text-anchor="middle" font-size="7.2" font-weight="700" fill="#fff">自来水费 ≈1×</text>
+              <!-- 热量价值（水面之下，巨大块） -->
+              <rect x="44" y="54" width="56" height="68" rx="2" fill="#9a3412" />
+              <text x="72" y="83" text-anchor="middle" font-size="7.6" font-weight="700" fill="#fff">带走热量</text>
+              <text x="72" y="96" text-anchor="middle" font-size="8.8" font-weight="800" fill="#fde68a">≈ 5~10×</text>
+              <text x="72" y="109" text-anchor="middle" font-size="6.4" fill="#ffedd5">≈0.33 GJ/t</text>
+              <!-- 泵电与水处理（底部） -->
+              <rect x="44" y="122" width="56" height="18" rx="2" fill="#b45309" />
+              <text x="72" y="134" text-anchor="middle" font-size="6.6" font-weight="700" fill="#fff">软化+泵电</text>
+
+              <!-- 右侧：网损拆解指引 -->
+              <text x="196" y="16" text-anchor="middle" font-size="8" font-weight="700" fill="#16324f">网损总账「二分拆解」</text>
+              <rect x="132" y="28" width="132" height="22" rx="3" fill="#eff6ff" stroke="#93c5fd" />
+              <text x="198" y="42" text-anchor="middle" font-size="7.5" font-weight="700" fill="#1e3a8a">实际总网损热量（供−销）</text>
+
+              <path d="M 166 50 L 166 69" stroke="#9a3412" stroke-width="1.3" />
+              <path d="M 230 50 L 230 69" stroke="#475569" stroke-width="1.3" />
+
+              <rect x="128" y="70" width="68" height="44" rx="3" fill="#fff6f1" stroke="#9a3412" />
+              <text x="162" y="84" text-anchor="middle" font-size="7.2" font-weight="800" fill="#9a3412">失水带走热</text>
+              <text x="162" y="96" text-anchor="middle" font-size="6.4" fill="#5c1f0c">偏高 → 主抓</text>
+              <text x="162" y="106" text-anchor="middle" font-size="6.6" font-weight="700" fill="#9a3412">声波测漏/失水</text>
+
+              <rect x="202" y="70" width="68" height="44" rx="3" fill="#f1f5f9" stroke="#64748b" />
+              <text x="236" y="84" text-anchor="middle" font-size="7.2" font-weight="800" fill="#334155">散热+计量差</text>
+              <text x="236" y="96" text-anchor="middle" font-size="6.4" fill="#475569">偏高 → 主抓</text>
+              <text x="236" y="106" text-anchor="middle" font-size="6.6" font-weight="700" fill="#1e293b">保温修复/校表</text>
+
+              <rect x="128" y="122" width="142" height="19" rx="2" fill="#047857" />
+              <text x="199" y="135" text-anchor="middle" font-size="6.9" font-weight="700" fill="#fff">单吨漏水综合损失远高于账面水费</text>
+            </svg>
+            <div class="figure-caption">
+              示意图仅展示数量级关系；实际落地时以各厂实时内购热单价、水价及一次网均温精确计算。
+            </div>
+          </div>
+        </div>
+
+        <!-- 指标 07 重点全宽 -->
+        <article class="metric-card">
+          <div class="mc-head">
+            <span class="mc-no">07</span>
+            <h3 class="mc-title">10 大服务中心「空置率双口径单耗」与「单方毛利 × 万平投诉」矩阵</h3>
+            <span class="mc-pill p0">P0 立即可做</span>
+          </div>
+          <div class="formula-box">
+            <strong>实供率</strong> = 供暖收费面积 ÷ 挂网面积（<strong>空置/停供率</strong> = 1 − 实供率）&nbsp;｜&nbsp; <strong>双口径热单耗</strong> = 挂网热单耗 vs 收费热单耗<br />
+            <strong>中心单方日毛利(元/㎡)</strong> = (日分摊供暖收入 − 站内耗热成本 − 外购电成本 − 换热站补水成本) ÷ 供暖收费面积
+          </div>
+          <div class="grid-asym-narrow" style="gap: 8px; margin-top: 2px;">
+            <div>
+              <p class="mc-text">
+                <b>解决什么老难题？</b>一直争论「某中心单耗高究竟是运行粗放，还是老小区停供/空置率高？」——同时摆出<b>挂网口径</b>与<b>收费口径</b>，一秒剥离邻户传热与管网空跑干扰；再叠加「分中心版 HDD20 四象限」，彻底终结「东港与老城区相互掩盖」的平均数幻觉。
+              </p>
+              <div class="mc-insight" style="margin-top: 5px;">
+                <strong>考核升级：</strong>引入「补水单耗」作为第三维气泡大小，高耗热 + 高补水 + 高投诉的中心自动红框置顶，精准锁定优先改造片区。
+              </div>
+            </div>
+            <div>
+              <div style="font-size: 7.4pt; font-weight: 700; color: var(--navy); margin-bottom: 2px;">10 大服务中心「单方毛利 × 投诉强度」画像矩阵</div>
+              <div class="matrix-quads">
+                <div class="mq-cell mq-3">
+                  <b>★ 标杆示范区（高毛利·低投诉）</b>
+                  单耗压得住、室温稳得住，提炼水力平衡与节能调度经验全网推广。
+                </div>
+                <div class="mq-cell mq-4">
+                  <b>● 服务稳但粗放（低毛利·低投诉）</b>
+                  可能存在回温期降负荷滞后或过度供热，优先挖掘节能毛利空间。
+                </div>
+                <div class="mq-cell mq-2">
+                  <b>▲ 疑似欠供区（高毛利·高投诉）</b>
+                  压负荷过度或末端支网失衡导致户端不热，严控盲目降耗引发考核风险。
+                </div>
+                <div class="mq-cell mq-1">
+                  <b>■ 重点整改区（低毛利·高投诉）</b>
+                  典型水力失调/暗漏重灾区，花最多热与钱却挨最多骂，立即专项会诊。
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 指标 08 与 09 并排 -->
+        <div class="grid-2">
+          <article class="metric-card accent-amber">
+            <div class="mc-head">
+              <span class="mc-no">08</span>
+              <h3 class="mc-title">一次网「大流量小温差」与首站表计交叉校核</h3>
+              <span class="mc-pill p1">P1 跨模块亮点</span>
+            </div>
+            <div class="formula-box">
+              <strong>供回水温差 ΔT</strong> = temp_sup − temp_ret<br />
+              <strong>单泵输热效率</strong> = 首站供热量 ÷ 运行泵数<br />
+              <strong>水力理论输热量</strong> ≈ 4.186 × 流量 × ΔT × 24 ÷ 1000
+            </div>
+            <p class="mc-text">
+              <b>数据来源：</b><code>dispatch_daily_reports</code> 中北海首站/二站/卧龙、香海低真空 1/3 期及主站共 6 大首站 36 项水网参数。
+            </p>
+            <div class="mc-insight">
+              <strong>双重新价值：</strong>① 供热量不变但 <strong>ΔT 缩小、泵数/电耗增加</strong>，即确诊「大流量小温差」电耗浪费；② 理论输热量与填报首站/网口热量长期偏离超阈值时，反向抓出<strong>热量表漂移或抄表异常</strong>。
+            </div>
+          </article>
+
+          <article class="metric-card accent-amber">
+            <div class="mc-head">
+              <span class="mc-no">09</span>
+              <h3 class="mc-title">大连海滨「风寒效应」修正耗热基准</h3>
+              <span class="mc-pill p1">P1 跨模块亮点</span>
+            </div>
+            <div class="formula-box">
+              <strong>气象复合特征</strong> = (HDD20, HDD20_prev3, 风力等级,<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;是否偏北风, 相对湿度区间)<br />
+              <strong>风寒修正偏差</strong> = 实际单耗 − f(HDD20, 风力风向)
+            </div>
+            <p class="mc-text">
+              <b>数据来源：</b>调度大宽表已持续入库每日 <code>wth_wind_scale</code>、<code>wth_wind_dir</code>、<code>wth_hum_min/max</code>。
+            </p>
+            <div class="mc-insight">
+              <strong>海滨城市专属洞见：</strong>大连冬季<strong>「-2℃ + 6 级北风」</strong>的实际建筑散热远高于「-5℃ + 微风」。纳入风寒解释层后，可区分高耗热/高投诉是否因强北风未预热所致，并沉淀<strong>「大风提温修正系数」</strong>。
+            </div>
+          </article>
+        </div>
+
+        <div class="highlight-strip">
+          <div class="hs-item">
+            <b>分中心数据齐备度</b>
+            <span>10 个中心（华乐至管网）站内耗热、补水、外购电、分摊比、投诉、收费/挂网面积全字段在库。</span>
+          </div>
+          <div class="hs-item">
+            <b>空置率对比价值</b>
+            <span>有效防范因新建片区入住率低导致的「单耗虚高误判」，让老区与新区站在公平基准对话。</span>
+          </div>
+          <div class="hs-item">
+            <b>首站校核防线</b>
+            <span>水力理论热量 × 日报热量 × 网口热量三角验证，是发现传感器零点漂移的低成本利器。</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="running-footer">
+        <span>凤凰计划 · 生产日报数据资产深度发掘与新评价体系</span>
+        <span class="rf-page">P.03 / 06</span>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 4：视角四 & 视角五（上） ==================== -->
+    <section class="a4-page" id="page-4">
+      <div class="running-header">
+        <div class="rh-left">
+          <span class="rh-section">Perspective 04 &amp; 05A</span>
+          <span class="rh-dot">●</span>
+          <span>服务质量漏斗预警与跨业态能效甜蜜区</span>
+        </div>
+        <span class="rh-issue">PHOENIX SPECIAL · 2026-12</span>
+      </div>
+
+      <div class="page-body">
+        <!-- 视角四 -->
+        <div class="chapter-head amber">
+          <div class="chapter-title-group">
+            <span class="chapter-num">04</span>
+            <h2 class="chapter-title">投诉数据「质量漏斗」与「工单积压」预警：从接诉走向预控</h2>
+          </div>
+          <span class="chapter-kicker">供热公司 + 各外围单位投诉字段</span>
+        </div>
+
+        <p class="mc-text" style="color: var(--muted);">
+          现行日报已经细粒度区分了「省市平台总投诉（毛投诉）」「净投诉」「省平台净投诉」「市平台净投诉」与「截至当日未办结投诉量」，却只展示了总量与万平投诉量。将其重构为<strong>风控漏斗</strong>，就能提前 2~3 天预判舆情升级拐点。
+        </p>
+
+        <div class="grid-3">
+          <article class="metric-card accent-amber">
+            <div class="mc-head">
+              <span class="mc-no">10</span>
+              <h3 class="mc-title">核减有效率 & 省级升级风险比</h3>
+              <span class="mc-pill p0">P0 立即可做</span>
+            </div>
+            <div class="formula-box">
+              <strong>净投诉占比</strong> = 净投诉 ÷ 毛投诉<br />
+              <strong>省平台升级比</strong> = 省平台净投诉<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;÷ 当日净投诉总量
+            </div>
+            <div class="mc-insight">
+              <strong>区分两种危机：</strong>「毛涨净稳」多为重复拨打或情绪波动；而<strong>省平台升级比攀升</strong>，往往意味着实质欠热且市级未闭环，直接危及考核。
+            </div>
+          </article>
+
+          <article class="metric-card accent-amber">
+            <div class="mc-head">
+              <span class="mc-no">11</span>
+              <h3 class="mc-title">工单积压天数 & 当日净消化率</h3>
+              <span class="mc-pill p0">P0 立即可做</span>
+            </div>
+            <div class="formula-box">
+              <strong>积压天数</strong> = 未办结 ÷ 近7日均新增<br />
+              <strong>当日办结量</strong> = 昨日未办结<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;+ 今日新增 − 今日未办结
+            </div>
+            <div class="mc-insight">
+              <strong>警惕「退潮暗礁」：</strong>寒潮过后新增投诉回落容易麻痹大意，若<strong>积压天数持续拉长</strong>，说明一线已超负荷，极易在 2~3 天后引爆二次升级投诉。
+            </div>
+          </article>
+
+          <article class="metric-card accent-amber">
+            <div class="mc-head">
+              <span class="mc-no">12</span>
+              <h3 class="mc-title">降温斜率与昼夜温差滞后弹性</h3>
+              <span class="mc-pill p1">P1 风险闭环</span>
+            </div>
+            <div class="formula-box">
+              <strong>昼夜温差</strong> = T_max − T_min<br />
+              <strong>滞后弹性</strong> = Corr(ΔT / 温差,<br />
+              &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;T+0 / T+1 / T+2 投诉量)
+            </div>
+            <div class="mc-insight">
+              <strong>定位调度盲点：</strong>各单位独立填报高低气温，可抓出<strong>「白天晴暖减负荷过猛 → 夜间骤冷引爆次日投诉」</strong>的片区，测算最佳前置提温提前量。
+            </div>
+          </article>
+        </div>
+
+        <!-- 漏斗可视化条（简洁排版） -->
+        <div style="display: grid; grid-template-columns: 1fr auto 1fr auto 1fr auto 1fr; align-items: center; gap: 6px; padding: 7px 10px; background: #fffdf4; border: 1px solid var(--amber-border); border-radius: 3px; font-size: 7.5pt;">
+          <div style="text-align: center;">
+            <b style="color: var(--navy); display: block;">① 毛投诉量（流量入口）</b>
+            <span style="color: var(--light);">省市平台全量呼入</span>
+          </div>
+          <span style="color: var(--amber); font-weight: 900;">▸</span>
+          <div style="text-align: center;">
+            <b style="color: var(--amber); display: block;">② 净投诉率（去重核减）</b>
+            <span style="color: var(--light);">甄别重复与无效工单</span>
+          </div>
+          <span style="color: var(--amber); font-weight: 900;">▸</span>
+          <div style="text-align: center;">
+            <b style="color: var(--terra); display: block;">③ 省平台占比（升级警报）</b>
+            <span style="color: var(--light);">实质欠热与舆情外溢</span>
+          </div>
+          <span style="color: var(--amber); font-weight: 900;">▸</span>
+          <div style="text-align: center;">
+            <b style="color: #7f1d1d; display: block;">④ 积压天数（消化瓶颈）</b>
+            <span style="color: var(--light);">提前 2~3 日防二次爆单</span>
+          </div>
+        </div>
+
+        <!-- 编者按 -->
+        <div class="pull-quote" style="background: var(--navy-soft); border-color: var(--navy);">
+          <div class="pq-mark" style="color: var(--navy);">“</div>
+          <div class="pq-body">
+            <p style="color: var(--navy);">投诉数下降不一定代表供暖变好，也可能是工单在前端积压尚未转化；同样，单炉煤耗升高也不一定是炉子老化，很可能是多开了一台炉导致全厂跌入低效空转区。</p>
+            <span class="pq-source" style="color: var(--navy-mid);">分析方法论 · 警惕单点静态指标的「幸存者偏差」</span>
+          </div>
+        </div>
+
+        <!-- 视角五（上） -->
+        <div class="chapter-head navy">
+          <div class="chapter-title-group">
+            <span class="chapter-num">05A</span>
+            <h2 class="chapter-title">跨业态设备能效：找准 U 型甜蜜区，拒绝「大马拉小车」</h2>
+          </div>
+          <span class="chapter-kicker">燃煤电厂 + 锅炉房 + 研究院热泵</span>
+        </div>
+
+        <!-- 指标 13 + 图 3（SVG 3） -->
+        <div class="grid-asym-narrow">
+          <article class="metric-card">
+            <div class="mc-head">
+              <span class="mc-no">13</span>
+              <h3 class="mc-title">单炉/单机台均负荷 × 热效率「U 型甜蜜区」</h3>
+              <span class="mc-pill p1">P1 跨模块亮点</span>
+            </div>
+            <div class="formula-box">
+              <strong>台均日供热量</strong> = 供热量 ÷ 运行锅炉数<br />
+              <strong>台均日发电量</strong> = 发电量 ÷ 运行汽轮机数<br />
+              <strong>对比标尺</strong>：散点拟合 全厂热效率 / 供热标煤单耗
+            </div>
+            <ul class="mc-list">
+              <li><b>核心洞察：</b>利用历史 150 天 × 多电厂数据，拟合每厂每台炉的<strong>效率峰值负荷区间</strong>。</li>
+              <li><b>典型症结：</b>当处于「多开一台炉，导致每台炉均只跑 45% 低负荷」时，辅机电耗与散热损失占比激增，出现显著<strong>「大马拉小车」</strong>。</li>
+              <li><b>直接产出：</b>沉淀各厂专属的<strong>「并炉 / 停炉量化热负荷阈值表」</strong>，替代人工经验拍板。</li>
+            </ul>
+            <div class="mc-insight">
+              <strong>覆盖对象：</strong>北海联产、北海水炉、香海、金州、北方、金普、庄河环海 7 个运行主体全部具备运行台数日报字段。
+            </div>
+          </article>
+
+          <!-- SVG 3：U 型甜蜜区曲线 -->
+          <div class="figure-box" style="display: flex; flex-direction: column; justify-content: space-between;">
+            <div class="figure-title">
+              <span>图 3｜台均负荷率 × 供热标煤单耗「U 型甜蜜区」示意</span>
+              <span class="fig-note">纵轴越低越省煤 · 理论形态</span>
+            </div>
+            <svg viewBox="0 0 330 162" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="锅炉负荷率与标煤单耗U型甜蜜区示意图">
+              <!-- 背景效率区间带 -->
+              <rect x="44" y="18" width="76" height="114" fill="#fef2f2" opacity="0.7" />
+              <rect x="120" y="18" width="110" height="114" fill="#ecfdf5" opacity="0.85" />
+              <rect x="230" y="18" width="78" height="114" fill="#fffbeb" opacity="0.75" />
+
+              <!-- 坐标轴 -->
+              <line x1="44" y1="132" x2="310" y2="132" stroke="#334155" stroke-width="1.2" />
+              <line x1="44" y1="16" x2="44" y2="132" stroke="#334155" stroke-width="1.2" />
+              <!-- 辅助网格 -->
+              <line x1="44" y1="48" x2="308" y2="48" stroke="#e2e8f0" stroke-width="0.8" stroke-dasharray="2,2" />
+              <line x1="44" y1="88" x2="308" y2="88" stroke="#e2e8f0" stroke-width="0.8" stroke-dasharray="2,2" />
+
+              <!-- 区域标题 -->
+              <text x="82" y="30" text-anchor="middle" font-size="7.1" font-weight="700" fill="#b91c1c">低效空转区</text>
+              <text x="82" y="39" text-anchor="middle" font-size="6.4" fill="#991b1b">“大马拉小车”</text>
+              <text x="175" y="30" text-anchor="middle" font-size="7.3" font-weight="800" fill="#047857">★ 经济甜蜜区</text>
+              <text x="175" y="39" text-anchor="middle" font-size="6.4" fill="#065f46">建议目标负荷带</text>
+              <text x="269" y="30" text-anchor="middle" font-size="7.1" font-weight="700" fill="#b45309">高阻过载区</text>
+              <text x="269" y="39" text-anchor="middle" font-size="6.4" fill="#92400e">排烟热损上升</text>
+
+              <!-- U型拟合曲线 -->
+              <path d="M 54 46 C 85 96, 128 118, 174 114 C 222 110, 260 88, 298 52" stroke="#16324f" stroke-width="2.4" fill="none" />
+
+              <!-- 历史散点示意 -->
+              <circle cx="64" cy="60" r="3" fill="#b91c1c" opacity="0.8" />
+              <circle cx="78" cy="75" r="3" fill="#b91c1c" opacity="0.8" />
+              <circle cx="94" cy="87" r="2.8" fill="#b91c1c" opacity="0.7" />
+              <circle cx="136" cy="108" r="3" fill="#047857" opacity="0.85" />
+              <circle cx="154" cy="115" r="3" fill="#047857" opacity="0.85" />
+              <circle cx="176" cy="112" r="3.4" fill="#047857" />
+              <circle cx="198" cy="108" r="3" fill="#047857" opacity="0.85" />
+              <circle cx="216" cy="103" r="3" fill="#047857" opacity="0.85" />
+              <circle cx="256" cy="86" r="3" fill="#b45309" opacity="0.8" />
+              <circle cx="282" cy="64" r="3" fill="#b45309" opacity="0.8" />
+
+              <!-- 标注箭头：减开1台炉 -->
+              <path d="M 80 72 Q 124 54 166 105" stroke="#047857" stroke-width="1.3" stroke-dasharray="3,2" fill="none" />
+              <rect x="93" y="54" width="66" height="15" rx="2" fill="#047857" />
+              <text x="126" y="64" text-anchor="middle" font-size="6.4" font-weight="700" fill="#fff">停 1 台炉右移降耗</text>
+
+              <!-- 轴文字 -->
+              <text x="176" y="150" text-anchor="middle" font-size="7.5" font-weight="700" fill="#334155">台均日供热量 / 单炉额定负荷率（%）</text>
+              <text x="82" y="141" text-anchor="middle" font-size="6.4" fill="#64748b">30%~50%</text>
+              <text x="175" y="141" text-anchor="middle" font-size="6.4" fill="#047857" font-weight="700">65%~85%</text>
+              <text x="269" y="141" text-anchor="middle" font-size="6.4" fill="#64748b">&gt;90%</text>
+              <text x="18" y="75" text-anchor="middle" font-size="7.2" font-weight="700" fill="#334155" transform="rotate(-90 18 75)">供热标煤单耗 (kg/GJ)</text>
+              <text x="39" y="51" text-anchor="end" font-size="6.3" fill="#64748b">高</text>
+              <text x="39" y="128" text-anchor="end" font-size="6.3" fill="#64748b">低</text>
+            </svg>
+            <div class="figure-caption">
+              按「各厂实际历史散点」自动拟合曲线后，可直接标定出停/并炉临界热负荷点位（与指标 05 启停成本联动使用）。
+            </div>
+          </div>
+        </div>
+
+        <!-- 指标 14 -->
+        <article class="metric-card accent-emerald">
+          <div class="mc-head">
+            <span class="mc-no">14</span>
+            <h3 class="mc-title">研究院「电锅炉 vs 热泵」综合等效 COP 监测与极寒拐点标定</h3>
+            <span class="mc-pill p0">P0 立即可做</span>
+          </div>
+          <div class="grid-asym-wide" style="gap: 9px; align-items: center;">
+            <div>
+              <div class="formula-box">
+                <strong>综合等效 COP</strong> = 供热量(GJ) ÷ [外购电量(万kWh) × 36]<br />
+                <strong>热泵投入占比</strong> = 运行热泵数 ÷ (运行电锅炉数 + 运行热泵数)
+              </div>
+              <p class="mc-text" style="margin-top: 4px;">
+                <b>数据来源：</b><code>YanJiuYuan_Sheet</code>（供热量、外购电量、运行电锅炉数、运行热泵数、日最低气温）全字段就绪。
+              </p>
+            </div>
+            <div class="mc-insight" style="background: var(--emerald-soft); border-left-color: var(--emerald);">
+              <strong>物理标尺一眼验真：</strong>电锅炉 COP 恒 <b>&lt; 1.0</b>（纯电阻转换），而热泵 COP 通常在 <b>2.0~3.5+</b>。将综合 COP 与当日最低气温及热泵投入占比同画，既可<strong>量化验证热泵真实节能效益</strong>，又能精确测出极寒低温下热泵效率衰减拐点（何时切回电锅炉更经济）。
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div class="running-footer">
+        <span>凤凰计划 · 生产日报数据资产深度发掘与新评价体系</span>
+        <span class="rf-page">P.04 / 06</span>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 5：视角五（下）& 视角六 & 速查表 ==================== -->
+    <section class="a4-page" id="page-5">
+      <div class="running-header">
+        <div class="rh-left">
+          <span class="rh-section">Perspective 05B &amp; 06</span>
+          <span class="rh-dot">●</span>
+          <span>四因子利润剥离、三源一致性体检与指标速查</span>
+        </div>
+        <span class="rh-issue">PHOENIX SPECIAL · 2026-12</span>
+      </div>
+
+      <div class="page-body">
+        <!-- 视角五（下） -->
+        <div class="chapter-head navy">
+          <div class="chapter-title-group">
+            <span class="chapter-num">05B</span>
+            <h2 class="chapter-title">经营公平考评：剥离「煤价与老天爷」，还原真实管理绩效</h2>
+          </div>
+          <span class="chapter-kicker">服务月度/周期经营分析会</span>
+        </div>
+
+        <article class="metric-card">
+          <div class="mc-head">
+            <span class="mc-no">15</span>
+            <h3 class="mc-title">边际利润同比「四因子剥离瀑布图」</h3>
+            <span class="mc-pill p2">P2 高层决策</span>
+          </div>
+          <p class="mc-text">
+            在既有 <code>daily_brief_drivers.py</code> 对称量价分解与 <code>可比标煤单价</code> 基础上，进一步叠加 HDD20 气温弹性，把利润同比变化严密拆解为 4 个独立归因块，直接回答管理层最核心的拷问：<strong>「利润变好，究竟是天暖煤便宜，还是班子真管得好？」</strong>
+          </p>
+
+          <!-- SVG 4：四因子归因瀑布图 -->
+          <div class="figure-box" style="margin-top: 2px;">
+            <div class="figure-title">
+              <span>图 4｜边际利润同比差异「四因子剥离瀑布图」逻辑示意（单位：万元）</span>
+              <span class="fig-note">外部不可控因素（煤价/气温） vs 内部可控绩效（交易/管理）</span>
+            </div>
+            <svg viewBox="0 0 660 156" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="边际利润同比四因子剥离瀑布图示意">
+              <!-- 分区背景提示 -->
+              <rect x="130" y="14" width="212" height="106" rx="2" fill="#fff7ed" stroke="#fed7aa" stroke-dasharray="3,2" />
+              <text x="236" y="25" text-anchor="middle" font-size="7.1" font-weight="700" fill="#9a3412">外部不可控因素（客观环境）</text>
+
+              <rect x="352" y="14" width="206" height="106" rx="2" fill="#ecfdf5" stroke="#a7e0c9" stroke-dasharray="3,2" />
+              <text x="455" y="25" text-anchor="middle" font-size="7.1" font-weight="700" fill="#047857">内部经营管理（真实绩效）</text>
+
+              <!-- 基线 -->
+              <line x1="20" y1="120" x2="646" y2="120" stroke="#334155" stroke-width="1.2" />
+
+              <!-- 柱1：去年同期 -->
+              <rect x="36" y="64" width="70" height="56" rx="2" fill="#475569" />
+              <text x="71" y="95" text-anchor="middle" font-size="8" font-weight="700" fill="#fff">同期基准</text>
+              <text x="71" y="59" text-anchor="middle" font-size="7.5" font-weight="700" fill="#334155">1,000</text>
+              <line x1="106" y1="64" x2="146" y2="64" stroke="#94a3b8" stroke-dasharray="2,2" />
+
+              <!-- 柱2：煤价波动（市场 +） -->
+              <rect x="146" y="42" width="72" height="22" rx="2" fill="#059669" />
+              <text x="182" y="37" text-anchor="middle" font-size="7.6" font-weight="800" fill="#047857">+220</text>
+              <text x="182" y="56" text-anchor="middle" font-size="7" font-weight="700" fill="#fff">煤价降本</text>
+              <line x1="218" y1="42" x2="254" y2="42" stroke="#94a3b8" stroke-dasharray="2,2" />
+
+              <!-- 柱3：气温冷暖（刚性负荷 -） -->
+              <rect x="254" y="42" width="72" height="30" rx="2" fill="#dc2626" />
+              <text x="290" y="84" text-anchor="middle" font-size="7.6" font-weight="800" fill="#b91c1c">−300</text>
+              <text x="290" y="60" text-anchor="middle" font-size="7" font-weight="700" fill="#fff">气温偏冷</text>
+              <line x1="326" y1="72" x2="366" y2="72" stroke="#94a3b8" stroke-dasharray="2,2" />
+
+              <!-- 柱4：售电/现货结构（交易 +） -->
+              <rect x="366" y="54" width="72" height="18" rx="2" fill="#0284c7" />
+              <text x="402" y="49" text-anchor="middle" font-size="7.6" font-weight="800" fill="#0369a1">+180</text>
+              <text x="402" y="66" text-anchor="middle" font-size="6.9" font-weight="700" fill="#fff">现货结构</text>
+              <line x1="438" y1="54" x2="472" y2="54" stroke="#94a3b8" stroke-dasharray="2,2" />
+
+              <!-- 柱5：单耗/效率/网损（管理 +） -->
+              <rect x="472" y="38" width="72" height="16" rx="2" fill="#047857" />
+              <text x="508" y="33" text-anchor="middle" font-size="7.6" font-weight="800" fill="#047857">+160</text>
+              <text x="508" y="49" text-anchor="middle" font-size="6.9" font-weight="700" fill="#fff">能效改善</text>
+              <line x1="544" y1="38" x2="568" y2="38" stroke="#94a3b8" stroke-dasharray="2,2" />
+
+              <!-- 柱6：本期实际 -->
+              <rect x="568" y="38" width="66" height="82" rx="2" fill="#16324f" />
+              <text x="601" y="82" text-anchor="middle" font-size="8" font-weight="700" fill="#fff">本期实际</text>
+              <text x="601" y="33" text-anchor="middle" font-size="7.8" font-weight="800" fill="#16324f">1,260</text>
+
+              <!-- X 轴标签 -->
+              <text x="71" y="133" text-anchor="middle" font-size="7.2" fill="#334155">去年同期利润</text>
+              <text x="182" y="133" text-anchor="middle" font-size="7.2" fill="#334155">① 煤价波动</text>
+              <text x="182" y="143" text-anchor="middle" font-size="6.5" fill="#64748b">(市场·不可控)</text>
+              <text x="290" y="133" text-anchor="middle" font-size="7.2" fill="#334155">② HDD20负荷</text>
+              <text x="290" y="143" text-anchor="middle" font-size="6.5" fill="#64748b">(天气·不可控)</text>
+              <text x="402" y="133" text-anchor="middle" font-size="7.2" fill="#334155">③ 售电/现货</text>
+              <text x="402" y="143" text-anchor="middle" font-size="6.5" fill="#0369a1">(交易·可控)</text>
+              <text x="508" y="133" text-anchor="middle" font-size="7.2" fill="#334155">④ 单耗/网损</text>
+              <text x="508" y="143" text-anchor="middle" font-size="6.5" fill="#047857">(管理·可控)</text>
+              <text x="601" y="133" text-anchor="middle" font-size="7.2" font-weight="700" fill="#16324f">本期边际利润</text>
+              <text x="601" y="143" text-anchor="middle" font-size="6.5" fill="#047857">净增 +260</text>
+            </svg>
+            <div class="figure-caption">
+              图中数值为方法演示样例：将表象「+260 万」拆开后，一眼看清实际由「客观减益 −80 万」+「交易与管理增效 +340 万」构成，考核说服力倍增。
+            </div>
+          </div>
+        </article>
+
+        <!-- 视角六 -->
+        <div class="chapter-head terra">
+          <div class="chapter-title-group">
+            <span class="chapter-num">06</span>
+            <h2 class="chapter-title">调度「计划—实绩—日报—现货」三源闭环体检</h2>
+          </div>
+          <span class="chapter-kicker">数据质量治理与表计健康护航</span>
+        </div>
+
+        <article class="metric-card accent-terra">
+          <div class="mc-head">
+            <span class="mc-no">16</span>
+            <h3 class="mc-title">日计划执行偏差率 & 三源电量/热量一致性自动稽核</h3>
+            <span class="mc-pill p1">P1 风控闭环</span>
+          </div>
+          <div class="grid-2" style="gap: 8px;">
+            <div class="formula-box">
+              <strong>计划执行偏差率</strong> = |调度实绩 − 调度计划| ÷ 调度计划<br />
+              <strong>叠合校准</strong>：同步比对气温预测误差，剥离「计划没跟上天气骤变」还是「电厂执行滞后」。
+            </div>
+            <div class="formula-box">
+              <strong>三源差值率</strong> = Max − Min(调度实绩, 生产日报, 现货 96 点汇总电量) ÷ 日报值<br />
+              <strong>异常警报</strong>：连续 3 日同向偏离 &gt; 2% 自动标红。
+            </div>
+          </div>
+          <div class="mc-insight">
+            <strong>治理红利：</strong>以前靠人工月末对账才能发现跨日抄表错位或热量表/电表漂移；通过系统每日自动三源体检，既守住日报数据可信度，也能把问题消弭在当周之内。
+          </div>
+        </article>
+
+        <!-- 核心公式与数据源速查总表 -->
+        <div class="chapter-head navy" style="margin-top: 2px;">
+          <div class="chapter-title-group">
+            <span class="chapter-num">INDEX</span>
+            <h2 class="chapter-title">16 组新组合指标 · 数据来源与管理问句速查总表</h2>
+          </div>
+          <span class="chapter-kicker">一页速查卡</span>
+        </div>
+
+        <table class="mag-table">
+          <thead>
+            <tr>
+              <th style="width: 14%;">分析视角</th>
+              <th style="width: 24%;">指标编号与名称</th>
+              <th style="width: 30%;">核心数据源 / 关键字段</th>
+              <th style="width: 32%;">回答的核心管理问题</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>一 · 燃料穿透</strong></td>
+              <td>01 入炉等效热值 / 全要素成本<br />02 寒潮动态可用天数 / 安全垫</td>
+              <td><code>标煤/原煤</code>、<code>耗油</code>、8项辅材、<code>Coal_inventory_Sheet</code>、5日气温预测</td>
+              <td>低价劣质煤是否「账面省、综合亏」？极寒前高卡烟煤够烧几天？</td>
+            </tr>
+            <tr>
+              <td><strong>二 · 热电现货</strong></td>
+              <td>03 热电比 × 负电价错配度<br />04 综合厂用电率<br />05 单次启停真实代价</td>
+              <td>水炉/气炉/低真空供热、<code>spot_electricity_15min_data</code>、<code>dispatch_operations.py</code></td>
+              <td>负电价时是否顶着亏钱发电？辅机是否隐性耗电？停炉还是稳燃？</td>
+            </tr>
+            <tr>
+              <td><strong>三 · 主城下沉</strong></td>
+              <td>06 失水热损占比<br />07 10中心双口径单耗与毛利<br />08 首站 ΔT 与表计校核<br />09 风寒修正耗热基准</td>
+              <td>补水量/网损、<code>GongRe_branches_detail</code> + 常量面积、6首站 36 项参数、风力/风向/湿度</td>
+              <td>降网损该抓测漏还是抓保温？哪家中心真标杆？首站有无小温差浪费？大风日是否误判高耗？</td>
+            </tr>
+            <tr>
+              <td><strong>四 · 服务风控</strong></td>
+              <td>10 核减率 & 省平台升级比<br />11 工单积压天数与净消化率<br />12 降温/温差滞后弹性</td>
+              <td>毛投诉、净投诉、省/市分平台、未办结投诉量、各单位高低气温</td>
+              <td>是情绪重复拨打还是实质欠热升级？退潮后会不会二次爆单？白天减负荷是否过猛？</td>
+            </tr>
+            <tr>
+              <td><strong>五 · 能效考评</strong></td>
+              <td>13 台均负荷 U 型甜蜜区<br />14 研究院等效 COP<br />15 四因子利润剥离瀑布图</td>
+              <td>运行炉/机台数、<code>YanJiuYuan_Sheet</code>、<code>daily_brief_drivers</code>、HDD20、可比煤价</td>
+              <td>何时属于「大马拉小车」？热泵极寒衰减拐点在哪？利润增长有多少归功于管理？</td>
+            </tr>
+            <tr>
+              <td><strong>六 · 数据体检</strong></td>
+              <td>16 计划执行偏差 & 三源稽核</td>
+              <td><code>dispatch_daily_reports</code> 计划/实绩、日报、现货 96 点汇总</td>
+              <td>偏差出在天气预测还是执行？三套系统的表计有没有飘移或错位？</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="running-footer">
+        <span>凤凰计划 · 生产日报数据资产深度发掘与新评价体系</span>
+        <span class="rf-page">P.05 / 06</span>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 6：落地路线图与打印批注区 ==================== -->
+    <section class="a4-page" id="page-6">
+      <div class="running-header">
+        <div class="rh-left">
+          <span class="rh-section">Implementation Roadmap</span>
+          <span class="rh-dot">●</span>
+          <span>分阶段落地路线图、首批试算与打印批注区</span>
+        </div>
+        <span class="rh-issue">PHOENIX SPECIAL · 2026-12</span>
+      </div>
+
+      <div class="page-body">
+        <div class="chapter-head emerald">
+          <div class="chapter-title-group">
+            <span class="chapter-num">PLAN</span>
+            <h2 class="chapter-title">投入产出比（ROI）分阶段落地矩阵</h2>
+          </div>
+          <span class="chapter-kicker">先易后难 · 用真实数据说话</span>
+        </div>
+
+        <table class="mag-table">
+          <thead>
+            <tr>
+              <th style="width: 10%;">优先级</th>
+              <th style="width: 28%;">推荐落地专题</th>
+              <th style="width: 15%;">数据就绪度</th>
+              <th style="width: 21%;">建议挂载页面/模块</th>
+              <th style="width: 26%;">核心管理回报</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="badge-lvl p0">P0 优先</span></td>
+              <td><strong>失水热损拆解（06）</strong><br />漏水 = 水费 + 热损 + 泵电</td>
+              <td>100% 现成字段</td>
+              <td>数据看板「双网损」旁 / 每日简报</td>
+              <td>用 5~10× 热量损失震撼账本直接倒逼测漏查损与保温治理。</td>
+            </tr>
+            <tr>
+              <td><span class="badge-lvl p0">P0 优先</span></td>
+              <td><strong>10 大中心双口径单耗 + 单方毛利 + 投诉矩阵（07）</strong></td>
+              <td>100% 现成字段</td>
+              <td>联合评价页新增「分中心」页签</td>
+              <td>破除平均数掩盖，公平区分「空置率高」与「运行粗放」。</td>
+            </tr>
+            <tr>
+              <td><span class="badge-lvl p0">P0 优先</span></td>
+              <td><strong>煤质照妖镜（01）+ 寒潮动态可用天数与高卡煤占比（02）</strong></td>
+              <td>100% 现成字段</td>
+              <td>燃料库存专题卡 / 周期运行汇报</td>
+              <td>拆穿低质煤隐性增本，守住极寒日顶峰带负荷保供底线。</td>
+            </tr>
+            <tr>
+              <td><span class="badge-lvl p0">P0 优先</span></td>
+              <td><strong>综合厂用电率（04）+ 投诉漏斗（10/11）+ 研究院 COP（14）</strong></td>
+              <td>100% 现成字段</td>
+              <td>数据看板小卡 / 周期运行汇报</td>
+              <td>低成本补齐电耗黑洞、工单积压与热泵衰减三大监控盲区。</td>
+            </tr>
+            <tr>
+              <td><span class="badge-lvl p1">P1 亮点</span></td>
+              <td><strong>热电比/水炉占比 × 现货负电价协同套利评估（03）</strong></td>
+              <td>100% 现成<br />(跨日报+现货)</td>
+              <td>电力现货市场页新增「热电协同」专题</td>
+              <td>打造集团级数智亮点，直接量化避峰调峰套利收益。</td>
+            </tr>
+            <tr>
+              <td><span class="badge-lvl p1">P1 闭环</span></td>
+              <td><strong>首站温差诊断（08）+ 风寒修正（09）+ 降温滞后弹性（12）</strong></td>
+              <td>100% 现成<br />(跨日报+调度)</td>
+              <td>调度信息页 / 联合评价修正层</td>
+              <td>识别大流量小温差电耗浪费，沉淀大连大风日预热系数。</td>
+            </tr>
+            <tr>
+              <td><span class="badge-lvl p1">P1 亮点</span></td>
+              <td><strong>台均负荷 U 型甜蜜区（13）+ 三源一致性自动体检（16）</strong></td>
+              <td>100% 现成</td>
+              <td>独立分析专题 / 后台每日巡检卡</td>
+              <td>输出各厂停并炉阈值，自动抓出表计漂移与跨日错位。</td>
+            </tr>
+            <tr>
+              <td><span class="badge-lvl p2">P2 高阶</span></td>
+              <td><strong>边际利润「煤价—气温—电价—管理」四因子剥离瀑布图（15）</strong></td>
+              <td>基于现有引擎扩展</td>
+              <td>周期运行汇报 / 月度经营分析会</td>
+              <td>公平评估经营班子真实管理绩效，终结「归因扯皮」。</td>
+            </tr>
+            <tr>
+              <td><span class="badge-lvl p2">P2 高阶</span></td>
+              <td><strong>主设备单次启停真实经济代价核算（05）</strong></td>
+              <td>基于调度事件扩展</td>
+              <td>调度信息页辅助决策小卡</td>
+              <td>反推「短停再启 vs 低负荷稳燃」经济临界时长。</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- 首批实库试算 Top 3 -->
+        <div class="chapter-head terra" style="margin-top: 2px;">
+          <div class="chapter-title-group">
+            <span class="chapter-num">NEXT</span>
+            <h2 class="chapter-title">建议首批「实库探索验证」Top 3 选题（勾选即可推进）</h2>
+          </div>
+          <span class="chapter-kicker">先用真实库跑验证，再定是否建页面</span>
+        </div>
+
+        <div class="grid-3">
+          <div class="pilot-card">
+            <div class="pilot-head">
+              <span class="print-checkbox"></span>
+              <div>
+                <h4>选题 A｜10 大中心画像</h4>
+                <span class="pilot-meta">P0 · 约 30 分钟出实数报告</span>
+              </div>
+            </div>
+            <p>用本季真实数据算出 10 个中心的<strong>实供率、挂网/收费双口径单耗、单方毛利与万平投诉率</strong>，直接检验哪几个中心藏着被平均数掩盖的反常现象。</p>
+          </div>
+
+          <div class="pilot-card pc-2">
+            <div class="pilot-head">
+              <span class="print-checkbox"></span>
+              <div>
+                <h4>选题 B｜失水热损拆解</h4>
+                <span class="pilot-meta">P0 · 极具视觉冲击力</span>
+              </div>
+            </div>
+            <p>抓取本供暖季每日主城区补水量、一次网均温与高温水网网损量，算出<strong>「漏水带走的热量到底占总网损百分之几、折合多少万元」</strong>。</p>
+          </div>
+
+          <div class="pilot-card pc-3">
+            <div class="pilot-head">
+              <span class="print-checkbox"></span>
+              <div>
+                <h4>选题 C｜负电价热电协同</h4>
+                <span class="pilot-meta">P1 · 最稀缺跨界亮点</span>
+              </div>
+            </div>
+            <p>把近期北海、香海逐日<strong>热电比、水炉/低真空出力</strong>与<strong>现货均价 / 负电价时段</strong>叠加拉表，看看实际运行里是否存在明显的负电价错配套利空间。</p>
+          </div>
+        </div>
+
+        <!-- 推进原则小贴士 -->
+        <div class="highlight-strip" style="background: #f8fafc; border-color: var(--rule);">
+          <div class="hs-item" style="border-left-color: var(--navy);">
+            <b>第一步：只读探索验真</b>
+            <span>先跑只读 SQL/Python 脚本核对口径与异常值，不急于改动生产页面或数据库结构。</span>
+          </div>
+          <div class="hs-item" style="border-left-color: var(--emerald);">
+            <b>第二步：先看数据惊喜度</b>
+            <span>只有当真实数据呈现显著分化、反直觉规律或明确经济账时，才投入前端可视化开发。</span>
+          </div>
+          <div class="hs-item" style="border-left-color: var(--terra);">
+            <b>第三步：无缝嵌入既有体系</b>
+            <span>优先挂载至现有的「数据看板 / 联合评价 / 现货页 / 周期汇报」，避免堆砌孤立新页面。</span>
+          </div>
+        </div>
+
+        <!-- 打印阅读手写批注区 -->
+        <div class="notes-box">
+          <div class="notes-header">
+            <h4>阅读手写批注与决策备忘（Reading &amp; Decision Notes）</h4>
+            <span>打印后可直接圈画、补充口径疑问与汇报重点</span>
+          </div>
+          <div class="notes-checks">
+            <strong>最先想看的试算方向：</strong>
+            <span><i></i>01 煤质热值</span>
+            <span><i></i>02 动态存煤</span>
+            <span><i></i>03 现货负电价</span>
+            <span><i></i>06 失水热损</span>
+            <span><i></i>07 10中心矩阵</span>
+            <span><i></i>10/11 投诉漏斗</span>
+            <span><i></i>13 甜蜜区</span>
+            <span><i></i>15 四因子剥离</span>
+          </div>
+          <div class="notes-lines" aria-label="手写批注横格区"></div>
+          <div class="notes-sign-row">
+            <div>审阅人 / 记录人：</div>
+            <div>审阅日期：　　　年　　月　　日</div>
+            <div>拟汇报场合 / 节点：</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="running-footer">
+        <span>凤凰计划 · 生产日报数据资产深度发掘与新评价体系（全刊完）</span>
+        <span class="rf-page">P.06 / 06</span>
+      </div>
+    </section>
+
+  </main>
+</body>
+</html>
