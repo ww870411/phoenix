@@ -22,6 +22,7 @@ from backend.projects.daily_report_25_26.services.audit_log_service import (
     log_session_operation,
 )
 from backend.services.auth_manager import AuthSession, get_current_session_optional
+from backend.services.project_settings import get_settings_section, update_settings_section
 
 
 # 合计和价差按查询计算，任一机组缺失时合计保持空白。
@@ -32,8 +33,106 @@ CASE WHEN beihai_unit1_sales IS NOT NULL AND beihai_unit2_sales IS NOT NULL AND 
 FROM public.spot_electricity_15min_data s) AS points"""
 
 PROJECT_KEY = "daily_report_25_26"
+DEFAULT_CAPPED_DATES = ["2026-12-16"]
 router = APIRouter()
 public_router = APIRouter()
+
+
+def _normalize_capped_date_list(raw_dates: List[str]) -> List[str]:
+    """校验并规范化二级限价日期列表，去重升序返回；非法格式抛出 422。"""
+    if not isinstance(raw_dates, list):
+        raise HTTPException(422, "capped_dates 必须为日期数组")
+    parsed = set()
+    for item in raw_dates:
+        token = str(item or "").strip()
+        if not token:
+            continue
+        try:
+            parsed.add(date.fromisoformat(token).isoformat())
+        except ValueError as error:
+            raise HTTPException(422, f"无效的限价日期格式：{token}，应为 YYYY-MM-DD") from error
+    return sorted(parsed)
+
+
+def _load_saved_capped_dates() -> List[str]:
+    """从 project_settings.json 读取全局默认二级限价日期；空列表视为显式配置，非列表回退默认值。"""
+    section = get_settings_section(
+        "spot_electricity",
+        project_key=PROJECT_KEY,
+        defaults={"capped_dates": list(DEFAULT_CAPPED_DATES)},
+    )
+    raw = section.get("capped_dates")
+    if not isinstance(raw, list):
+        return list(DEFAULT_CAPPED_DATES)
+    cleaned = set()
+    for item in raw:
+        token = str(item or "").strip()
+        if not token:
+            continue
+        try:
+            cleaned.add(date.fromisoformat(token).isoformat())
+        except ValueError:
+            continue
+    return sorted(cleaned)
+
+
+def _parse_capped_dates(raw: Optional[str]) -> List[date]:
+    """解析逗号分隔的二级限价日期列表，非法日期返回 422；兼容单测直接调用时收到 Query 默认对象。"""
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    parsed = set()
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            parsed.add(date.fromisoformat(token))
+        except ValueError as error:
+            raise HTTPException(422, f"无效的限价日期格式：{token}，应为 YYYY-MM-DD") from error
+    return sorted(parsed)
+
+
+def _build_points_source(has_capped_dates: bool) -> str:
+    """构建统一的点位查询子查询；命中限价日期且账单实时价非空时以账单实时价替换 real_time_price 并重算价差。"""
+    if not has_capped_dates:
+        return """(SELECT s.*, s.real_time_price AS raw_real_time_price, FALSE AS is_price_capped,
+s.real_time_price - s.day_ahead_price AS price_spread,
+CASE WHEN s.beihai_unit1_sales IS NOT NULL AND s.beihai_unit2_sales IS NOT NULL AND s.beihai_unit3_sales IS NOT NULL THEN s.beihai_unit1_sales+s.beihai_unit2_sales+s.beihai_unit3_sales END AS beihai_total_sales,
+CASE WHEN s.xianghai_unit1_sales IS NOT NULL AND s.xianghai_unit2_sales IS NOT NULL AND s.xianghai_unit3_sales IS NOT NULL AND s.xianghai_unit4_sales IS NOT NULL THEN s.xianghai_unit1_sales+s.xianghai_unit2_sales+s.xianghai_unit3_sales+s.xianghai_unit4_sales END AS xianghai_total_sales,
+CASE WHEN s.beihai_unit1_sales IS NOT NULL AND s.beihai_unit2_sales IS NOT NULL AND s.beihai_unit3_sales IS NOT NULL AND s.xianghai_unit1_sales IS NOT NULL AND s.xianghai_unit2_sales IS NOT NULL AND s.xianghai_unit3_sales IS NOT NULL AND s.xianghai_unit4_sales IS NOT NULL THEN s.beihai_unit1_sales+s.beihai_unit2_sales+s.beihai_unit3_sales+s.xianghai_unit1_sales+s.xianghai_unit2_sales+s.xianghai_unit3_sales+s.xianghai_unit4_sales END AS total_power_sales
+FROM public.spot_electricity_15min_data s) AS points"""
+
+    # 显式投影列以避免 s.* 与替换后的 real_time_price 同名冲突
+    eff_rt = "CASE WHEN s.trade_date = ANY(:capped_dates) AND s.bill_real_time_price IS NOT NULL THEN s.bill_real_time_price ELSE s.real_time_price END"
+    return f"""(SELECT
+    s.id,
+    s.trade_date,
+    s.point_index,
+    s.time_label,
+    s.period_start_time,
+    s.period_end_time,
+    s.day_ahead_price,
+    {eff_rt} AS real_time_price,
+    s.real_time_price AS raw_real_time_price,
+    (s.trade_date = ANY(:capped_dates) AND s.bill_real_time_price IS NOT NULL) AS is_price_capped,
+    s.bill_real_time_price,
+    ({eff_rt}) - s.day_ahead_price AS price_spread,
+    s.beihai_unit1_sales, s.beihai_unit2_sales, s.beihai_unit3_sales,
+    s.xianghai_unit1_sales, s.xianghai_unit2_sales, s.xianghai_unit3_sales, s.xianghai_unit4_sales,
+    s.beihai_unit1_contract_quantity, s.beihai_unit1_contract_price,
+    s.beihai_unit2_contract_quantity, s.beihai_unit2_contract_price,
+    s.beihai_unit3_contract_quantity, s.beihai_unit3_contract_price,
+    s.xianghai_unit1_contract_quantity, s.xianghai_unit1_contract_price,
+    s.xianghai_unit2_contract_quantity, s.xianghai_unit2_contract_price,
+    s.xianghai_unit3_contract_quantity, s.xianghai_unit3_contract_price,
+    s.xianghai_unit4_contract_quantity, s.xianghai_unit4_contract_price,
+    CASE WHEN s.beihai_unit1_sales IS NOT NULL AND s.beihai_unit2_sales IS NOT NULL AND s.beihai_unit3_sales IS NOT NULL THEN s.beihai_unit1_sales+s.beihai_unit2_sales+s.beihai_unit3_sales END AS beihai_total_sales,
+    CASE WHEN s.xianghai_unit1_sales IS NOT NULL AND s.xianghai_unit2_sales IS NOT NULL AND s.xianghai_unit3_sales IS NOT NULL AND s.xianghai_unit4_sales IS NOT NULL THEN s.xianghai_unit1_sales+s.xianghai_unit2_sales+s.xianghai_unit3_sales+s.xianghai_unit4_sales END AS xianghai_total_sales,
+    CASE WHEN s.beihai_unit1_sales IS NOT NULL AND s.beihai_unit2_sales IS NOT NULL AND s.beihai_unit3_sales IS NOT NULL AND s.xianghai_unit1_sales IS NOT NULL AND s.xianghai_unit2_sales IS NOT NULL AND s.xianghai_unit3_sales IS NOT NULL AND s.xianghai_unit4_sales IS NOT NULL THEN s.beihai_unit1_sales+s.beihai_unit2_sales+s.beihai_unit3_sales+s.xianghai_unit1_sales+s.xianghai_unit2_sales+s.xianghai_unit3_sales+s.xianghai_unit4_sales END AS total_power_sales,
+    s.source_type,
+    s.status,
+    s.remarks
+FROM public.spot_electricity_15min_data s) AS points"""
 
 
 def _ensure_access(session: Optional[AuthSession] = None) -> None:
@@ -96,6 +195,7 @@ def get_spot_electricity_meta(session: Optional[AuthSession] = Depends(get_curre
     """)
     with SessionLocal() as db:
         row = db.execute(query).fetchone()
+        saved_capped_dates = _load_saved_capped_dates()
         if not row or not row.min_date:
             return {
                 "ok": True,
@@ -104,7 +204,15 @@ def get_spot_electricity_meta(session: Optional[AuthSession] = Depends(get_curre
                 "max_date": None,
                 "total_days": 0,
                 "total_points": 0,
+                "bill_price_dates": [],
+                "capped_dates": saved_capped_dates,
             }
+        bill_date_rows = db.execute(text("""
+            SELECT DISTINCT trade_date
+            FROM public.spot_electricity_15min_data
+            WHERE bill_real_time_price IS NOT NULL
+            ORDER BY trade_date DESC;
+        """)).fetchall()
         return {
             "ok": True,
             "has_data": True,
@@ -112,6 +220,8 @@ def get_spot_electricity_meta(session: Optional[AuthSession] = Depends(get_curre
             "max_date": str(row.max_date),
             "total_days": int(row.total_days or 0),
             "total_points": int(row.total_points or 0),
+            "bill_price_dates": [str(r[0]) for r in bill_date_rows],
+            "capped_dates": saved_capped_dates,
         }
 
 
@@ -119,9 +229,12 @@ def get_spot_electricity_meta(session: Optional[AuthSession] = Depends(get_curre
 def get_spot_electricity_summary(
     start_date: Optional[str] = Query(None, description="起始日期 (YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="截止日期 (YYYY-MM-DD)"),
+    capped_dates: Optional[str] = Query(None, description="二级限价日期列表，逗号分隔 (YYYY-MM-DD)"),
     session: Optional[AuthSession] = Depends(get_current_session_optional),
 ) -> Dict[str, Any]:
     _ensure_access(session)
+    capped_date_list = _parse_capped_dates(capped_dates)
+    points_source = _build_points_source(bool(capped_date_list))
     with SessionLocal() as db:
         # 若未指定起止日期，则默认取最新一天
         if not start_date or not end_date:
@@ -144,6 +257,7 @@ def get_spot_electricity_summary(
                 COUNT(*) FILTER (WHERE beihai_unit1_sales IS NOT NULL OR beihai_unit2_sales IS NOT NULL OR beihai_unit3_sales IS NOT NULL
                     OR xianghai_unit1_sales IS NOT NULL OR xianghai_unit2_sales IS NOT NULL OR xianghai_unit3_sales IS NOT NULL OR xianghai_unit4_sales IS NOT NULL) AS plant_sales_points,
                 COUNT(DISTINCT trade_date) as day_count,
+                ARRAY_AGG(DISTINCT trade_date ORDER BY trade_date) FILTER (WHERE is_price_capped) AS capped_dates_applied,
                 AVG(day_ahead_price) as avg_da,
                 MAX(day_ahead_price) as max_da,
                 MIN(day_ahead_price) as min_da,
@@ -163,15 +277,23 @@ def get_spot_electricity_summary(
                 CASE WHEN COUNT(xianghai_total_sales)=COUNT(*) THEN SUM(xianghai_total_sales) END as sum_xianghai_sales,
                 CASE WHEN COUNT(total_power_sales)=COUNT(*) THEN SUM(total_power_sales) END as sum_total_sales,
                 {_bill_fee_summary_columns()}
-            FROM {POINTS_SOURCE}
+            FROM {points_source}
             WHERE trade_date BETWEEN :start_date AND :end_date;
         """)
 
-        row = db.execute(summary_sql, {"start_date": start_date, "end_date": end_date, "expected_points": expected_points}).fetchone()
+        query_params: Dict[str, Any] = {
+            "start_date": start_date,
+            "end_date": end_date,
+            "expected_points": expected_points,
+        }
+        if capped_date_list:
+            query_params["capped_dates"] = capped_date_list
+
+        row = db.execute(summary_sql, query_params).fetchone()
         if not row or row.point_count == 0:
             return {"ok": True, "data": None, "start_date": start_date, "end_date": end_date}
 
-        # 使用未舍入电费和电量计算加权均价；实时参考价采用实时价算术均值，日前参考价采用日前价算术均值；并补充日前测算较实时的电费与加权单价差额。
+        # 使用未舍入电费和电量计算加权均价；实时参考价采用实时价算术均值（含限价日期替换后），日前参考价采用日前价算术均值；并补充日前测算较实时的电费与加权单价差额。
         plant_prices = {}
         for plant in ("beihai", "xianghai"):
             sales = getattr(row, f"sum_{plant}_sales")
@@ -204,6 +326,7 @@ def get_spot_electricity_summary(
                 "has_real_data": int(row.real_points_count or 0) > 0,
                 "has_plant_sales_data": bool(row.plant_sales_points),
                 "day_count": int(row.day_count),
+                "capped_dates_applied": [str(d) for d in (row.capped_dates_applied or [])],
                 "avg_day_ahead_price": _to_float(row.avg_da),
                 "max_day_ahead_price": _to_float(row.max_da),
                 "min_day_ahead_price": _to_float(row.min_da),
@@ -244,9 +367,12 @@ def get_spot_electricity_points(
     end_date: Optional[str] = Query(None, description="截止日期 (YYYY-MM-DD)"),
     only_negative: bool = Query(False, description="仅返回负电价时点"),
     limit: Optional[int] = Query(None, description="最大返回条数，若传 None 或 <=0 则不限制条数"),
+    capped_dates: Optional[str] = Query(None, description="二级限价日期列表，逗号分隔 (YYYY-MM-DD)"),
     session: Optional[AuthSession] = Depends(get_current_session_optional),
 ) -> Dict[str, Any]:
     _ensure_access(session)
+    capped_date_list = _parse_capped_dates(capped_dates)
+    points_source = _build_points_source(bool(capped_date_list))
     with SessionLocal() as db:
         if date:
             s_date = date
@@ -268,6 +394,8 @@ def get_spot_electricity_points(
             "start_date": s_date,
             "end_date": e_date,
         }
+        if capped_date_list:
+            query_params["capped_dates"] = capped_date_list
 
         limit_clause = ""
         if isinstance(limit, int) and limit > 0:
@@ -284,6 +412,8 @@ def get_spot_electricity_points(
                 period_end_time,
                 day_ahead_price,
                 real_time_price,
+                raw_real_time_price,
+                is_price_capped,
                 bill_real_time_price,
                 price_spread,
                 beihai_unit1_sales,
@@ -299,7 +429,7 @@ def get_spot_electricity_points(
                 source_type,
                 status,
                 remarks
-            FROM {POINTS_SOURCE}
+            FROM {points_source}
             WHERE {' AND '.join(where_clauses)}
             ORDER BY trade_date ASC, point_index ASC
             {limit_clause};
@@ -318,6 +448,8 @@ def get_spot_electricity_points(
                 "period_end_time": r.period_end_time,
                 "day_ahead_price": _to_float(r.day_ahead_price),
                 "real_time_price": _to_float(r.real_time_price),
+                "raw_real_time_price": _to_float(r.raw_real_time_price),
+                "is_price_capped": bool(r.is_price_capped),
                 "bill_real_time_price": _to_float(r.bill_real_time_price),
                 "price_spread": _to_float(r.price_spread),
                 "beihai_unit1_sales": _to_float(r.beihai_unit1_sales),
@@ -341,6 +473,7 @@ def get_spot_electricity_points(
             "end_date": e_date,
             "count": len(items),
             "source_type": ("real" if any(item["source_type"] == "real" for item in items) else "history") if items else None,
+            "capped_dates_applied": sorted({item["trade_date"] for item in items if item["is_price_capped"]}),
             "items": items,
         }
 
@@ -349,12 +482,17 @@ def get_spot_electricity_points(
 def get_spot_electricity_daily_trends(
     start_date: str = Query(..., description="起始日期 (YYYY-MM-DD)"),
     end_date: str = Query(..., description="截止日期 (YYYY-MM-DD)"),
+    capped_dates: Optional[str] = Query(None, description="二级限价日期列表，逗号分隔 (YYYY-MM-DD)"),
     session: Optional[AuthSession] = Depends(get_current_session_optional),
 ) -> Dict[str, Any]:
     _ensure_access(session)
+    capped_date_list = _parse_capped_dates(capped_dates)
+    points_source = _build_points_source(bool(capped_date_list))
     trends_sql = text(f"""
         SELECT 
             trade_date,
+            BOOL_OR(is_price_capped) AS is_price_capped,
+            ROUND(AVG(raw_real_time_price)::numeric, 2) as raw_avg_rt,
             ROUND(AVG(day_ahead_price)::numeric, 2) as avg_da,
             ROUND(MAX(day_ahead_price)::numeric, 2) as max_da,
             ROUND(MIN(day_ahead_price)::numeric, 2) as min_da,
@@ -368,18 +506,24 @@ def get_spot_electricity_daily_trends(
             ROUND(CASE WHEN COUNT(beihai_total_sales)=COUNT(*) THEN SUM(beihai_total_sales) END::numeric, 2) as beihai_sales,
             ROUND(CASE WHEN COUNT(xianghai_total_sales)=COUNT(*) THEN SUM(xianghai_total_sales) END::numeric, 2) as xianghai_sales,
             ROUND(CASE WHEN COUNT(total_power_sales)=COUNT(*) THEN SUM(total_power_sales) END::numeric, 2) as total_sales
-        FROM {POINTS_SOURCE}
+        FROM {points_source}
         WHERE trade_date BETWEEN :start_date AND :end_date
         GROUP BY trade_date
         ORDER BY trade_date ASC;
     """)
 
+    query_params: Dict[str, Any] = {"start_date": start_date, "end_date": end_date}
+    if capped_date_list:
+        query_params["capped_dates"] = capped_date_list
+
     with SessionLocal() as db:
-        rows = db.execute(trends_sql, {"start_date": start_date, "end_date": end_date}).fetchall()
+        rows = db.execute(trends_sql, query_params).fetchall()
         days = []
         for r in rows:
             days.append({
                 "trade_date": str(r.trade_date),
+                "is_price_capped": bool(r.is_price_capped),
+                "raw_avg_real_time_price": _to_float(r.raw_avg_rt),
                 "avg_day_ahead_price": _to_float(r.avg_da),
                 "max_day_ahead_price": _to_float(r.max_da),
                 "min_day_ahead_price": _to_float(r.min_da),
@@ -407,9 +551,12 @@ def get_spot_electricity_daily_trends(
 def get_spot_electricity_period_trends(
     start_date: str = Query(..., description="起始日期 (YYYY-MM-DD)"),
     end_date: str = Query(..., description="截止日期 (YYYY-MM-DD)"),
+    capped_dates: Optional[str] = Query(None, description="二级限价日期列表，逗号分隔 (YYYY-MM-DD)"),
     session: Optional[AuthSession] = Depends(get_current_session_optional),
 ) -> Dict[str, Any]:
     _ensure_access(session)
+    capped_date_list = _parse_capped_dates(capped_dates)
+    points_source = _build_points_source(bool(capped_date_list))
     trends_sql = text(f"""
         SELECT 
             point_index,
@@ -429,14 +576,18 @@ def get_spot_electricity_period_trends(
             ROUND(CASE WHEN COUNT(beihai_total_sales)=COUNT(*) THEN AVG(beihai_total_sales) END::numeric, 2) as avg_beihai_sales,
             ROUND(CASE WHEN COUNT(xianghai_total_sales)=COUNT(*) THEN AVG(xianghai_total_sales) END::numeric, 2) as avg_xianghai_sales,
             ROUND(CASE WHEN COUNT(total_power_sales)=COUNT(*) THEN AVG(total_power_sales) END::numeric, 2) as avg_total_sales
-        FROM {POINTS_SOURCE}
+        FROM {points_source}
         WHERE trade_date BETWEEN :start_date AND :end_date
         GROUP BY point_index, time_label, period_start_time, period_end_time
         ORDER BY point_index ASC;
     """)
 
+    query_params: Dict[str, Any] = {"start_date": start_date, "end_date": end_date}
+    if capped_date_list:
+        query_params["capped_dates"] = capped_date_list
+
     with SessionLocal() as db:
-        rows = db.execute(trends_sql, {"start_date": start_date, "end_date": end_date}).fetchall()
+        rows = db.execute(trends_sql, query_params).fetchall()
         periods = []
         for r in rows:
             periods.append({
@@ -471,12 +622,16 @@ def get_spot_electricity_period_trends(
 def get_spot_electricity_monthly_trends(
     start_date: str = Query(..., description="起始日期 (YYYY-MM-DD)"),
     end_date: str = Query(..., description="截止日期 (YYYY-MM-DD)"),
+    capped_dates: Optional[str] = Query(None, description="二级限价日期列表，逗号分隔 (YYYY-MM-DD)"),
     session: Optional[AuthSession] = Depends(get_current_session_optional),
 ) -> Dict[str, Any]:
     _ensure_access(session)
+    capped_date_list = _parse_capped_dates(capped_dates)
+    points_source = _build_points_source(bool(capped_date_list))
     trends_sql = text(f"""
         SELECT 
             TO_CHAR(trade_date, 'YYYY-MM') as month_label,
+            COUNT(DISTINCT trade_date) FILTER (WHERE is_price_capped) AS capped_days_count,
             ROUND(AVG(day_ahead_price)::numeric, 2) as avg_da,
             ROUND(MAX(day_ahead_price)::numeric, 2) as max_da,
             ROUND(MIN(day_ahead_price)::numeric, 2) as min_da,
@@ -492,18 +647,23 @@ def get_spot_electricity_monthly_trends(
             ROUND(CASE WHEN COUNT(beihai_total_sales)=COUNT(*) THEN SUM(beihai_total_sales) END::numeric, 2) as beihai_sales,
             ROUND(CASE WHEN COUNT(xianghai_total_sales)=COUNT(*) THEN SUM(xianghai_total_sales) END::numeric, 2) as xianghai_sales,
             ROUND(CASE WHEN COUNT(total_power_sales)=COUNT(*) THEN SUM(total_power_sales) END::numeric, 2) as total_sales
-        FROM {POINTS_SOURCE}
+        FROM {points_source}
         WHERE trade_date BETWEEN :start_date AND :end_date
         GROUP BY TO_CHAR(trade_date, 'YYYY-MM')
         ORDER BY month_label ASC;
     """)
 
+    query_params: Dict[str, Any] = {"start_date": start_date, "end_date": end_date}
+    if capped_date_list:
+        query_params["capped_dates"] = capped_date_list
+
     with SessionLocal() as db:
-        rows = db.execute(trends_sql, {"start_date": start_date, "end_date": end_date}).fetchall()
+        rows = db.execute(trends_sql, query_params).fetchall()
         months = []
         for r in rows:
             months.append({
                 "month_label": r.month_label,
+                "capped_days_count": int(r.capped_days_count or 0),
                 "day_count": int(r.day_count or 0),
                 "point_count": int(r.point_count or 0),
                 "avg_day_ahead_price": _to_float(r.avg_da),
@@ -671,6 +831,41 @@ def manual_sync_spot_electricity_live(
             },
         )
     return result
+
+
+class CappedDatesSavePayload(BaseModel):
+    capped_dates: List[str] = Field(default_factory=list, description="全局二级限价日期列表 (YYYY-MM-DD)")
+
+
+@public_router.post("/spot_electricity/capped_dates", summary="保存电力现货全局二级限价日期配置 (仅限 Global_admin)")
+def save_spot_electricity_capped_dates(
+    payload: CappedDatesSavePayload,
+    request: Request,
+    session: Optional[AuthSession] = Depends(get_current_session_optional),
+) -> Dict[str, Any]:
+    _ensure_global_admin(session)
+    normalized = _normalize_capped_date_list(payload.capped_dates)
+    before_dates = _load_saved_capped_dates()
+    update_settings_section(
+        "spot_electricity",
+        {"capped_dates": normalized},
+        project_key=PROJECT_KEY,
+    )
+    log_session_operation(
+        session,
+        "UPDATE_CONFIG",
+        f"更新电力现货全局二级限价日期配置（{len(normalized)}天）",
+        request=request,
+        unit="电力现货交易中心",
+        resource_id="spot_elec:capped_dates",
+        before_value={"capped_dates": before_dates},
+        after_value={"capped_dates": normalized},
+    )
+    return {
+        "ok": True,
+        "capped_dates": normalized,
+        "message": "全局限价日配置已保存",
+    }
 
 
 

@@ -169,6 +169,80 @@
                 </button>
               </div>
             </div>
+            <!-- 二级限价日期多选下拉选单 -->
+            <div ref="cappedMenuRef" class="capped-date-dropdown">
+              <button
+                type="button"
+                :class="['capped-trigger-btn', { 'has-selection': selectedCappedDates.length > 0 }]"
+                title="选择按香海限价后实时电价显示与计算的日期"
+                @click.stop="isCappedMenuOpen = !isCappedMenuOpen"
+              >
+                <span>🏷️ {{ cappedTriggerText }}</span>
+                <span class="capped-caret">{{ isCappedMenuOpen ? '▲' : '▼' }}</span>
+              </button>
+              <div v-if="isCappedMenuOpen" class="capped-popover" @click.stop>
+                <div class="capped-popover-tip">
+                  选中日期按香海限价后实时电价显示与计算
+                </div>
+                <div class="capped-popover-actions">
+                  <input
+                    v-model="cappedFilterText"
+                    type="text"
+                    class="capped-filter-input"
+                    placeholder="过滤日期，如 2026-12"
+                  />
+                  <button
+                    type="button"
+                    class="capped-mini-btn"
+                    @click="resetCappedDatesToDefault"
+                  >
+                    恢复默认
+                  </button>
+                  <button
+                    type="button"
+                    class="capped-mini-btn"
+                    @click="clearCappedDates"
+                  >
+                    清空
+                  </button>
+                </div>
+                <div class="capped-date-list">
+                  <label
+                    v-for="d in filteredCappedDates"
+                    :key="d"
+                    class="capped-date-option"
+                  >
+                    <input
+                      type="checkbox"
+                      :value="d"
+                      :checked="selectedCappedDates.includes(d)"
+                      @change="toggleCappedDate(d)"
+                    />
+                    <span class="mono">{{ d }}</span>
+                    <span v-if="savedCappedDates.includes(d)" class="capped-default-tag">默认</span>
+                  </label>
+                  <div v-if="!filteredCappedDates.length" class="capped-empty-hint">
+                    无匹配日期
+                  </div>
+                </div>
+                <div class="capped-popover-footer">
+                  <template v-if="canSaveCappedDates">
+                    <span v-if="cappedSaveError" class="capped-save-error">{{ cappedSaveError }}</span>
+                    <span v-else-if="cappedSaveMessage" class="capped-save-ok">{{ cappedSaveMessage }}</span>
+                    <span v-else class="capped-footer-hint">{{ hasUnsavedCappedChanges ? '有未保存变更' : '与全局默认一致' }}</span>
+                    <button
+                      type="button"
+                      class="capped-save-btn"
+                      :disabled="savingCappedDates || !hasUnsavedCappedChanges"
+                      @click="saveCappedDatesConfig"
+                    >
+                      {{ savingCappedDates ? '保存中…' : '保存为默认' }}
+                    </button>
+                  </template>
+                  <span v-else class="capped-footer-hint">当前选择仅本页临时生效</span>
+                </div>
+              </div>
+            </div>
             <!-- 负电价高亮过滤 -->
             <label class="checkbox-filter" title="仅展示出现负电价的时段区间（保持横轴全天刻度不变）">
               <input v-model="onlyNegative" type="checkbox" @change="onNegativeFilterChange" />
@@ -209,7 +283,14 @@
 
           <div class="kpi-card">
             <div class="kpi-title">
-              <span>实时均价</span>
+              <span class="kpi-title-with-badge">
+                实时均价
+                <span
+                  v-if="appliedCappedDates.length > 0"
+                  class="badge-capped-inline"
+                  :title="`已按香海限价后实时电价计算：${appliedCappedDates.join('、')}`"
+                >限价</span>
+              </span>
               <span class="kpi-unit">元/MWh</span>
             </div>
             <div class="kpi-value text-orange">
@@ -644,6 +725,13 @@
                 }}
               </span>
               <span
+                v-if="appliedCappedDates.length > 0"
+                class="capped-meta-badge"
+                :title="`已按香海限价后实时电价显示与计算：${appliedCappedDates.join('、')}`"
+              >
+                {{ appliedCappedBadgeText }}
+              </span>
+              <span
                 v-if="isCurrentDayLive"
                 class="live-badge"
                 title="盘中准实时参考数据（页面每30秒自动刷新，后端每15分钟同步，次日由发改委权威数据覆盖）"
@@ -996,7 +1084,10 @@
                   </span>
                 </div>
                 <div class="price-cell">
-                  <span class="cell-label">实时月均价</span>
+                  <span class="cell-label">
+                    实时月均价
+                    <span v-if="(item.capped_days_count || 0) > 0" class="badge-capped-inline">含{{ item.capped_days_count }}日限价</span>
+                  </span>
                   <span :class="['cell-val text-orange', { 'val-neg': item.avg_real_time_price < 0 }]">
                     {{ formatNum(item.avg_real_time_price) }}
                   </span>
@@ -1045,7 +1136,14 @@
                   </span>
                 </div>
                 <div class="price-cell">
-                  <span class="cell-label">实时日均价</span>
+                  <span class="cell-label">
+                    实时日均价
+                    <span
+                      v-if="item.is_price_capped"
+                      class="badge-capped-inline"
+                      :title="`二级限价日（香海账单），原实时均价 ${formatNum(item.raw_avg_real_time_price)} 元/MWh`"
+                    >限价</span>
+                  </span>
                   <span :class="['cell-val text-orange', { 'val-neg': item.avg_real_time_price < 0 }]">
                     {{ formatNum(item.avg_real_time_price) }}
                   </span>
@@ -1095,7 +1193,14 @@
                   </span>
                 </div>
                 <div class="price-cell">
-                  <span class="cell-label">实时电价</span>
+                  <span class="cell-label">
+                    实时电价
+                    <span
+                      v-if="item.is_price_capped"
+                      class="badge-capped-inline"
+                      :title="`二级限价（香海账单），原实时电价 ${formatNum(item.raw_real_time_price)} 元/MWh`"
+                    >限价</span>
+                  </span>
                   <span :class="['cell-val text-orange', { 'val-neg': item.real_time_price < 0 }]">
                     {{ formatNum(item.real_time_price) }}
                   </span>
@@ -1227,6 +1332,7 @@
                 <td class="col-right mono font-bold text-orange">
                   <span v-if="item.avg_real_time_price < 0" class="badge-neg-inline">❄️ {{ formatNum(item.avg_real_time_price) }}</span>
                   <span v-else>{{ formatNum(item.avg_real_time_price) }}</span>
+                  <span v-if="(item.capped_days_count || 0) > 0" class="badge-capped-inline">含{{ item.capped_days_count }}日限价</span>
                 </td>
                 <td :class="['col-right mono font-bold', getSpreadColorClass(item.avg_price_spread)]">
                   {{ (item.avg_price_spread ?? 0) > 0 ? '+' : '' }}{{ formatNum(item.avg_price_spread) }}
@@ -1291,6 +1397,11 @@
                 <td class="col-right mono font-bold text-orange">
                   <span v-if="item.avg_real_time_price < 0" class="badge-neg-inline">❄️ {{ formatNum(item.avg_real_time_price) }}</span>
                   <span v-else>{{ formatNum(item.avg_real_time_price) }}</span>
+                  <span
+                    v-if="item.is_price_capped"
+                    class="badge-capped-inline"
+                    :title="`二级限价日（香海账单），原实时均价 ${formatNum(item.raw_avg_real_time_price)} 元/MWh`"
+                  >限价</span>
                 </td>
                 <td :class="['col-right mono font-bold', getSpreadColorClass(item.avg_price_spread)]">
                   {{ (item.avg_price_spread ?? 0) > 0 ? '+' : '' }}{{ formatNum(item.avg_price_spread) }}
@@ -1359,6 +1470,11 @@
                 <td class="col-right mono font-bold text-orange">
                   <span v-if="item.real_time_price < 0" class="badge-neg-inline">❄️ {{ formatNum(item.real_time_price) }}</span>
                   <span v-else>{{ formatNum(item.real_time_price) }}</span>
+                  <span
+                    v-if="item.is_price_capped"
+                    class="badge-capped-inline"
+                    :title="`二级限价（香海账单），原实时电价 ${formatNum(item.raw_real_time_price)} 元/MWh`"
+                  >限价</span>
                 </td>
                 <td :class="['col-right mono font-bold', getSpreadColorClass(item.price_spread)]">
                   {{ (item.price_spread ?? 0) > 0 ? '+' : '' }}{{ formatNum(item.price_spread) }}
@@ -1484,6 +1600,7 @@ import {
   getSpotElectricityDailyTrends,
   getSpotElectricityPeriodTrends,
   getSpotElectricityMonthlyTrends,
+  saveSpotElectricityCappedDates,
   recordDailyReportOperationLog,
 } from '../services/api'
 
@@ -1522,6 +1639,16 @@ function checkMobileScreen() {
 }
 
 const onlyNegative = ref(false)
+const DEFAULT_CAPPED_DATES = ['2026-12-16']
+const savedCappedDates = ref([...DEFAULT_CAPPED_DATES])
+const selectedCappedDates = ref([...DEFAULT_CAPPED_DATES])
+const savingCappedDates = ref(false)
+const cappedSaveMessage = ref('')
+const cappedSaveError = ref('')
+let cappedSaveTimer = null
+const isCappedMenuOpen = ref(false)
+const cappedFilterText = ref('')
+const cappedMenuRef = ref(null)
 
 // 动态计算默认初始日期（默认前一日，贴合辽宁现货电价发布周期），避免写死过往历史日期导致初次渲染闪烁跳动
 function getInitialDateStr(offsetDays = 1) {
@@ -1546,7 +1673,111 @@ const meta = ref({
   max_date: defaultLatestDate,
   total_days: 0,
   total_points: 0,
+  bill_price_dates: [],
 })
+
+const availableCappedDates = computed(() => {
+  const set = new Set([...(meta.value.bill_price_dates || []), ...selectedCappedDates.value])
+  return Array.from(set).filter(Boolean).sort((a, b) => b.localeCompare(a))
+})
+
+const filteredCappedDates = computed(() => {
+  const kw = cappedFilterText.value.trim()
+  if (!kw) return availableCappedDates.value
+  return availableCappedDates.value.filter(d => d.includes(kw))
+})
+
+const appliedCappedDates = computed(() => {
+  const list = summary.value?.capped_dates_applied
+  return Array.isArray(list) ? list : []
+})
+
+const cappedTriggerText = computed(() => {
+  const count = selectedCappedDates.value.length
+  if (count === 0) return '限价日: 无'
+  if (count === 1) return `限价日: ${selectedCappedDates.value[0].slice(5)}`
+  return `限价日 (${count})`
+})
+
+const appliedCappedBadgeText = computed(() => {
+  const count = appliedCappedDates.value.length
+  if (count === 0) return ''
+  if (count === 1) return `限价口径 (含 ${appliedCappedDates.value[0].slice(5)})`
+  return `限价口径 (含 ${count} 日)`
+})
+
+function normalizeDateList(list) {
+  return Array.from(new Set((Array.isArray(list) ? list : []).map(d => String(d || '').trim()).filter(Boolean))).sort()
+}
+
+const hasUnsavedCappedChanges = computed(() => {
+  const a = normalizeDateList(selectedCappedDates.value)
+  const b = normalizeDateList(savedCappedDates.value)
+  if (a.length !== b.length) return true
+  return a.some((val, idx) => val !== b[idx])
+})
+
+function clearCappedSaveNotice() {
+  if (cappedSaveTimer) {
+    clearTimeout(cappedSaveTimer)
+    cappedSaveTimer = null
+  }
+  cappedSaveMessage.value = ''
+  cappedSaveError.value = ''
+}
+
+function toggleCappedDate(dateStr) {
+  clearCappedSaveNotice()
+  const idx = selectedCappedDates.value.indexOf(dateStr)
+  if (idx >= 0) {
+    selectedCappedDates.value = selectedCappedDates.value.filter(d => d !== dateStr)
+  } else {
+    selectedCappedDates.value = [...selectedCappedDates.value, dateStr].sort()
+  }
+  fetchData()
+}
+
+function resetCappedDatesToDefault() {
+  clearCappedSaveNotice()
+  selectedCappedDates.value = [...savedCappedDates.value]
+  fetchData()
+}
+
+function clearCappedDates() {
+  clearCappedSaveNotice()
+  if (selectedCappedDates.value.length === 0) return
+  selectedCappedDates.value = []
+  fetchData()
+}
+
+async function saveCappedDatesConfig() {
+  if (!canSaveCappedDates.value || savingCappedDates.value) return
+  clearCappedSaveNotice()
+  savingCappedDates.value = true
+  try {
+    const normalized = normalizeDateList(selectedCappedDates.value)
+    const res = await saveSpotElectricityCappedDates(projectKey, normalized)
+    const persisted = normalizeDateList(res?.capped_dates ?? normalized)
+    savedCappedDates.value = persisted
+    selectedCappedDates.value = [...persisted]
+    cappedSaveMessage.value = '已保存为全员默认'
+    cappedSaveTimer = setTimeout(() => {
+      cappedSaveMessage.value = ''
+      cappedSaveTimer = null
+    }, 3000)
+  } catch (err) {
+    cappedSaveError.value = err instanceof Error ? err.message : '保存失败'
+  } finally {
+    savingCappedDates.value = false
+  }
+}
+
+function handleDocumentClickForCappedMenu(event) {
+  if (!isCappedMenuOpen.value) return
+  if (cappedMenuRef.value && !cappedMenuRef.value.contains(event.target)) {
+    isCappedMenuOpen.value = false
+  }
+}
 
 // 纯展示批量时序数据使用 shallowRef，避免 Vue 深度递归对 10,000+ 个对象进行 Proxy 包装，大幅节省内存与消除 GC 卡顿
 const points = shallowRef([])
@@ -1932,7 +2163,7 @@ const plantDistributionStats = computed(() => {
   pts.forEach(pt => {
     const price = salesPriceBasis.value === 'day_ahead'
       ? pt.day_ahead_price
-      : (pt.bill_real_time_price ?? pt.real_time_price)
+      : pt.real_time_price
     if (price == null) return
 
     let targetIntervalKey = 'mid'
@@ -2288,7 +2519,15 @@ async function fetchMeta() {
   try {
     const data = await getSpotElectricityMeta(projectKey)
     if (data && data.ok && data.has_data) {
-      meta.value = data
+      meta.value = {
+        ...data,
+        bill_price_dates: Array.isArray(data.bill_price_dates) ? data.bill_price_dates : [],
+      }
+      if (Array.isArray(data.capped_dates)) {
+        const persisted = normalizeDateList(data.capped_dates)
+        savedCappedDates.value = persisted
+        selectedCappedDates.value = [...persisted]
+      }
       if (data.max_date) {
         selectedDate.value = data.max_date
         rangeEndDate.value = data.max_date
@@ -2326,8 +2565,10 @@ async function fetchData() {
       eDate = rangeEndDate.value
     }
 
+    const capped = selectedCappedDates.value
+
     // 1. 获取汇总 Summary
-    const sumData = await getSpotElectricitySummary(projectKey, sDate, eDate)
+    const sumData = await getSpotElectricitySummary(projectKey, sDate, eDate, capped)
     if (request !== dataRequest) return
     if (sumData && sumData.ok) {
       summary.value = sumData.data
@@ -2339,6 +2580,7 @@ async function fetchData() {
       endDate: eDate,
       onlyNegative: false,
       limit: null,
+      cappedDates: capped,
     })
     if (request !== dataRequest) return
     if (pData && pData.ok) {
@@ -2348,9 +2590,9 @@ async function fetchData() {
     // 3. 区间模式下额外获取日度趋势、时段聚合与月度聚合平均走势
     if (viewMode.value === 'range') {
       const [tData, pTrendData, mTrendData] = await Promise.all([
-        getSpotElectricityDailyTrends(projectKey, sDate, eDate),
-        getSpotElectricityPeriodTrends(projectKey, sDate, eDate),
-        getSpotElectricityMonthlyTrends(projectKey, sDate, eDate),
+        getSpotElectricityDailyTrends(projectKey, sDate, eDate, capped),
+        getSpotElectricityPeriodTrends(projectKey, sDate, eDate, capped),
+        getSpotElectricityMonthlyTrends(projectKey, sDate, eDate, capped),
       ])
       if (request !== dataRequest) return
       if (tData && tData.ok) {
@@ -2563,7 +2805,10 @@ function buildPointSeriesChartOption(timeline, { isContinuous = false } = {}) {
           tip += `<div style="color: #2563eb;">● 日前电价: <strong>${formatNum(item.day_ahead_price)}</strong> 元/MWh</div>`
         }
         if (visibleSeries.value.realTime) {
-          tip += `<div style="color: #ea580c;">● 实时电价: <strong>${formatNum(item.real_time_price)}</strong> 元/MWh</div>`
+          const cappedNote = item.is_price_capped
+            ? ` <span style="color:#b45309;font-size:11.5px;">(限价，原 ${formatNum(item.raw_real_time_price)})</span>`
+            : ''
+          tip += `<div style="color: #ea580c;">● 实时电价: <strong>${formatNum(item.real_time_price)}</strong> 元/MWh${cappedNote}</div>`
         }
         if (visibleSeries.value.spread) {
           tip += `<div style="color: ${(item.price_spread ?? 0) >= 0 ? '#ef4444' : '#10b981'};">● 价差（实时-日前）: <strong>${(item.price_spread ?? 0) > 0 ? '+' : ''}${formatNum(item.price_spread)}</strong> 元/MWh</div>`
@@ -2660,7 +2905,23 @@ function renderChart() {
     // 1. 区间走势：按每日平均值
     const dates = dailyTrends.value.map(d => d.trade_date)
     const daAver = dailyTrends.value.map(d => d.avg_day_ahead_price)
-    const rtAver = dailyTrends.value.map(d => d.avg_real_time_price)
+    const rtAver = dailyTrends.value.map(d => {
+      if (!d.is_price_capped) return d.avg_real_time_price
+      return {
+        value: d.avg_real_time_price,
+        symbol: 'diamond',
+        symbolSize: 10,
+        itemStyle: { color: '#d97706', borderColor: '#ffffff', borderWidth: 1.5 },
+        label: {
+          show: true,
+          formatter: '限价',
+          position: 'top',
+          color: '#b45309',
+          fontSize: 10,
+          fontWeight: 600,
+        },
+      }
+    })
     const daNegCounts = dailyTrends.value.map(d => d.day_ahead_negative_count ?? 0)
     const rtNegCounts = dailyTrends.value.map(d => d.real_time_negative_count ?? 0)
 
@@ -2724,6 +2985,28 @@ function renderChart() {
         trigger: 'axis',
         confine: isMobile,
         axisPointer: { type: 'cross' },
+        formatter: (params) => {
+          if (!params || !params.length) return ''
+          const idx = params[0].dataIndex
+          const item = dailyTrends.value[idx] || {}
+          let tip = `<div style="font-weight: bold; margin-bottom: 4px;">${item.trade_date || ''}</div>`
+          if (visibleRangeSeries.value.dayAheadAvg) {
+            tip += `<div style="color: #2563eb;">● 日前日均价: <strong>${formatNum(item.avg_day_ahead_price)}</strong> 元/MWh</div>`
+          }
+          if (visibleRangeSeries.value.realTimeAvg) {
+            const cappedNote = item.is_price_capped
+              ? ` <span style="color:#b45309;font-size:11.5px;">(限价，原 ${formatNum(item.raw_avg_real_time_price)})</span>`
+              : ''
+            tip += `<div style="color: #ea580c;">● 实时日均价: <strong>${formatNum(item.avg_real_time_price)}</strong> 元/MWh${cappedNote}</div>`
+          }
+          if (visibleRangeSeries.value.dayAheadNegCount) {
+            tip += `<div style="color: #2563eb;">● 日前负电价时点数: <strong>${item.day_ahead_negative_count ?? 0}</strong> 点</div>`
+          }
+          if (visibleRangeSeries.value.realTimeNegCount) {
+            tip += `<div style="color: #ef4444;">● 实时负电价时点数: <strong>${item.real_time_negative_count ?? 0}</strong> 点</div>`
+          }
+          return tip
+        },
       },
       grid: buildChartGrid({
         isMobile,
@@ -2905,7 +3188,10 @@ function renderChart() {
             tip += `<div style="color: #2563eb;">● 日前月均价: <strong>${formatNum(item.avg_day_ahead_price)}</strong> 元/MWh</div>`
           }
           if (visibleMonthlySeries.value.realTimeAvg) {
-            tip += `<div style="color: #ea580c;">● 实时月均价: <strong>${formatNum(item.avg_real_time_price)}</strong> 元/MWh</div>`
+            const cappedNote = (item.capped_days_count || 0) > 0
+              ? ` <span style="color:#b45309;font-size:11.5px;">(含${item.capped_days_count}日限价)</span>`
+              : ''
+            tip += `<div style="color: #ea580c;">● 实时月均价: <strong>${formatNum(item.avg_real_time_price)}</strong> 元/MWh${cappedNote}</div>`
           }
           if (visibleMonthlySeries.value.spread) {
             tip += `<div style="color: ${(item.avg_price_spread ?? 0) >= 0 ? '#ef4444' : '#10b981'};">● 月均价差: <strong>${(item.avg_price_spread ?? 0) > 0 ? '+' : ''}${formatNum(item.avg_price_spread)}</strong> 元/MWh</div>`
@@ -3178,14 +3464,16 @@ async function refreshLiveDataSilently() {
   const targetDate = selectedDate.value
   const reqSnapshot = dataRequest
   try {
+    const capped = selectedCappedDates.value
     const [metaData, sumData, pData] = await Promise.all([
       getSpotElectricityMeta(projectKey),
-      getSpotElectricitySummary(projectKey, targetDate, targetDate),
+      getSpotElectricitySummary(projectKey, targetDate, targetDate, capped),
       getSpotElectricityPoints(projectKey, {
         startDate: targetDate,
         endDate: targetDate,
         onlyNegative: false,
         limit: null,
+        cappedDates: capped,
       }),
     ])
     if (
@@ -3204,6 +3492,7 @@ async function refreshLiveDataSilently() {
         max_date: metaData.max_date || meta.value.max_date,
         total_days: metaData.total_days ?? meta.value.total_days,
         total_points: metaData.total_points ?? meta.value.total_points,
+        bill_price_dates: Array.isArray(metaData.bill_price_dates) ? metaData.bill_price_dates : meta.value.bill_price_dates,
       }
     }
     const hadPlantSalesBefore = hasPlantSalesData.value
@@ -3280,6 +3569,8 @@ function exportCurrentData() {
       '统计点位数': p.point_count,
       '日前月均电价（元/兆瓦时）': p.avg_day_ahead_price,
       '实时月均电价（元/兆瓦时）': p.avg_real_time_price,
+      '二级限价天数': p.capped_days_count ?? 0,
+      '电价口径标注': (p.capped_days_count || 0) > 0 ? `含${p.capped_days_count}日二级限价` : '',
       '月均价差（元/兆瓦时）': p.avg_price_spread,
       '日前负电价时点数（次）': p.day_ahead_negative_count ?? 0,
       '实时负电价时点数（次）': p.real_time_negative_count ?? 0,
@@ -3313,6 +3604,7 @@ function exportCurrentData() {
       '实时平均电价（元/兆瓦时）': p.avg_real_time_price,
       '实时最高电价（元/兆瓦时）': p.max_real_time_price,
       '实时最低电价（元/兆瓦时）': p.min_real_time_price,
+      '电价口径标注': appliedCappedDates.value.length > 0 ? `含二级限价日: ${appliedCappedDates.value.join('、')}` : '',
       '时段平均价差（元/兆瓦时）': p.avg_price_spread,
       '日前负电价天数（天）': p.day_ahead_negative_days_count ?? 0,
       '实时负电价天数（天）': p.real_time_negative_days_count ?? 0,
@@ -3340,6 +3632,8 @@ function exportCurrentData() {
       '交易日期': p.trade_date,
       '日前日均电价（元/兆瓦时）': p.avg_day_ahead_price,
       '实时日均电价（元/兆瓦时）': p.avg_real_time_price,
+      '是否二级限价': p.is_price_capped ? '是' : '否',
+      '电价口径标注': p.is_price_capped ? `二级限价（原实时均价 ${formatNum(p.raw_avg_real_time_price)}）` : '',
       '日均价差（元/兆瓦时）': p.avg_price_spread,
       '日前负电价时点数（次）': p.day_ahead_negative_count ?? 0,
       '实时负电价时点数（次）': p.real_time_negative_count ?? 0,
@@ -3369,6 +3663,7 @@ function exportCurrentData() {
     '截止时间': p.period_end_time || '',
     '日前电价（元/兆瓦时）': p.day_ahead_price,
     '实时电价（元/兆瓦时）': p.real_time_price,
+    '电价口径标注': p.is_price_capped ? `二级限价（原实时电价 ${formatNum(p.raw_real_time_price)}）` : '',
     '价差（实时-日前）（元/兆瓦时）': p.price_spread,
     '北海#1机组售电量(MWh)': p.beihai_unit1_sales,
     '北海#2机组售电量(MWh)': p.beihai_unit2_sales,
@@ -3380,7 +3675,9 @@ function exportCurrentData() {
     '香海#4机组售电量(MWh)': p.xianghai_unit4_sales,
     '香海售电量合计(MWh)': p.xianghai_total_sales,
     '两厂总售电量(MWh)': p.total_power_sales,
-    '备注': p.remarks || '',
+    '备注': p.is_price_capped
+      ? `${p.remarks ? p.remarks + '；' : ''}二级限价（香海账单，原实时电价 ${p.raw_real_time_price}）`
+      : (p.remarks || ''),
   }))
 
   const worksheet = XLSX.utils.json_to_sheet(exportRows)
@@ -3492,6 +3789,7 @@ async function toggleChartFullscreen() {
 
 const auth = useAuthStore()
 const canImportBills = computed(() => String(auth.user?.group || '').trim().toLowerCase() === 'global_admin')
+const canSaveCappedDates = computed(() => Boolean(auth.user?.is_global_admin) || canImportBills.value)
 const canExtractXlsx = computed(() => auth.canExtractXlsxFor('daily_report_25_26'))
 
 onMounted(async () => {
@@ -3505,6 +3803,7 @@ onMounted(async () => {
   }
   checkMobileScreen()
   window.addEventListener('resize', handleResize)
+  document.addEventListener('click', handleDocumentClickForCappedMenu)
   document.addEventListener('visibilitychange', handleLiveVisibilityChange)
   document.addEventListener('fullscreenchange', handleChartFullscreenChange)
   document.addEventListener('keydown', handleChartFullscreenEsc)
@@ -3515,6 +3814,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   liveAutoRefresher.stop()
+  clearCappedSaveNotice()
+  document.removeEventListener('click', handleDocumentClickForCappedMenu)
   document.removeEventListener('visibilitychange', handleLiveVisibilityChange)
   document.removeEventListener('fullscreenchange', handleChartFullscreenChange)
   document.removeEventListener('keydown', handleChartFullscreenEsc)
@@ -5892,6 +6193,228 @@ onBeforeUnmount(() => {
   flex: 1;
   height: 100% !important;
   min-height: 0 !important;
+}
+
+/* 二级限价日期下拉选单与简洁徽章 */
+.capped-date-dropdown {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.capped-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.capped-trigger-btn:hover {
+  border-color: #d97706;
+  background: #fffbeb;
+}
+
+.capped-trigger-btn.has-selection {
+  border-color: #f59e0b;
+  background: #fef3c7;
+  color: #92400e;
+  font-weight: 600;
+}
+
+.capped-caret {
+  font-size: 9px;
+  opacity: 0.7;
+}
+
+.capped-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  width: 268px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.capped-popover-tip {
+  font-size: 11.5px;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  padding: 5px 8px;
+  line-height: 1.4;
+}
+
+.capped-popover-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.capped-filter-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.capped-mini-btn {
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.capped-mini-btn:hover {
+  background: #e2e8f0;
+}
+
+.capped-date-list {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.capped-date-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: #1e293b;
+  cursor: pointer;
+}
+
+.capped-date-option:hover {
+  background: #f8fafc;
+}
+
+.capped-default-tag {
+  margin-left: auto;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.capped-empty-hint {
+  text-align: center;
+  color: #94a3b8;
+  font-size: 12px;
+  padding: 12px 0;
+}
+
+.capped-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid #f1f5f9;
+  padding-top: 8px;
+}
+
+.capped-footer-hint {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.capped-save-ok {
+  font-size: 11px;
+  color: #059669;
+  font-weight: 500;
+}
+
+.capped-save-error {
+  font-size: 11px;
+  color: #dc2626;
+  font-weight: 500;
+}
+
+.capped-save-btn {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid #d97706;
+  border-radius: 6px;
+  background: #d97706;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease;
+}
+
+.capped-save-btn:hover:not(:disabled) {
+  background: #b45309;
+}
+
+.capped-save-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kpi-title-with-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.badge-capped-inline {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #fef3c7;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.capped-meta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 </style>
 

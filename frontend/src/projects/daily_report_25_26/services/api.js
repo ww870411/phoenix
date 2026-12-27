@@ -4099,10 +4099,18 @@ export async function getSpotElectricityMeta(projectKey = 'daily_report_25_26') 
   return response.json()
 }
 
-export async function getSpotElectricitySummary(projectKey = 'daily_report_25_26', startDate = '', endDate = '') {
+function appendCappedDatesParam(params, cappedDates = []) {
+  if (Array.isArray(cappedDates) && cappedDates.length > 0) {
+    const cleaned = cappedDates.map(d => String(d || '').trim()).filter(Boolean)
+    if (cleaned.length > 0) params.set('capped_dates', cleaned.join(','))
+  }
+}
+
+export async function getSpotElectricitySummary(projectKey = 'daily_report_25_26', startDate = '', endDate = '', cappedDates = []) {
   const params = new URLSearchParams()
   if (startDate) params.set('start_date', startDate)
   if (endDate) params.set('end_date', endDate)
+  appendCappedDatesParam(params, cappedDates)
   const qs = params.toString() ? `?${params.toString()}` : ''
   const url = normalized(`/projects/${encodeURIComponent(projectKey)}/spot_electricity/summary${qs}`)
   const response = await authAwareFetch(url, { headers: attachAuthHeaders() })
@@ -4113,13 +4121,14 @@ export async function getSpotElectricitySummary(projectKey = 'daily_report_25_26
   return response.json()
 }
 
-export async function getSpotElectricityPoints(projectKey = 'daily_report_25_26', { date = '', startDate = '', endDate = '', onlyNegative = false, limit = null } = {}) {
+export async function getSpotElectricityPoints(projectKey = 'daily_report_25_26', { date = '', startDate = '', endDate = '', onlyNegative = false, limit = null, cappedDates = [] } = {}) {
   const params = new URLSearchParams()
   if (date) params.set('date', date)
   if (startDate) params.set('start_date', startDate)
   if (endDate) params.set('end_date', endDate)
   if (onlyNegative) params.set('only_negative', 'true')
   if (limit != null && Number(limit) > 0) params.set('limit', String(limit))
+  appendCappedDatesParam(params, cappedDates)
   const qs = params.toString() ? `?${params.toString()}` : ''
   const url = normalized(`/projects/${encodeURIComponent(projectKey)}/spot_electricity/points${qs}`)
   const response = await authAwareFetch(url, { headers: attachAuthHeaders() })
@@ -4130,8 +4139,9 @@ export async function getSpotElectricityPoints(projectKey = 'daily_report_25_26'
   return response.json()
 }
 
-export async function getSpotElectricityDailyTrends(projectKey = 'daily_report_25_26', startDate = '', endDate = '') {
+export async function getSpotElectricityDailyTrends(projectKey = 'daily_report_25_26', startDate = '', endDate = '', cappedDates = []) {
   const params = new URLSearchParams({ start_date: startDate, end_date: endDate })
+  appendCappedDatesParam(params, cappedDates)
   const url = normalized(`/projects/${encodeURIComponent(projectKey)}/spot_electricity/daily_trends?${params.toString()}`)
   const response = await authAwareFetch(url, { headers: attachAuthHeaders() })
   if (!response.ok) {
@@ -4141,8 +4151,9 @@ export async function getSpotElectricityDailyTrends(projectKey = 'daily_report_2
   return response.json()
 }
 
-export async function getSpotElectricityPeriodTrends(projectKey = 'daily_report_25_26', startDate = '', endDate = '') {
+export async function getSpotElectricityPeriodTrends(projectKey = 'daily_report_25_26', startDate = '', endDate = '', cappedDates = []) {
   const params = new URLSearchParams({ start_date: startDate, end_date: endDate })
+  appendCappedDatesParam(params, cappedDates)
   const url = normalized(`/projects/${encodeURIComponent(projectKey)}/spot_electricity/period_trends?${params.toString()}`)
   const response = await authAwareFetch(url, { headers: attachAuthHeaders() })
   if (!response.ok) {
@@ -4152,12 +4163,27 @@ export async function getSpotElectricityPeriodTrends(projectKey = 'daily_report_
   return response.json()
 }
 
-export async function getSpotElectricityMonthlyTrends(projectKey = 'daily_report_25_26', startDate = '', endDate = '') {
+export async function getSpotElectricityMonthlyTrends(projectKey = 'daily_report_25_26', startDate = '', endDate = '', cappedDates = []) {
   const params = new URLSearchParams({ start_date: startDate, end_date: endDate })
+  appendCappedDatesParam(params, cappedDates)
   const url = normalized(`/projects/${encodeURIComponent(projectKey)}/spot_electricity/monthly_trends?${params.toString()}`)
   const response = await authAwareFetch(url, { headers: attachAuthHeaders() })
   if (!response.ok) {
     const msg = await parseErrorDetail(response, '获取电力现货月度走势失败')
+    throw new Error(msg)
+  }
+  return response.json()
+}
+
+export async function saveSpotElectricityCappedDates(projectKey = 'daily_report_25_26', cappedDates = []) {
+  const url = normalized(`/projects/${encodeURIComponent(projectKey)}/spot_electricity/capped_dates`)
+  const response = await authAwareFetch(url, {
+    method: 'POST',
+    headers: attachAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ capped_dates: Array.isArray(cappedDates) ? cappedDates : [] }),
+  })
+  if (!response.ok) {
+    const msg = await parseErrorDetail(response, '保存全局限价日配置失败')
     throw new Error(msg)
   }
   return response.json()

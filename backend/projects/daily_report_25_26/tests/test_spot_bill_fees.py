@@ -187,6 +187,111 @@ class BillFeeTests(unittest.TestCase):
         self.assertEqual((p31['day_ahead_negative_days_count'], p31['real_time_negative_days_count']), (0, 1))
         self.assertEqual((p55['day_ahead_negative_days_count'], p55['real_time_negative_days_count']), (1, 1))
 
+    def test_capped_dates_switches_real_time_price_and_metrics(self):
+        day_str = self.day.isoformat()
+        with patch.object(api, 'SessionLocal', self.factory):
+            summary = api.get_spot_electricity_summary(day_str, day_str, capped_dates=day_str, session=None)['data']
+            pts_resp = api.get_spot_electricity_points(date=day_str, capped_dates=day_str, session=None)
+            daily = api.get_spot_electricity_daily_trends(day_str, day_str, capped_dates=day_str, session=None)['days'][0]
+            monthly = api.get_spot_electricity_monthly_trends(day_str, day_str, capped_dates=day_str, session=None)['months'][0]
+            periods = api.get_spot_electricity_period_trends(day_str, day_str, capped_dates=day_str, session=None)['periods']
+
+        # bill_real_time_price 奇偶点分别为 -10 与 20，算术均值为 5.0
+        self.assertEqual(summary['capped_dates_applied'], [day_str])
+        self.assertEqual(summary['avg_real_time_price'], 5.0)
+        self.assertEqual(summary['real_time_negative_points'], 48)
+        self.assertAlmostEqual(summary['beihai_spot_price_diff_rate'], (-2.5 - 5.0) / 5.0 * 100)
+
+        p0 = pts_resp['items'][0]
+        self.assertEqual(pts_resp['capped_dates_applied'], [day_str])
+        self.assertEqual(p0['real_time_price'], -10)
+        self.assertEqual(p0['raw_real_time_price'], 999)
+        self.assertTrue(p0['is_price_capped'])
+
+        self.assertEqual(daily['avg_real_time_price'], 5.0)
+        self.assertEqual(daily['raw_avg_real_time_price'], 999.0)
+        self.assertTrue(daily['is_price_capped'])
+
+        self.assertEqual(monthly['capped_days_count'], 1)
+        self.assertEqual(periods[0]['avg_real_time_price'], -10.0)
+
+    def test_capped_dates_config_save_and_permission(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+
+        # 未登录返回 401
+        with self.assertRaises(HTTPException) as ctx_401:
+            api.save_spot_electricity_capped_dates(
+                api.CappedDatesSavePayload(capped_dates=['2026-12-16']),
+                request=None,
+                session=None,
+            )
+        self.assertEqual(ctx_401.exception.status_code, 401)
+
+        # 普通非管理员返回 403
+        normal_session = SimpleNamespace(
+            username='viewer',
+            group='Viewer',
+            is_global_admin=False,
+            permissions=SimpleNamespace(actions=SimpleNamespace(can_access_admin_console=False)),
+        )
+        with self.assertRaises(HTTPException) as ctx_403:
+            api.save_spot_electricity_capped_dates(
+                api.CappedDatesSavePayload(capped_dates=['2026-12-16']),
+                request=None,
+                session=normal_session,
+            )
+        self.assertEqual(ctx_403.exception.status_code, 403)
+
+        admin_session = SimpleNamespace(
+            username='admin',
+            group='Global_admin',
+            is_global_admin=True,
+            permissions=SimpleNamespace(actions=SimpleNamespace(can_access_admin_console=True)),
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_dir = Path(tmpdir)
+            cfg_path = cfg_dir / 'project_settings.json'
+            cfg_path.write_text(
+                json.dumps({'schema_version': 1, 'spot_electricity': {'cron_time': '07:40'}}, ensure_ascii=False),
+                encoding='utf-8',
+            )
+            with patch('backend.services.project_settings.get_project_config_dir', return_value=cfg_dir), \
+                 patch.object(api, 'log_session_operation') as mock_log:
+                res = api.save_spot_electricity_capped_dates(
+                    api.CappedDatesSavePayload(capped_dates=['2026-12-18', '2026-12-16', '2026-12-16']),
+                    request=None,
+                    session=admin_session,
+                )
+                self.assertTrue(res['ok'])
+                self.assertEqual(res['capped_dates'], ['2026-12-16', '2026-12-18'])
+                self.assertEqual(api._load_saved_capped_dates(), ['2026-12-16', '2026-12-18'])
+                saved_doc = json.loads(cfg_path.read_text(encoding='utf-8'))
+                self.assertEqual(saved_doc['spot_electricity']['cron_time'], '07:40')
+                self.assertEqual(saved_doc['spot_electricity']['capped_dates'], ['2026-12-16', '2026-12-18'])
+                self.assertTrue(mock_log.called)
+
+                # 保存空列表时必须保留空列表，不回退默认值
+                res_empty = api.save_spot_electricity_capped_dates(
+                    api.CappedDatesSavePayload(capped_dates=[]),
+                    request=None,
+                    session=admin_session,
+                )
+                self.assertEqual(res_empty['capped_dates'], [])
+                self.assertEqual(api._load_saved_capped_dates(), [])
+
+                # 非法日期返回 422
+                with self.assertRaises(HTTPException) as ctx_422:
+                    api.save_spot_electricity_capped_dates(
+                        api.CappedDatesSavePayload(capped_dates=['2026-99-99']),
+                        request=None,
+                        session=admin_session,
+                    )
+                self.assertEqual(ctx_422.exception.status_code, 422)
+
 
 if __name__ == '__main__':
     unittest.main()

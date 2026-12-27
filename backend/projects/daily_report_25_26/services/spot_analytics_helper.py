@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
 
 PRICE_INTERVAL_SPECS: List[Tuple[str, str, str]] = [
     ("neg", "[-100, 0)", "负电价 (<0)"),
@@ -136,11 +136,17 @@ def _plant_contract_fee(row: Dict[str, Any], plant: str, unit_count: int) -> Opt
     return total
 
 
-def normalize_spot_row(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """将数据库记录标准化为统一字典，附带两厂严密合计、非空合计及价差。"""
+def normalize_spot_row(
+    raw: Dict[str, Any],
+    capped_dates: Optional[Collection[str]] = None,
+) -> Dict[str, Any]:
+    """将数据库记录标准化为统一字典，附带两厂严密合计、非空合计、价差及二级限价替换信息。"""
+    trade_date_str = str(raw.get("trade_date") or "")
     da = to_opt_float(raw.get("day_ahead_price"))
-    rt = to_opt_float(raw.get("real_time_price"))
+    raw_rt = to_opt_float(raw.get("real_time_price"))
     bill_rt = to_opt_float(raw.get("bill_real_time_price"))
+    is_capped = bool(capped_dates and trade_date_str in capped_dates and bill_rt is not None)
+    rt = bill_rt if is_capped else raw_rt
     spread = round(rt - da, 4) if (da is not None and rt is not None) else None
 
     bh_strict = _plant_all_units_sales(raw, "beihai", 3)
@@ -150,9 +156,11 @@ def normalize_spot_row(raw: Dict[str, Any]) -> Dict[str, Any]:
 
     out = dict(raw)
     out.update({
-        "trade_date_str": str(raw.get("trade_date") or ""),
+        "trade_date_str": trade_date_str,
         "day_ahead_price": da,
         "real_time_price": rt,
+        "raw_real_time_price": raw_rt,
+        "is_price_capped": is_capped,
         "bill_real_time_price": bill_rt,
         "price_spread": spread,
         "beihai_total_sales": bh_strict,
@@ -257,6 +265,7 @@ def compute_spot_window_summary(
         "point_count": pt_count,
         "expected_points": expected_points,
         "day_count": day_count,
+        "capped_dates_applied": sorted({r["trade_date_str"] for r in norm_rows if r.get("is_price_capped")}),
         "avg_da": avg_da,
         "max_da": round(max(da_list), 2) if da_list else None,
         "min_da": round(min(da_list), 2) if da_list else None,
@@ -359,8 +368,12 @@ def compute_spot_daily_series(norm_rows: Sequence[Dict[str, Any]]) -> List[Dict[
         bh = summary["plants"]["beihai"]
         xh = summary["plants"]["xianghai"]
         total_sales = sum_non_null((bh["sales"], xh["sales"]))
+        raw_rt_list = [r["raw_real_time_price"] for r in d_rows if r.get("raw_real_time_price") is not None]
+        raw_avg_rt = round(sum(raw_rt_list) / len(raw_rt_list), 2) if raw_rt_list else None
         daily_list.append({
             "trade_date": d_str,
+            "is_price_capped": any(r.get("is_price_capped") for r in d_rows),
+            "raw_avg_rt": raw_avg_rt,
             "point_count": summary["point_count"],
             "avg_da": summary["avg_da"],
             "max_da": summary["max_da"],

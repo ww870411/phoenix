@@ -1,5 +1,48 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-27 现货页与周期汇报 XLSX 导出全面同步二级限价日口径及标注
+- **缘由**：确保 `SpotElectricityView.vue` 的全部 4 类 Excel 导出以及 `period_report` 页面「导出数据 XLSX」功能（Sheet 3《电力现货电价走势》、Sheet 9《电力现货电厂分析》）均以 `project_settings.json` 中的 `spot_electricity.capped_dates`（及现货页当前选定限价日）为准，命中限价日时导出限价后的实时电价并明确标注。
+- **改动点**：
+  - [spot_analytics_helper.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/services/spot_analytics_helper.py)：`normalize_spot_row()` 新增可选参数 `capped_dates`（命中且 `bill_real_time_price` 非空时替换 `real_time_price`、重算价差并保留 `raw_real_time_price` / `is_price_capped`）；`compute_spot_window_summary()` 补充 `capped_dates_applied`；`compute_spot_daily_series()` 补充 `is_price_capped` 与 `raw_avg_rt`。
+  - [period_report_export.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/services/period_report_export.py)：新增 `_load_spot_capped_dates()` 读取 `project_settings.json`；Sheet 3 标题补充二级限价日并在末尾新增第 11 列 `电价口径标注`（标注 `二级限价(原实时电价 X.XX)`）；Sheet 9 标题与区块 1 横幅标注限价口径，区块 3 逐日趋势末尾新增第 23 列 `电价口径标注`（标注 `二级限价(原均价 X.XX)`），全部汇总/价差/浮动率/区间分布/波形相关性均基于替换后的实时电价计算。
+  - [SpotElectricityView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/pages/SpotElectricityView.vue)：在 `exportCurrentData()` 的月度均价、时段均价、日度均价、15 分钟明细全部 4 类导出中补齐 `电价口径标注` 列（月度另补 `二级限价天数`）。
+  - [test_period_report.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/tests/test_period_report.py)：更新 `test_export_spot_electricity_from_nov1_with_plant_sales` 列断言，并新增 `test_export_spot_electricity_capped_dates_in_sheet3_and_sheet9`。
+- **影响面**：仅影响 `SpotElectricityView.vue` 本地 Excel 导出与 `period_report` XLSX 导出（Sheet 3 / Sheet 9）；未配置限价日时导出值与历史完全一致；无数据库结构变更。
+- **验证**：
+  - `docker exec phoenix_backend python -m unittest`（`test_period_report` 3 个现货导出用例 + `test_spot_bill_fees` 11 个用例）→ **14 tests OK (42.765s)**；
+  - 实库只读导出验证（`2026-12-15 ~ 2026-12-17`，禁用 KDocs 外网请求）：Sheet 3 中 `2026-12-16` 第 1 点实时电价为 `1233.96`、价差 `653.96`、标注 `二级限价(原实时电价 1500.00)`；Sheet 9 中 `2026-12-16` 逐日行 `avg_rt=557.34`、`spread=-57.31`、标注 `二级限价(原均价 677.33)`；`2026-12-15` / `2026-12-17` 保持原始实时电价且标注为空；
+  - `docker exec phoenix_frontend npm run build` → 生产构建成功（`1127 modules`, `32.06s`）。
+- **回滚方式**：回退本次修改的 4 个文件即可（无数据库变更）。
+
+## 2026-12-27 电力现货「二级限价日」支持持久化配置（仅 Global_admin 可保存）
+- **缘由**：将二级限价日期选中列表持久化到项目综合配置中心 `project_settings.json` 的 `spot_electricity.capped_dates` 字段，使全员刷新页面后共享统一的默认限价日配置；普通用户仍可临时勾选对比但不改写配置。
+- **改动点**：
+  - [project_settings.json](file:///D:/编程项目/phoenix/backend_data/projects/daily_report_25_26/config/project_settings.json)：在 `spot_electricity` 节点新增 `"capped_dates": ["2026-12-16"]`。
+  - [spot_electricity.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/api/spot_electricity.py)：新增 `DEFAULT_CAPPED_DATES`、`_normalize_capped_date_list()`、`_load_saved_capped_dates()`；`/spot_electricity/meta` 补充返回 `capped_dates`；新增 `POST /spot_electricity/capped_dates` 接口（复用 `_ensure_global_admin()`，通过 `update_settings_section()` 原子局部更新并记录 `UPDATE_CONFIG` 审计日志）。
+  - [test_spot_bill_fees.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/tests/test_spot_bill_fees.py)：新增 `test_capped_dates_config_save_and_permission`（覆盖 401/403/422、去重排序、局部合并保留其他键及空列表保存语义）。
+  - [api.js](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/services/api.js)：新增 `saveSpotElectricityCappedDates()`。
+  - [SpotElectricityView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/pages/SpotElectricityView.vue)：首屏从 `/meta` 读取服务器 `capped_dates` 初始化；「恢复默认」与「默认」标签联动服务器保存值；选单底部为 `Global_admin` 提供「保存为默认」按钮及保存状态提示，普通用户仅展示「当前选择仅本页临时生效」。
+- **影响面**：仅影响 `daily_report_25_26` 的电力现货市场数据页及 `project_settings.json` 中 `spot_electricity.capped_dates` 字段；其他配置项不受覆盖，无数据库结构变更。
+- **验证**：
+  - `docker exec phoenix_backend python -m unittest backend.projects.daily_report_25_26.tests.test_spot_bill_fees -v` → **11 tests OK (0.883s)**；
+  - 实时接口核对：`GET /spot_electricity/meta` 返回 `capped_dates: ['2026-12-16']`；未登录 `POST /spot_electricity/capped_dates` 返回 `401`；
+  - `docker exec phoenix_frontend npm run build` → 生产构建成功（`1127 modules`, `42.34s`）。
+- **回滚方式**：回退本次修改的 5 个文件即可（无数据库变更）。
+
+## 2026-12-27 电力现货市场数据页新增「二级限价日」选单与联动口径标记
+- **缘由**：2026-12-16 触发辽宁现货二级限价，发改委公开接口 `real_time_price`（均价 `677.33` 元/MWh）高于两厂日账单科目 `100600` 实际结算限价后电价 `bill_real_time_price`（均价 `557.34` 元/MWh，比值约 `0.8229`）。需要支持在页面上选择二级限价日期（默认选中 `2026-12-16`），使当日辽宁省统一结算点实时电价及相关计算统一按限价后电价执行并给出简洁标记。
+- **改动点**：
+  - [spot_electricity.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/api/spot_electricity.py)：新增 `_parse_capped_dates()` 与 `_build_points_source()`；`/meta` 新增 `bill_price_dates` 返回已录入账单实时价的日期列表；`/summary`、`/points`、`/daily_trends`、`/period_trends`、`/monthly_trends` 均新增可选 `capped_dates` 参数，对命中日期且 `bill_real_time_price` 非空的点位统一以 `bill_real_time_price` 替换 `real_time_price` 并重算 `price_spread`，同时返回 `capped_dates_applied` / `raw_real_time_price` / `is_price_capped` / `raw_avg_real_time_price` / `capped_days_count` 等标记字段。
+  - [test_spot_bill_fees.py](file:///D:/编程项目/phoenix/backend/projects/daily_report_25_26/tests/test_spot_bill_fees.py)：新增 `test_capped_dates_switches_real_time_price_and_metrics` 回归用例。
+  - [api.js](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/services/api.js)：新增 `appendCappedDatesParam()`，为 5 个现货查询函数增加向后兼容的可选参数 `cappedDates = []`。
+  - [SpotElectricityView.vue](file:///D:/编程项目/phoenix/frontend/src/projects/daily_report_25_26/pages/SpotElectricityView.vue)：工具栏右侧新增「限价日」多选下拉选单（默认选中 `2026-12-16`，支持过滤、一键恢复默认与清空）；实时基准的 `plantDistributionStats` 统一改为读取 `pt.real_time_price`（与全页口径一致）；在 KPI 实时均价卡、图表标题徽章、单日/连续/日均/月均曲线 Tooltip、日均折线限价点菱形标记、桌面表格、手机微卡片及 Excel 导出中增加简洁的「限价」标记提示。
+- **影响面**：仅影响 `daily_report_25_26` 的电力现货市场数据页及对应查询接口；未传 `capped_dates` 时接口行为与历史完全一致；无数据库结构变更。
+- **验证**：
+  - `docker exec phoenix_backend python -m unittest backend.projects.daily_report_25_26.tests.test_spot_bill_fees -v` → **10 tests OK (0.573s)**；
+  - 实库接口对比验证：`2026-12-16` 未传 `capped_dates` 时 `avg_real_time_price=677.3263`、`beihai_spot_price_diff_rate=-16.77%`、`xianghai_spot_price_diff_rate=-17.14%`；传入 `capped_dates=2026-12-16` 后 `avg_real_time_price=557.3406`、`avg_price_spread=-57.3139`、`beihai_spot_price_diff_rate=+1.15%`、`xianghai_spot_price_diff_rate=+0.70%`、`capped_dates_applied=['2026-12-16']`；非法日期返回 `422`；
+  - `docker exec phoenix_frontend npm run build` → 生产构建成功（`1127 modules`, `30.77s`）。
+- **回滚方式**：回退本次修改的 4 个代码文件即可（无数据库变更）。
+
 ## 2026-12-26 周期运行汇报「导出数据 (XLSX)」新增「拆分北海口径」及历周供热量/全厂热效率
 - **缘由**：在 `pages/period_report` 的多维 XLSX 导出中增加北海热电联产、北海水炉两个子口径，并在 Sheet 7《历周精选指标趋势》补齐供热量与全厂热效率，便于分析北海内部负荷分配。
 - **改动点**：

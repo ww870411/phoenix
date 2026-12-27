@@ -787,13 +787,75 @@ class PeriodReportTests(TestCase):
                 (
                     '交易日期', '点位序号', '点位时刻',
                     '日前电价(元/MWh)', '实时电价(元/MWh)', '账单实时电价(元/MWh)', '实时与日前价差(元/MWh)',
-                    '北海上网电量(MWh)', '香海上网电量(MWh)', '两厂合计上网电量(MWh)',
+                    '北海上网电量(MWh)', '香海上网电量(MWh)', '两厂合计上网电量(MWh)', '电价口径标注',
                 ),
             )
             # 第1行：北海部分机组停机空值按非空相加(22.5)，香海全空留空，两厂合计=22.5
-            self.assertEqual(rows3[2], ('2026-11-01', 1, '00:15', 300.0, 250.0, 255.0, -50.0, 22.5, None, 22.5))
+            self.assertEqual(rows3[2], ('2026-11-01', 1, '00:15', 300.0, 250.0, 255.0, -50.0, 22.5, None, 22.5, None))
             # 第2行：北海=20.0，香海=15.0，合计=35.0
-            self.assertEqual(rows3[3], ('2026-11-28', 96, '24:00', 200.0, -50.0, -45.0, -250.0, 20.0, 15.0, 35.0))
+            self.assertEqual(rows3[3], ('2026-11-28', 96, '24:00', 200.0, -50.0, -45.0, -250.0, 20.0, 15.0, 35.0, None))
+
+    def test_export_spot_electricity_capped_dates_in_sheet3_and_sheet9(self):
+        """验证配置限价日后，周期汇报 XLSX 的 Sheet 3 与 Sheet 9 均按限价后实时电价导出并标注。"""
+        module = 'backend.projects.daily_report_25_26.services.period_report_export'
+        start, end = date(2026, 12, 16), date(2026, 12, 16)
+        mock_spot_rows = [
+            {
+                'trade_date': date(2026, 12, 16),
+                'point_index': i,
+                'time_label': f'{i // 4:02d}:{(i % 4) * 15:02d}',
+                'day_ahead_price': 600.0,
+                'real_time_price': 677.33,
+                'bill_real_time_price': 557.34,
+                'beihai_unit1_sales': 10.0, 'beihai_unit2_sales': 0.0, 'beihai_unit3_sales': 0.0,
+                'xianghai_unit1_sales': 10.0, 'xianghai_unit2_sales': 0.0, 'xianghai_unit3_sales': 0.0, 'xianghai_unit4_sales': 0.0,
+                'beihai_unit1_contract_quantity': 0.0, 'beihai_unit1_contract_price': 0.0,
+                'beihai_unit2_contract_quantity': 0.0, 'beihai_unit2_contract_price': 0.0,
+                'beihai_unit3_contract_quantity': 0.0, 'beihai_unit3_contract_price': 0.0,
+                'xianghai_unit1_contract_quantity': 0.0, 'xianghai_unit1_contract_price': 0.0,
+                'xianghai_unit2_contract_quantity': 0.0, 'xianghai_unit2_contract_price': 0.0,
+                'xianghai_unit3_contract_quantity': 0.0, 'xianghai_unit3_contract_price': 0.0,
+                'xianghai_unit4_contract_quantity': 0.0, 'xianghai_unit4_contract_price': 0.0,
+            }
+            for i in range(1, 97)
+        ]
+
+        db = MagicMock()
+        def fake_execute(sql_obj, params=None):
+            res = MagicMock()
+            res.mappings.return_value.all.return_value = mock_spot_rows if 'spot_electricity_15min_data' in str(sql_obj) else []
+            return res
+        db.execute.side_effect = fake_execute
+
+        with patch(module + '._load_spot_capped_dates', return_value={'2026-12-16'}), \
+                patch(module + '.HeatingAnalysisEngine') as analysis, \
+                patch(module + '.compute_period_plans', return_value={}), \
+                patch(module + '.compute_period_and_month_plans', return_value=({}, {})), \
+                patch(module + '.compute_period_weather', return_value={}), \
+                patch(module + '.DailyDashboardEngine') as daily:
+            analysis.return_value.compute_analysis_rows.return_value = {}
+            daily.return_value.compute_temperature_data.return_value = []
+
+            wb = openpyxl.load_workbook(generate_period_report_xlsx(db, start, end, False))
+
+            ws3 = wb['电力现货电价走势']
+            self.assertIn('2026-12-16', ws3['A1'].value)
+            rows3 = list(ws3.values)
+            self.assertEqual(rows3[2][4], 557.34)
+            self.assertEqual(rows3[2][6], -42.66)
+            self.assertIn('二级限价', rows3[2][10])
+            self.assertIn('677.33', rows3[2][10])
+
+            ws9 = wb['电力现货电厂分析']
+            self.assertIn('2026-12-16', ws9['A1'].value)
+            rows9 = list(ws9.values)
+            self.assertTrue(any(r[0] and '二级限价口径计算' in str(r[0]) and '2026-12-16' in str(r[0]) for r in rows9))
+            mkt_row = next(r for r in rows9 if r[1] == '全省市场大盘' and r[0] == '本期(12.16-12.16)')
+            self.assertEqual(mkt_row[8], 557.34)
+            day_row = next(r for r in rows9 if r[0] == '2026-12-16' and r[1] == 96)
+            self.assertEqual(day_row[5], 557.34)
+            self.assertIn('二级限价', day_row[22])
+            self.assertIn('677.33', day_row[22])
 
     def test_export_new_metrics_and_weekly_trend_sheet(self):
         """验证全厂热效率、工商业售热量、热网补水量及 Sheet 7 历周精选指标趋势。"""

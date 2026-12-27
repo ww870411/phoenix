@@ -33,6 +33,7 @@ from backend.services.dynamic_decomposition_service import (
     check_temperature_completeness,
     get_dynamic_daily_decomposition,
 )
+from backend.services.project_settings import get_settings_section
 from backend.services.heating_metrics.analysis_engine import HeatingAnalysisEngine
 from backend.services.heating_metrics.daily_engine import (
     DailyDashboardEngine,
@@ -1404,6 +1405,28 @@ def _write_daily_wide_sheet(
     _apply_styles_to_sheet(ws8, "每日分主体指标宽表", header_row_idx=2)
 
 
+def _load_spot_capped_dates() -> set[str]:
+    """从 project_settings.json 读取全局二级限价日期配置（空列表表示不启用限价替换）。"""
+    section = get_settings_section(
+        "spot_electricity",
+        project_key="daily_report_25_26",
+        defaults={"capped_dates": ["2026-12-16"]},
+    )
+    raw = section.get("capped_dates")
+    if not isinstance(raw, list):
+        return {"2026-12-16"}
+    cleaned: set[str] = set()
+    for item in raw:
+        token = str(item or "").strip()
+        if not token:
+            continue
+        try:
+            cleaned.add(date.fromisoformat(token).isoformat())
+        except ValueError:
+            continue
+    return cleaned
+
+
 def _write_spot_plant_analysis_sheet(
     wb: openpyxl.Workbook,
     *,
@@ -1419,13 +1442,17 @@ def _write_spot_plant_analysis_sheet(
     style_reg: Optional[_StyleRegistry] = None,
 ) -> None:
     """生成 Sheet 9：电力现货电厂数据分析（两厂结算汇总与波形相关性 + 单价区间分布 + 自 11 月 1 日逐日趋势）。"""
+    applied_capped_dates = sorted({
+        r["trade_date_str"] for r in norm_spot_rows if r.get("is_price_capped") and r.get("trade_date_str")
+    })
+    capped_title_suffix = f" | 二级限价日: {','.join(applied_capped_dates)}" if applied_capped_dates else ""
     ws9 = wb.create_sheet(title="电力现货电厂分析")
     ws9.cell(
         row=1,
         column=1,
         value=(
             f"辽宁电力现货市场与热电厂量价深度分析表 "
-            f"[本期窗口: {start.isoformat()}~{end.isoformat()} | 累计窗口: {spot_start.isoformat()}~{end.isoformat()}]"
+            f"[本期窗口: {start.isoformat()}~{end.isoformat()} | 累计窗口: {spot_start.isoformat()}~{end.isoformat()}{capped_title_suffix}]"
         ),
     )
 
@@ -1479,7 +1506,8 @@ def _write_spot_plant_analysis_sheet(
         "对实时相关系数(日内去均值)", "对实时相关系数(全局)",
     ]
     cur_row = 3
-    _write_section_banner(cur_row, f"一、市场均价、两厂量价结算及波形相关性汇总（含本期 {start.isoformat()}~{end.isoformat()} 与自 {spot_start.isoformat()} 起累计）", len(sec1_headers))
+    capped_banner_note = f"（实时电价已按二级限价口径计算：{', '.join(applied_capped_dates)}）" if applied_capped_dates else ""
+    _write_section_banner(cur_row, f"一、市场均价、两厂量价结算及波形相关性汇总（含本期 {start.isoformat()}~{end.isoformat()} 与自 {spot_start.isoformat()} 起累计）{capped_banner_note}", len(sec1_headers))
     cur_row += 1
     _write_table_header(cur_row, sec1_headers)
     cur_row += 1
@@ -1622,7 +1650,7 @@ def _write_spot_plant_analysis_sheet(
         "日前负电价点数", "实时负电价点数",
         "北海售电量(MWh)", "北海实时现货电费(元)", "北海合约电费(元)", "北海总电费收入(元)", "北海实时加权均价(元/MWh)",
         "香海售电量(MWh)", "香海实时现货电费(元)", "香海合约电费(元)", "香海总电费收入(元)", "香海实时加权均价(元/MWh)",
-        "两厂合计售电量(MWh)",
+        "两厂合计售电量(MWh)", "电价口径标注",
     ]
     _write_section_banner(cur_row, f"三、逐日电力现货市场价格与两厂量价指标趋势 [{spot_start.isoformat()} ~ {end.isoformat()}]", len(sec3_headers))
     cur_row += 1
@@ -1632,6 +1660,11 @@ def _write_spot_plant_analysis_sheet(
     for d_item in compute_spot_daily_series(norm_spot_rows):
         bh = d_item["beihai"]
         xh = d_item["xianghai"]
+        if d_item.get("is_price_capped"):
+            raw_avg_rt = d_item.get("raw_avg_rt")
+            capped_note = f"二级限价(原均价 {raw_avg_rt:.2f})" if raw_avg_rt is not None else "二级限价"
+        else:
+            capped_note = ""
         daily_row = [
             d_item["trade_date"], d_item["point_count"],
             d_item["avg_da"], d_item["max_da"], d_item["min_da"],
@@ -1639,18 +1672,22 @@ def _write_spot_plant_analysis_sheet(
             d_item["da_neg_points"], d_item["rt_neg_points"],
             bh["sales"], bh["spot_fee"], bh["contract_fee"], bh["revenue_fee"], bh["avg_spot_price"],
             xh["sales"], xh["spot_fee"], xh["contract_fee"], xh["revenue_fee"], xh["avg_spot_price"],
-            d_item["total_sales"],
+            d_item["total_sales"], capped_note,
         ]
         fill_kind = "alt" if cur_row % 2 == 1 else "none"
         for ci, val in enumerate(daily_row, start=1):
             cell = ws9.cell(row=cur_row, column=ci, value=val)
-            align = "center" if ci <= 2 else "right"
-            if val is None or ci <= 2:
+            if ci == len(sec3_headers):
+                align = "left"
                 num_fmt = "General"
-            elif ci in (10, 11, 13, 14, 15, 18, 19, 20):
-                num_fmt = "#,##0"
             else:
-                num_fmt = "#,##0.00"
+                align = "center" if ci <= 2 else "right"
+                if val is None or ci <= 2:
+                    num_fmt = "General"
+                elif ci in (10, 11, 13, 14, 15, 18, 19, 20):
+                    num_fmt = "#,##0"
+                else:
+                    num_fmt = "#,##0.00"
             if style_reg is not None:
                 cell.style = style_reg.get(bold=False, fill_kind=fill_kind, align=align, num_fmt=num_fmt)
             else:
@@ -2023,19 +2060,12 @@ def generate_period_report_xlsx(
     # =========================================================================
     ws3 = wb.create_sheet(title="电力现货电价走势")
     spot_start = min(get_heating_season_nov1(start), start)
-    ws3.cell(
-        row=1,
-        column=1,
-        value=(
-            f"辽宁电力现货 15 分钟日前/实时/账单电价与北海香海分时上网电量明细表 "
-            f"[{spot_start.isoformat()} ~ {end.isoformat()}]"
-        ),
-    )
     headers3 = [
         "交易日期", "点位序号", "点位时刻",
         "日前电价(元/MWh)", "实时电价(元/MWh)", "账单实时电价(元/MWh)", "实时与日前价差(元/MWh)",
-        "北海上网电量(MWh)", "香海上网电量(MWh)", "两厂合计上网电量(MWh)",
+        "北海上网电量(MWh)", "香海上网电量(MWh)", "两厂合计上网电量(MWh)", "电价口径标注",
     ]
+    ws3.cell(row=1, column=1, value="")
     ws3.append(headers3)
 
     spot_sql = text("""
@@ -2056,10 +2086,28 @@ def generate_period_report_xlsx(
         ORDER BY trade_date ASC, point_index ASC
     """)
     spot_rows = db.execute(spot_sql, {"start": spot_start.isoformat(), "end": end.isoformat()}).mappings().all()
-    norm_spot_rows = [normalize_spot_row(dict(s_row)) for s_row in spot_rows]
+    capped_dates_set = _load_spot_capped_dates()
+    norm_spot_rows = [normalize_spot_row(dict(s_row), capped_dates=capped_dates_set) for s_row in spot_rows]
+    applied_spot_capped_dates = sorted({
+        r["trade_date_str"] for r in norm_spot_rows if r.get("is_price_capped") and r.get("trade_date_str")
+    })
+    capped_suffix3 = f" | 二级限价日: {','.join(applied_spot_capped_dates)}" if applied_spot_capped_dates else ""
+    ws3.cell(
+        row=1,
+        column=1,
+        value=(
+            f"辽宁电力现货 15 分钟日前/实时/账单电价与北海香海分时上网电量明细表 "
+            f"[{spot_start.isoformat()} ~ {end.isoformat()}{capped_suffix3}]"
+        ),
+    )
 
     row_idx3 = 3
     for ns_row in norm_spot_rows:
+        if ns_row.get("is_price_capped"):
+            raw_rt_val = ns_row.get("raw_real_time_price")
+            capped_label = f"二级限价(原实时电价 {raw_rt_val:.2f})" if raw_rt_val is not None else "二级限价"
+        else:
+            capped_label = ""
         r_data = [
             ns_row["trade_date_str"],
             ns_row.get("point_index"),
@@ -2071,13 +2119,18 @@ def generate_period_report_xlsx(
             ns_row["beihai_display_sales"],
             ns_row["xianghai_display_sales"],
             ns_row["total_display_sales"],
+            capped_label,
         ]
         ws3.append(r_data)
         fill_kind = "alt" if row_idx3 % 2 == 1 else "none"
         for col_i, val in enumerate(r_data, start=1):
             cell = ws3.cell(row=row_idx3, column=col_i)
-            align = "center" if col_i <= 3 else "right"
-            num_fmt = "#,##0.00" if (col_i > 3 and val is not None) else "General"
+            if col_i == len(headers3):
+                align = "left"
+                num_fmt = "General"
+            else:
+                align = "center" if col_i <= 3 else "right"
+                num_fmt = "#,##0.00" if (col_i > 3 and val is not None) else "General"
             cell.style = style_reg.get(bold=False, fill_kind=fill_kind, align=align, num_fmt=num_fmt)
         row_idx3 += 1
 
