@@ -1,5 +1,19 @@
 # Phoenix 凤凰计划 · 开发过程记录 (Progress Log)
 
+## 2026-12-28 会议助手新增两场会议纪要与语录数据入库
+- **缘由**：将新增的两份会议整理材料（`configs/12.25 能源工程公司调研.txt`、`configs/12.28 第八次周调度会.txt`）按 `backend_data/projects/meeting/leader_speeches/meeting_assistant_spec.md` 规范清洗并导入 `phoenix_db` 的 `meeting` schema，供「会议助手 / 讲话记录」（`/projects/meeting_assistant/pages/leader_speeches`）检索与阅览。
+- **改动点**：
+  - [meeting_seed_20261228.sql](file:///D:/编程项目/phoenix/backend/sql/meeting_seed_20261228.sql)：新建幂等 SQL 种子文件（`ON CONFLICT` 幂等写入 `meeting.speech_sessions` 与 `meeting.speech_entries`，事务包裹）：
+    - `2026-12-25`《能源工程公司2026年总结暨2027年计划调研》（`子公司调研` / `工程公司`）：完整纪要 `raw_markdown`（10939 字符，136 块），语录 17 条、金句 9 条；
+    - `2026-12-28`《第八次周生产调度会》（`周生产调度会` / `全集团`）：完整纪要 `raw_markdown`（10013 字符，104 块），语录 14 条、金句 8 条；
+    - 清洗去除开头 AI 客套话、`**` 粗体、`---` 分隔线，`#### ` 降为 `### `，会议元信息转为 `> ` 引用行，段落间保留空行以适配前端 `LeaderSpeechesView.vue` 的 `docBlocks` 解析器；主题标签严格限定在预设 7 类内，单位标签统一使用简称（新增 `供热`）。
+- **影响面**：仅向 Docker `phoenix_db` 的 `meeting` schema 新增 2 场会议、31 条语录（含 17 条金句）；历史 3 场会议不受影响；无表结构与代码逻辑变更。
+- **验证**：
+  - 使用 `docker cp` + `psql -v ON_ERROR_STOP=1 -f` 连续执行两次导入，均成功返回 `INSERT 0 1 / 17 / 1 / 14`（幂等通过，无乱码）；
+  - 实库核对（`phoenix_db`，`DATABASE_URL=postgresql://postgres:postgres@db:5432/phoenix`）：总计 **5 场会议、87 条语录、33 条金句**；`topics` 仅含预设 7 类，`units` 均为规范简称（10 个）；
+  - `phoenix_backend` 容器内调用 `speech_service.get_meta()` 与 `get_session_doc()` 均返回正常且全文可读。
+- **回滚方式**：`DELETE FROM meeting.speech_sessions WHERE (meeting_date, meeting_title) IN ((DATE '2026-12-25', '能源工程公司2026年总结暨2027年计划调研'), (DATE '2026-12-28', '第八次周生产调度会'));`（外键 `ON DELETE CASCADE` 自动清理对应语录）。
+
 ## 2026-12-27 现货页与周期汇报 XLSX 导出全面同步二级限价日口径及标注
 - **缘由**：确保 `SpotElectricityView.vue` 的全部 4 类 Excel 导出以及 `period_report` 页面「导出数据 XLSX」功能（Sheet 3《电力现货电价走势》、Sheet 9《电力现货电厂分析》）均以 `project_settings.json` 中的 `spot_electricity.capped_dates`（及现货页当前选定限价日）为准，命中限价日时导出限价后的实时电价并明确标注。
 - **改动点**：
